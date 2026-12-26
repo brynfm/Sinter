@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from sessions_base import (
@@ -22,8 +22,19 @@ def _skill_file(name: str) -> str:
                       '(sinter.py install).') from error
 
 
+AGENTS_PART = "<!-- below: Sinter's block in a project's AGENTS.md, for Codex -->"  # agreement.md: a rule file's text, then this line, then AGENTS.md's
+
+
 def _template() -> str:
-    return _skill_file('agreement.md')
+    return _skill_file('agreement.md').partition(AGENTS_PART)[0]
+
+
+def agents_block() -> str:
+    """Sinter's text for a project's AGENTS.md: committed there, so it holds no path of this machine and no name."""
+    block = _skill_file('agreement.md').partition(AGENTS_PART)[2].strip()
+    if not block:
+        raise Refusal('The installed agreement.md has no text for AGENTS.md: install Sinter again.')
+    return block
 
 
 def _coordinator_template() -> str:
@@ -43,6 +54,7 @@ def _script_path(root: Path) -> str:
 WORKSPACE = 'workspace'  # the one value a `Style:` line may hold (j223)
 PER_PROJECT = 'per project'  # no `Style:` line: one board per project; boards set up before j223 unchanged
 STYLE_PREFIX = 'Style:'
+STYLE_FLAGS = {'workspace': WORKSPACE, 'per-project': PER_PROJECT}  # setup --style's values -> agreement_style's
 WORKSPACE_NOTE = ('In a workspace: run git, testing.py, knowledge.py and backup.py from inside your repository '
                   '(go names it); cd there before an isolated agent too: its worktree is made in the repository your '
                   'shell is in.')  # j233 (design D6 post-fix): the line under `Style: workspace`
@@ -361,13 +373,16 @@ def project_spaces(project: Path) -> Spaces:
         return Spaces()
 
 
-def space_of(spaces: Spaces, name: str | None) -> str | None:
-    """The space whose sessions list holds this name (casefold, trimmed); the first, when two do."""
-    if not name or not name.strip():
-        return None
-    key = name.strip().casefold()
-    return next((space.name for space in spaces.spaces if key in {member.casefold() for member in space.sessions}),
-                None)
+def space_of(spaces: Spaces, name: str | None, role_names: Sequence[str] = ()) -> str | None:
+    """The space whose sessions list holds this name (casefold, trimmed), else that of the first of `role_names` any
+    list holds: one may name a role, whose chat then changes. A name in two lists: the first."""
+    for listed in (name, *role_names):
+        key = (listed or '').strip().casefold()
+        found = next((space.name for space in spaces.spaces
+                      if key in {member.casefold() for member in space.sessions}), None) if key else None
+        if found is not None:
+            return found
+    return None
 
 
 def _agreement_owner(project: Path) -> str:

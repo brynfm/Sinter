@@ -18,14 +18,17 @@ from sessions_accounts import (
     load as load_accounts, load_for_write, plan_key, record_fable, record_reading, Registry, RegistryUnreadable,
     _resets)
 from sessions_base import (
-    AT_ONCE_MAX, FILES_DIR, _parse_moment, process_state, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW, _stamp, State,
+    AT_ONCE_MAX, _parse_moment, process_state, Refusal, REQUEST_MAX_AGE, REQUEST_SKEW, _stamp, State,
     WEEK_DAYS)
 from sessions_files import _unlink_once_saved, write_atomic, _writing
 from sessions_coordination import (
-    AccountDay, Budget, _budget, _budget_data, Day, _day_data, holder_record, project_coordinator, _same_window,
+    AccountDay, Budget, _budget, _budget_data, CoordinatorRecord, Day, _day_data, holder_record, project_coordinator, _same_window,
     _save_coordinator, _spent_text, _window_ended)
-from sessions_directory import _session_caller
+from sessions_seat import project_seat, seat_name
+from sessions_directory import _session_caller, Caller
 from sessions_level import account_level_lines, can_keep, keep_level, NOTHING_TO_KEEP
+from sessions_links import read_own
+from sessions_own_folder import own_folder, STAMPED_NAME
 from sessions_other_usage import account_lines, apply_tool_body, tool_body  # j707: Codex, Antigravity; indication only
 from sessions_day import _coordinating, _day_text, _local_date, _new_day, _owner, _week_days, WEEK_USED, weighted_used
 
@@ -53,48 +56,53 @@ def run_budget(root: Path, env: Mapping[str, str], now: datetime, percent: float
         raise Refusal('--resets-at must be an ISO 8601 stamp with its offset, like 2026-10-15T08:00:00Z.')
     registry = load_for_write(accounts_path(env))  # C-F5: a damaged registry refuses; read as empty it would rewrite
     with _coordinating(root, env, state_of) as (caller, coordinator):  # a tracked ledger by the untracked branch
-        ledger, day = _budget(coordinator.data.get('budget')), coordinator.day
-        if registry.tracking:
-            before = ledger
-            ledger = _tracked_ledger(ledger, registry, moment, percent, resets_at, at)
-            used = weighted_used(ledger, registry, now)
-            spent = _spent_text(ledger, now, used) is not None
-            just_spent = spent and ledger.spent_reported != ledger.date  # a re-weighting that crosses: once a day
-            ledger = dataclasses.replace(ledger, used=used,
-                                         spent_reported=ledger.date if just_spent else ledger.spent_reported)
-            if ledger != before:
-                _save_coordinator(caller, {**coordinator.data, 'budget': _budget_data(ledger)},
-                                  'record the usage reading', now)
-        else:
-            was_spent = _spent_text(ledger, now) is not None
-            last_at = _parse_moment(ledger.at)
-            date = moment.astimezone().date().isoformat()
-            stray = (date == ledger.date and bool(ledger.left) and bool(resets_at)
-                     and _same_window(ledger.left, resets_at or ''))  # a session still on the account left today
-            if (last_at is None or moment > last_at) and not stray:
-                left = ledger.left
-                if date != ledger.date or ledger.last is None:
-                    used, left = 0.0, ''
-                elif _same_window(ledger.resets_at, resets_at or ''):
-                    used = ledger.used + max(0.0, percent - ledger.last)
-                elif _window_ended(ledger.resets_at, moment):
-                    used = ledger.used + percent
-                else:
-                    used, left = 0.0, ledger.resets_at
-                ledger = dataclasses.replace(ledger, date=date, used=round(used, 1), last=percent,
-                                             resets_at=resets_at or ledger.resets_at, at=at, left=left)
-                _save_coordinator(caller, {**coordinator.data, 'budget': _budget_data(ledger)},
-                                  'record the usage reading', now)
-            used = ledger.used
-            spent = _spent_text(ledger, now) is not None
-            just_spent = spent and not was_spent
-        _note_week_used(caller.root, ledger, used)
-        paused = day is not None and day.paused_at(now)
-        print(json.dumps({'used': used, 'budget': ledger.share, 'weekDays': ledger.week_days,
-                          'date': ledger.date or None, 'paused': paused,
-                          'pausedUntil': day.paused_until if paused else None, 'spent': spent,
-                          'justSpent': just_spent}))
+        print(json.dumps(keep_reading(caller, coordinator, registry, now, percent, resets_at, at, moment)))
     return 0
+
+
+def keep_reading(caller: Caller, coordinator: CoordinatorRecord, registry: Registry, now: datetime, percent: float,
+                 resets_at: str | None, at: str, moment: datetime) -> dict[str, object]:
+    """One reading into the ledger, in the write that is open, its caller judged; what run_budget prints."""
+    ledger, day = _budget(coordinator.data.get('budget')), coordinator.day
+    if registry.tracking:
+        before = ledger
+        ledger = _tracked_ledger(ledger, registry, moment, percent, resets_at, at)
+        used = weighted_used(ledger, registry, now)
+        spent = _spent_text(ledger, now, used) is not None
+        just_spent = spent and ledger.spent_reported != ledger.date  # a re-weighting that crosses: once a day
+        ledger = dataclasses.replace(ledger, used=used,
+                                     spent_reported=ledger.date if just_spent else ledger.spent_reported)
+        if ledger != before:
+            _save_coordinator(caller, {**coordinator.data, 'budget': _budget_data(ledger)},
+                              'record the usage reading', now)
+    else:
+        was_spent = _spent_text(ledger, now) is not None
+        last_at = _parse_moment(ledger.at)
+        date = moment.astimezone().date().isoformat()
+        stray = (date == ledger.date and bool(ledger.left) and bool(resets_at)
+                 and _same_window(ledger.left, resets_at or ''))  # a session still on the account left today
+        if (last_at is None or moment > last_at) and not stray:
+            left = ledger.left
+            if date != ledger.date or ledger.last is None:
+                used, left = 0.0, ''
+            elif _same_window(ledger.resets_at, resets_at or ''):
+                used = ledger.used + max(0.0, percent - ledger.last)
+            elif _window_ended(ledger.resets_at, moment):
+                used = ledger.used + percent
+            else:
+                used, left = 0.0, ledger.resets_at
+            ledger = dataclasses.replace(ledger, date=date, used=round(used, 1), last=percent,
+                                         resets_at=resets_at or ledger.resets_at, at=at, left=left)
+            _save_coordinator(caller, {**coordinator.data, 'budget': _budget_data(ledger)},
+                              'record the usage reading', now)
+        used = ledger.used
+        spent = _spent_text(ledger, now) is not None
+        just_spent = spent and not was_spent
+    _note_week_used(caller.root, ledger, used)
+    paused = day is not None and day.paused_at(now)
+    return {'used': used, 'budget': ledger.share, 'weekDays': ledger.week_days,
+            'date': ledger.date or None, 'paused': paused,
+            'pausedUntil': day.paused_until if paused else None, 'spent': spent, 'justSpent': just_spent}
 
 
 def _note_week_used(project: Path, ledger: Budget, used: float) -> None:
@@ -368,52 +376,88 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
     return True, ' '.join(said), day, ledger
 
 
+def waiting_requests(project: Path) -> list[Path]:
+    """The side bar's request files, oldest first. A file under another name is not the side bar's: left alone."""
+    folder = own_folder(project, 'dashboard', 'requests')
+    found = sorted(folder.glob('*.json')) if folder.is_dir() else []  # a .json.tmp is still being written
+    return [path for path in found if STAMPED_NAME.fullmatch(path.name)]
+
+
+@dataclasses.dataclass(frozen=True)
+class Answered:
+    """A request file that got its reply, and what an applied one changed: the values before and after."""
+    path: Path
+    reply: dict
+    body: dict | None = None
+    before: dict[str, object] | None = None
+    after: dict[str, object] | None = None
+
+
+def answer_requests(caller: Caller, record: CoordinatorRecord, env: Mapping[str, str], now: datetime, paths: Iterable[Path],
+                    values_of: Callable[[dict, Day | None, Budget], dict[str, object]] | None = None,
+                    waits_once: bool = False) -> list[Answered]:
+    """`requests` without the question who asks: each file applied, the record saved. The caller deletes the files once that is
+    committed. `values_of`: what a request is about to change, for a log. `waits_once`: after one registry that stays locked, the
+    other files for a registry are left for the next run, as each wait stands inside the store's write."""
+    day, ledger, answered = record.day, _budget(record.data.get('budget')), list[Answered]()
+    accounts = accounts_path(env)
+    of_registry, is_locked = {'account', 'levelKeep', 'tool'}, False
+    changed = False  # the day or budget: an account request leaves the coordinator's record alone
+    for path in paths:
+        try:
+            body = json.loads(read_own(path).decode('utf-8'))
+            at = body.get('at') if isinstance(body, dict) else None
+            moment = (datetime.fromtimestamp(at / 1000, timezone.utc) if isinstance(at, (int, float))
+                      and not isinstance(at, bool) and math.isfinite(at) else None)
+        except (OSError, ValueError, OverflowError, RecursionError):
+            moment = None
+        if moment is None:
+            answered.append(Answered(path, {'id': path.stem, 'ok': False, 'said': 'unreadable'}))
+            continue
+        if is_locked and waits_once and of_registry & body.keys():
+            continue
+        before = values_of(body, day, ledger) if values_of is not None else None
+        try:
+            ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts, env)
+        except OverflowError:  # a JSON integer past any float (review I2): refused, never a file that blocks the rest
+            ok, said = False, 'refused: a number out of range'
+        if said is None:
+            is_locked = True
+            continue
+        answered.append(Answered(path, {'id': path.stem, 'ok': ok, 'said': said}, body, before if ok else None,
+                                 values_of(body, day, ledger) if ok and values_of is not None else None))
+        # those leave the record alone
+        changed = changed or (ok and not {'kind', *of_registry} & body.keys())
+    if changed:
+        data = dict(record.data)
+        if ledger != _budget(record.data.get('budget')):
+            data['budget'] = _budget_data(ledger)
+        if day is not None:
+            data['day'] = _day_data(day)
+        _save_coordinator(caller, data, 'apply the requests', now)
+    return answered
+
+
 def run_requests(root: Path, env: Mapping[str, str], now: datetime,
                  state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`requests`: the coordinator mod applies the side bar's requests (dashboard/requests/*.json, oldest first:
     the day's limit, total and mode, the budget's week). One JSON line each, {id, ok, said}. Every file read is deleted
     once the coordinator's record is saved, so none applies twice; a failed write keeps them all for the next run, as
     does the accounts registry staying locked for an account request, and one older than REQUEST_MAX_AGE is then
-    deleted unapplied. No files: prints nothing."""
+    deleted unapplied. No files: prints nothing. While a chat outside Claude coordinates, a beat applies them
+    (sessions_beat_requests)."""
     with _coordinating(root, env, state_of) as (caller, coordinator):
-        folder = caller.root / FILES_DIR / 'dashboard' / 'requests'
-        paths = sorted(folder.glob('*.json')) if folder.is_dir() else []  # a .json.tmp is still being written
-        day, ledger, replies = coordinator.day, _budget(coordinator.data.get('budget')), []
-        answered = []  # the paths replied to: deleted once saved
-        accounts = accounts_path(env)
-        changed = False  # the day or budget: an account request leaves the coordinator's record alone
-        for path in paths:
-            try:
-                body = json.loads(path.read_text(encoding='utf-8'))
-                at = body.get('at') if isinstance(body, dict) else None
-                moment = (datetime.fromtimestamp(at / 1000, timezone.utc) if isinstance(at, (int, float))
-                          and not isinstance(at, bool) and math.isfinite(at) else None)
-            except (OSError, ValueError, OverflowError):
-                moment = None
-            if moment is None:
-                replies.append({'id': path.stem, 'ok': False, 'said': 'unreadable'})
-                answered.append(path)
-                continue
-            try:
-                ok, said, day, ledger = _apply_request(body, moment, now, day, ledger, accounts, env)
-            except OverflowError:  # a JSON integer past any float (review I2): refused, never a file that blocks the rest
-                ok, said = False, 'refused: a number out of range'
-            if said is None:
-                continue
-            replies.append({'id': path.stem, 'ok': ok, 'said': said})
-            answered.append(path)
-            # those leave the record alone
-            changed = changed or (ok and not {'account', 'kind', 'levelKeep', 'tool'} & body.keys())
-        if changed:
-            data = dict(coordinator.data)
-            if ledger != _budget(coordinator.data.get('budget')):
-                data['budget'] = _budget_data(ledger)
-            if day is not None:
-                data['day'] = _day_data(day)
-            _save_coordinator(caller, data, 'apply the requests', now)
-        for path, reply in zip(answered, replies):
-            _unlink_once_saved(path)
-            print(json.dumps(reply))
+        paths = waiting_requests(caller.root)
+        if paths:
+            from sessions_beat_requests import answered_names  # call time: it stands on this module
+            applied = answered_names(caller.root)
+            for path in paths:  # applied by a beat before the seat came back: an old number would go over a newer one
+                if path.name in applied:
+                    _unlink_once_saved(path)
+            paths = [path for path in paths if path.name not in applied]
+        for answer in answer_requests(caller, coordinator, env, now, paths):
+            _unlink_once_saved(answer.path)
+            print(json.dumps(answer.reply))
     return 0
 
 
@@ -446,11 +490,21 @@ def _write_request(root: Path, env: Mapping[str, str], now: datetime, field: str
     """One request file for the coordinator mod; when it applies, as said to the user."""
     caller = _session_caller(root, env, writes=False)
     moment = int(now.timestamp() * 1000)
-    folder = caller.root / FILES_DIR / 'dashboard' / 'requests'
+    folder = own_folder(caller.root, 'dashboard', 'requests')
     write_atomic(folder / f'{moment}-{secrets.token_hex(2)}.json', json.dumps({'at': moment, field: body}))
     coordinator = project_coordinator(caller.root)
     running = coordinator is not None and holder_record(coordinator, caller.records, state_of) is not None
     minutes = int(REQUEST_MAX_AGE.total_seconds() // 60)
+    if coordinator is None and (seated := project_seat(caller.root)) is not None:
+        from sessions_beat import for_a_request  # call time: it stands on this module
+        is_started = for_a_request(root, caller.root, env)
+        if is_started is None:
+            return ("applied within about 2 minutes where a VS Code window is open on this project, else with a Claude chat's next check; "
+                    f'it lapses in {minutes} minutes. The board page shows the reply')
+        if is_started:
+            return 'applied in a moment: the board page shows the reply'
+        return (f'nothing applies it now: {seat_name(caller.root, seated.seat)} coordinates, and this chat '
+                f'cannot have it applied from here; it lapses in {minutes} minutes')
     return ('the coordinator mod applies it within a minute' if running else 'no coordinator runs in this project '
             f'now: one that starts within {minutes} minutes applies it, else it lapses')
 
@@ -461,8 +515,8 @@ def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[s
     """`account` (D3): no words or `list` prints the usage level, the accounts the registry holds, then Codex and
     Antigravity; `keep-level` asks the mod to silence the level hint;
     `track|set|moved|not-now|never|reset|retire <which>` writes an account request into the project's requests
-    folder, which the coordinator mod applies (`requests`): the registry is the mod's to write, never the model's Bash
-    (CIDE #6); `tool <tool> --plan P [--name N]` or `--off` the same for a tool's hand entry. With no coordinator
+    folder, which the coordinator mod applies (`requests`), or a beat at once while a chat outside Claude coordinates: the
+    registry is theirs to write, never the model's Bash (CIDE #6); `tool <tool> --plan P [--name N]` or `--off` the same for a tool's hand entry. With no coordinator
     running it says the request waits, and lapses after REQUEST_MAX_AGE."""
     registry = load_accounts(accounts_path(env))
     if not words or words == ['list']:

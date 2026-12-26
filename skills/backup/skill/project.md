@@ -10,7 +10,7 @@ Reads only. The result feeds plan mode; nothing is changed here.
    - Git LFS objects (`git lfs ls-files`) and old versions only the local LFS store keeps;
    - big files, original recordings and art, data downloaded by hand;
    - work kept outside the project folder: ask the user; check every folder and environment variable the project's
-     `CLAUDE.md` or README names.
+     guide or README names.
 3. Sort everything into four kinds, each with its reason:
    - in git: pushed, or only local (unpushed branches, no remote);
    - irreplaceable outside git;

@@ -169,10 +169,12 @@ def short_id(session_id: str, others: Iterable[str]) -> str:
 def session_word(name: str | None, session_id: str, directory: Directory,
                  files: Mapping[str, SessionFile] | None = None) -> str:
     """A session as a printed command's argument (spec G4): its bare name, else its pool-aware id key. A name some
-    pool id starts with (Pi, Antigravity rows too) is no name: the resolver reads an id start first."""
+    pool id starts with (Pi, Antigravity rows too) is no name: the resolver reads an id start first. Nor is one a role
+    answers to (sessions_role_shelf.typed_name)."""
+    from sessions_role_shelf import typed_name  # call time: needed for a printed command alone
     files = load_session_files(directory.root) if files is None else files
     pool = _pool_ids(directory, files)
-    return command_word(name, short_id(session_id, pool), pool)
+    return command_word(typed_name(directory, name, session_id, files), short_id(session_id, pool), pool)
 
 
 def resume_plan(root: Path, env: Mapping[str, str], now: datetime, target: str,
@@ -224,12 +226,13 @@ def plan_for_row(directory: Directory, files: Mapping[str, SessionFile], session
 def _role_member(project: Path, target: str, records: list | None, state_of: Callable[[int, int | None], State]
                  ) -> tuple[Path, str, str | None, bool | None] | None:
     """`target` as R:M naming a member of role R in the main tree's role store: (main tree, the member's harness, its
-    row's conversation id or None when it has no row, its liveness by the records as role lines read it); else None
-    (the resolver reads `target` as a name)."""
+    row's conversation id or None when it has no row or is a Codex chat, whose row holds no id Codex knows, its liveness
+    by the records as role lines read it); else None (the resolver reads `target` as a name)."""
     found = ROLE_TARGET.fullmatch(target)
     if found is None:
         return None
     import sessions_role  # function-local: the role stack loads only for a target of role:member form
+    import sessions_role_codex
     import sessions_role_lines
     import sessions_role_store as roles
     from sessions_files import _reading
@@ -241,13 +244,13 @@ def _role_member(project: Path, target: str, records: list | None, state_of: Cal
         if conn is None or member is None:
             return None
         row = (conn.execute('SELECT conversation_id FROM sessions WHERE id = ?', (member.session_row,)).fetchone()
-               if member.session_row is not None else None)
+               if member.session_row is not None and not sessions_role_codex.reads_as_codex(member) else None)
         live = sessions_role_lines.member_live(conn, member, records, state_of)
     return main, member.harness, row[0] if row and row[0] else None, live
 
 
 def member_plan(harness: str) -> Plan:
-    """A role member without a session row: its harness's picker, else none."""
+    """A role member whose chat no row names for its harness: the harness's picker, else none."""
     entry = _entry(harness)
     if entry is None:
         return Plan(harness, harness, harness, 'none', None, None, UNKNOWN_HARNESS, None, None)
@@ -414,7 +417,10 @@ def _argv_items(plan: Plan) -> list[Item]:
 def _picker_line(plan: Plan, shell: str, folder: str) -> str:
     assert plan.picker is not None
     items = [Item(text, 'command' if index == 0 else 'flag') for index, text in enumerate(plan.picker)]
-    return f'{plan.label} keeps its own list: {render(items, shell)}  (run in {folder})'
+    import sessions_msg_ring as ring  # call time: it loads what finds and starts programs
+    line = render(items, shell)
+    line = ring.resume_typed(shell) if line == ring.RESUME else line
+    return f'{plan.label} keeps its own list: {line}  (run in {folder})'
 
 
 # -- the verb (spec D4) ----------------------------------------------------------------------------------------------

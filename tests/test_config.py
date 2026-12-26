@@ -218,6 +218,8 @@ def test_every_skills_includes_name_files_that_exist():
     for includes in (sinter / 'skills').glob('*/includes.json'):
         for source in json.loads(includes.read_text(encoding='utf-8')).values():
             assert (sinter / source).is_file(), (includes.parent.name, source)
+    notice = config._includes(sinter, 'sessions')['skills/sessions/toast.ps1']  # sessions_toast.py opens it beside itself
+    assert notice.data == (sinter / 'mods/coordinator/scripts/toast.ps1').read_bytes()
 
 
 def neutral_tokens(monkeypatch, old, today):

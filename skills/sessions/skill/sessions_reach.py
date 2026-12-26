@@ -8,11 +8,14 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import process_state, State
+from sessions_base import process_state, Refusal, State, Who
 from sessions_transcript import Warmth
-from sessions_coordination import Coordinator, holder_record, project_coordinator, _queued_of
+from sessions_coordination import CoordinatorRecord, _queued_of
 from sessions_directory import build_directory, Caller, Directory, Row, send_address, _session_caller, _waits_on
+from sessions_files import _reading
+from sessions_seat import CLAUDE, holder_record_of, project_seat
 from sessions_resolve import _retired
+from sessions_role_standby import NAME_INTO, refuse_named
 
 
 BY_NAME = 'a session name, not an address'
@@ -44,7 +47,8 @@ def _reach_row(directory: Directory, text: str) -> tuple[Row | None, str]:
     return found[0], BY_NAME if by_name else ''
 
 
-def _hands_back(caller: Caller, directory: Directory, coordinator: Coordinator | None, row: Row | None) -> bool:
+def _hands_back(caller: Caller, directory: Directory, coordinator: CoordinatorRecord | None,
+                row: Row | None) -> bool:
     """Whether the caller holds open work from the running session `row`: a request in its backlog, or an item `row`
     queued for it (a /clear on either side changes nothing). A message to `row` then answers that work, and the hook
     files it in a cold `row`'s queue as a follow-up, not a new request (review M5)."""
@@ -80,7 +84,7 @@ def _merge_target_of(directory: Directory, row: Row | None, to: str) -> tuple[st
     return current, next((running for running in directory.running if running.session_id == current), None)
 
 
-def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator | None, current: str,
+def _merged_reach(caller: Caller, directory: Directory, coordinator: CoordinatorRecord | None, current: str,
                   receiver: Row | None) -> dict:
     """No, naming the merge target `current` (`receiver`: its running row): the mod files the message in the
     target's queue (spec 2026-11-30 M7 R23)."""
@@ -93,19 +97,13 @@ def _merged_reach(caller: Caller, directory: Directory, coordinator: Coordinator
 
 def _reach_verdict(caller: Caller, directory: Directory, to: str,
                    state_of: Callable[[int, int | None], State]) -> dict:
-    """Whether a model's message to `to` may go (spec 2026-10-17 D5), the first rule that applies answering: `to` is
-    a merged source (`_merged_reach`: no, the target named), unless it is the caller's own tab or the caller is its
-    target (then the rules below, a message to oneself: review M2); no coordinator in the project; `to` is no running
-    session (an agent, a closed session, a name nobody has: the engine judges); a caller the records do not show
-    (the coordinator could not be told from a peer, and its Go and grants would be filed, not sent); a message to
-    oneself; the caller or the receiver is the coordinator; the receiver is
-    warm; nothing would wake the receiver to take filed work (the coordinator's process has ended, or no day is open:
-    only the coordinator's day schedules filed work); the receiver waits on the caller (this message may
-    be the answer, or the answer's way). Otherwise the receiver is cold and the message is not to go: the mod's hook
-    files it in the receiver's queue. `handBack`: the caller holds open work from the receiver, so the message answers
-    it (the hook files it as a follow-up)."""
+    """Whether a model's message to `to` may go: the first rule below that applies answers, its reason beside it. No =
+    the mod's hook files the message in the receiver's queue, so a cold receiver gets a no only where something would
+    wake it to take filed work. A caller the records do not show could be the coordinator, whose Go and grants must be
+    sent. `handBack`: the caller holds open work from the receiver, so the message is filed as a follow-up."""
     row, missing = _reach_row(directory, to)
-    coordinator = project_coordinator(caller.root)
+    seated = project_seat(caller.root)
+    coordinator = seated.record if seated is not None else None
     merged = None if row is not None and row.is_you else _merge_target_of(directory, row, to)
     if merged is not None:
         current, target_row = merged
@@ -121,7 +119,7 @@ def _reach_verdict(caller: Caller, directory: Directory, to: str,
     def verdict(allow: bool, why: str) -> dict:
         return _reach_answer(allow, why, receiver, warm, hand_back, send_to)
 
-    if coordinator is None:
+    if seated is None or coordinator is None:
         return verdict(True, 'no coordinator')
     if row is None:
         return verdict(True, missing)
@@ -132,11 +130,13 @@ def _reach_verdict(caller: Caller, directory: Directory, to: str,
         return verdict(True, 'caller not found')
     if row.is_you:
         return verdict(True, 'yourself')
-    holder = holder_record(coordinator, caller.records, state_of)
+    holder = holder_record_of(seated, caller.records, state_of)
     if row.coordinator or (holder is not None and holder.pid == caller.own.pid):
         return verdict(True, 'coordinator')
     if not warm.cold:
         return verdict(True, 'warm')
+    if seated.seat.harness != CLAUDE:
+        return verdict(True, 'coordinator outside Claude')
     if holder is None:
         return verdict(True, 'coordinator not running')
     if coordinator.day is None or not coordinator.day.open:
@@ -146,15 +146,30 @@ def _reach_verdict(caller: Caller, directory: Directory, to: str,
     return verdict(False, 'cold')
 
 
+def _standby_refusal(project: Path, directory: Directory, who: Who) -> str | None:
+    """The line `queue` refuses filed work for this chat with, when a role it is a member of has moved on."""
+    with _reading(project) as conn:
+        try:
+            if conn is not None:
+                refuse_named(conn, directory, who, own_work=NAME_INTO)
+        except Refusal as refused:
+            return str(refused)
+    return None
+
+
 def run_reach(root: Path, env: Mapping[str, str], now: datetime, to: str, as_json: bool = False,
               state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`reach`: may a model's message to `to` go now? Read-only, for the coordinator mod's session.send hook, which
     asks it before every send and files the message in the receiver's queue (`queue`) when the answer is no. Both
     answers exit 0; `--json` prints {allow, id, name, cold, idleMinutes, context, why, handBack, sendTo} (ASCII),
-    else one line. `sendTo`: the address a SendMessage takes now (see send_address). The hook reads anything else, an
-    error included, as yes."""
+    with `standby` (the line `queue` refuses with) for a chat whose role moved on, else one line. `sendTo`: the
+    address a SendMessage takes now (see send_address). The hook reads anything else, an error included, as yes."""
     caller = _session_caller(root, env, writes=False)
-    verdict = _reach_verdict(caller, build_directory(root, env, now, state_of, caller=caller), to, state_of)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    verdict = _reach_verdict(caller, directory, to, state_of)
+    if not verdict['allow'] and (refused := _standby_refusal(
+            caller.root, directory, Who(verdict['name'], verdict['id']))) is not None:
+        verdict['standby'] = refused
     if as_json:
         print(json.dumps(verdict))
         return 0

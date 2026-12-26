@@ -1,0 +1,331 @@
+The parts of sessions.py
+
+One module per area in skill/; lower parts never import higher ones (_PARTS there). Find the part here, then grep in it.
+A new, renamed or removed part changes its line here; a test keeps the list whole.
+
+sessions_base               constants, errors, time stamps; Claude Code's records: processes
+sessions_transcript         a conversation's transcript: find it, its title, its last request; warmth
+sessions_process_arguments  a process's command line as started; a `claude -p` run
+sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
+sessions_ask_items          asks and stuck lines: grouping, whose answer they wait on (split from sessions_files)
+sessions_files              project root, each session's own file, the database scope a command writes in
+sessions_store              the database, sessions.db
+sessions_store_connection   its connection: every lock and every end of a transaction goes through sqlite_journal
+sessions_links              links inside a project: a path that leaves it, session-roles' whole folder (leaf)
+sqlite_journal              asked before a database is opened for writing: did Sinter write the journal beside it
+sessions_store_undo         a stopped write undone by a hook, outside the sandbox (leaf: no more of the store)
+sqlite_recovery             a killed writer's journal, played back on a private copy; a program sqlite_journal starts
+sessions_upgrade_log        a store upgrade: refused under code changed on disk, else logged for rollback (j727)
+sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
+sessions_coordinator_store  the coordinator's record: data, queue as queued jobs, triage stamps (j478; re-exported by store)
+sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
+sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
+sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
+sessions_role_work          a building role's jobs, notes, waits and leads move with its seat, proved in one write
+sessions_role_shelf         what people read about a role whose work moves: its shelf's label, open jobs, brief lines
+sessions_role_standby       a chat whose role moved on: the refusals and redirects where work would land on it
+sessions_msg_store          schema 23's rows: chat members, messages, msg log, job harness columns (S2 D1)
+sessions_pi_roles_migrate   schema 24: `pi:<role>` seats as project roles; a Pi chat's member row (j614 S2b)
+sessions_msg_members        msg join, admit, revoke, leave, members; speaker: who a msg caller is (S2 D2)
+sessions_msg_trust          msg trust: the user's one yes per project; who it lets in (S2, j686)
+sessions_msg_task           a coordinator's task to a Codex chat: who may send it, its header and limits, open ones (S2, j686)
+sessions_codex_places       a Codex chat's open task holds a place: rows, text, codexPlaces[], release (j774)
+sessions_msg_ring           the doorbell: a stored message starts its Codex chat's turn (S2, j686)
+sessions_msg_ring_due       pending rings: settle, the hour freeing, the detached msg ring child (j772)
+sessions_msg_done           msg done: the reader finished; the receipt; what holds a working chat's next ring
+sessions_codex_chats        Codex's own chat files, read only: thread id, folder, who started it (S2, j686)
+sessions_msg                msg: the parser and the sub-verb dispatch (S2)
+sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
+sessions_role_seat          role claim, owner takeover, release, owner fence switch: seat moves, holder_gone (j508)
+sessions_role_plan          what claim, takeover and release read before their write; prints, logs, deletes nothing
+sessions_role_codex         a Codex chat and a role: its row and link, its proof, what it claims and releases
+sessions_role_private       what a Codex chat may read of a role's work: private names held back, the one loaded check
+sessions_role_tasks         a Codex chat's unfinished tasks made the role's as it leaves, the coordinator's note of a role's new holder
+sessions_role_mentions      hand-kept lists still naming the chat after a role's first release: lines to print, read only
+sessions_role_job           role work: a Codex chat's own jobs and those of the role it holds, read and changed by it
+sessions_role_own           a Codex chat's own jobs: which they are, who closed one, how they follow it back in
+sessions_codex_listing      the listing's block of Codex chats: role, current job, open jobs
+sessions_role_reopen        a job closed on a Codex chat's row, open again by its role's holder or the coordinator
+sessions_role_release       around a role's move: its list, what is unfinished, the note's slots, the first move's copy
+sessions_pi_seat            a Pi chat and a role's seat: join's refusals, owner moves to or from Pi (j614 S2b)
+sessions_pi_pick            pi session roles: what /sinter-join with no role offers, the role to retake (j614 S2b)
+sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
+sessions_msg_unread         messages waiting for a session: advance's need, the unread line, held roles (S2, j684)
+sessions_msg_send           msg send, inbox, read, sent; the message frame, caps, dedupe (S2 D3, D4)
+sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
+sessions_role_outside       role show for a chat of another tool: its own role's note, private names held back
+sessions_jobs_outside       jobs --all and catch-up for a chat of another tool: private names held back, one line a text
+chat_hook                   a Codex chat's handoff file: its place, the note given back once after a compaction (leaf)
+codex_server                Sinter's tool for Codex: the server Codex starts, its start, project and store checks
+codex_server_table          the verbs that tool takes and the check of a call; the two tool descriptions
+codex_server_child          one call of that tool in its own process; the functions it may run
+codex_server_store          the one store that call may open: its file held, asked for its own place, compared
+sessions_role_lines         role lines: seat state, chat mode, how each member continues a role; role show lines (j529)
+sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
+sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
+sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
+sessions_repeat             backlog copies caught, possible-repeat flags set and cleared (j478)
+sessions_notes              notes, note: reading notes; unread lines and counts, refused rows on the board (j478)
+sessions_fold               --replaces: old jobs folded under the new one; pickup lines, close together, unfold (j478)
+sessions_handed             --handed-to: a design-only job closed done, handed to the job that builds it (j567)
+sessions_tagged             untouched intake jobs tagged to triage, live; admin history notes (j478 B)
+sessions_relabel            relabel: job <-> note in one step, who may, the owner told; reopen undoes it (j478)
+sessions_owner              retitle: a job's new title, the old one kept in history (j478 F3)
+sessions_when               a park or pause stamp as text: its date when not today (j478 F4)
+sessions_agreement          the agreement's parts and rendering
+sessions_coordination       the coordinator's file: day, grants, usage budget, queue
+sessions_seat               who holds the coordinator's seat, in any tool; why a verb is closed while it is outside
+sessions_seat_move          the seat offered to another open chat: the one row, taking it; the holder keeps the seat till then
+sessions_seat_handover      role release coordinator --to, and the claim of the Claude chat it was offered to
+sessions_seat_tell          what a program files for a coordinator outside Claude: a message to the role
+sessions_seat_move_lines    how the offer of the seat reads: to its target, on the board, and to the mod (role seat-move)
+sessions_seat_start         a new chat for the coordinator's seat by the user's press: the question, the start, its record
+sessions_seat_press         the seat moved by the user's press in VS Code: what its windows read, the press, a start's press
+sessions_seat_silent        whether the coordinator can answer, and which chats wait for it: the question, the board, go's stop
+sessions_seat_backup        the backup coordinator: the user's pick, its line on the board, and whether it is due to take the seat
+sessions_seat_look          the backup takes over by itself: the look, its offer, the proof at the claim, how long the question waits
+sessions_claude_wake        an open, idle Claude chat starts by itself on a coordinator's grant or message from outside Claude
+sessions_press              whether Sinter's VS Code extension started this process after the user's press
+sessions_land_press         a protected landing asked of the user in VS Code while a chat outside Claude coordinates, and the press
+sessions_join_pressed       a waiting Codex chat let in, or sent away, by the user's press in VS Code; what its windows read
+sessions_seat_tool          take_seat of Sinter's tool for Codex: the chat takes the seat offered to it
+sessions_join_started       an offered Codex chat joins without a code: the record of the press, join_started of Sinter's tool
+sessions_seat_lines         how the seat reads on the board, in the listing, check, ready and a status line's answer
+sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
+sessions_level              the usage level: board data, plan hint, keep-level, register's line
+sessions_fanout             fanout: split a reading job into parts, check the workers' results; go's line
+sessions_other_usage        Codex and Antigravity usage beside the accounts, indication only; tools.json (j707)
+sessions_pace               the places at once the week's pace allows (day --pace on)
+sessions_spend              which tracked account to be on: spend order, switch advice
+sessions_outside_rows       AG, Pi rows: listing, verb refusal, grant line, Pi month cost, per-harness constants
+sessions_wake_file          a Pi row's wake file: made after the commit (grant, message, clear), its cap; grant line
+sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
+sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
+sessions_caller_proof       a caller's env session id counts only when bound to the Claude process above (j676)
+sessions_directory          who is calling; the directory of sessions: rows, warnings
+sessions_listing            the listing's text (no command, all): columns, former names
+sessions_background         background --hook: a session idle on its own background run is working (j291)
+sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
+sessions_park               parks: the data a parked session is read from (j55)
+sessions_halt               halt: the user's stop, pause or wrap-up; every automatic send holds till resume (j765)
+sessions_workload           each session's work and ready counts; open me (j161)
+sessions_needs              what waits on the user: the one list and count every surface draws from
+sessions_placement          offline preview of job requirements against a local session binding and host capabilities
+sessions_reopen             reopen files read: an ask's held place, failed reopens, why one did not start (j427)
+sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
+sessions_state_dir          setup --state-dir: the state outside .claude, linked
+sessions_state              state_dir, env_value: the state folder and settings read by old or new name (j285)
+sessions_setup              register, setup, tidy, backup
+sessions_tidy               tidy --empty: leftover folder trees without a file
+sessions_setup_agents       setup's part for Codex: Sinter's block in the project's AGENTS.md
+sessions_projects           projects' rules: progress, date check, holds
+sessions_project_commands   project, projects, gates
+sessions_ask_store          schema 26: who filed an ask, which answers were decided for the user; the ask log's read
+sessions_ask_record         ask records in a session's payload: put, scope check, unstick, lines (j414)
+sessions_handover           backlog, wait, status, asked
+sessions_shape_gate         a job's own close asks testing.py shape --job first, before the write
+sessions_ask                ask: commands and questions for the user, --for, relayed answers (j414)
+sessions_decide             ask --for S --decide: the coordinator picks an option for the user, its refusals
+sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
+sessions_relayed            ask --for S --answer: the coordinator's relayed answers, open-checked in the write (j377)
+sessions_claude_md          autonomous mode's files: the decision section, the pre-push hook; section writers
+instruction_files           AGENTS.md and CLAUDE.md: which one holds a section, section parsing
+sessions_autonomous         mode: autonomous project mode, its terminal-only switch and settings (j68)
+sessions_while_away         mode --while-away: the permission that the coordinator decides ordinary questions while the user is away
+sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
+sessions_routes             routes: Claude Code's undocumented open command and link, checked per version (j347)
+sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
+sessions_role_choices       role selection from checked membership, capabilities and allowance pools
+sessions_open               open: a named, briefed session under its opener; its row first, then its route (j404)
+sessions_offer              offer: a new session the user starts with one button; register --offer (settings row)
+sessions_offer_outside      offer --harness: a Pi or Codex chat, from its refusals and brief to its start and join
+sessions_offer_start        what `launch` may start for an offer, and offer --json for the extension's Start button
+sessions_launch             launch: an opened session's terminal starts or resumes it; model and env rules (j404)
+sessions_jobs               job stages a skill, plan script or gate moves
+sessions_next               a session's next lines as jobs
+sessions_work               queue, job, jobs, triage; job events
+sessions_adopt              adopt, forget, recover-prompt; the handoff note (j203)
+sessions_stale              jobs --stale: open jobs that look finished (j203)
+sessions_triage             triage: a session's own list, close, done; triage first when due (j478 T)
+sessions_day                day, grant, grants; day roll (j68); week-used readings
+sessions_park_verb          park
+sessions_coordinator_gate   the coordinator's commands from a Codex chat: who asks, proven on the write
+sessions_coordinator_out    what those commands say to a Codex chat: one result line, the rest checked for private names
+sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
+sessions_seen               seen: when the user last looked at each session, seen.json (j209)
+sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
+sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
+sessions_board_outside      the board's Pi sessions block, piSessions[] and codexSessions[] items
+sessions_chat_view          one read model of every chat's state: board chats[], here chat (j614 S6)
+sessions_progress           plan progress from project ledgers for the board and roadmap (j775)
+sessions_board_jobs         jobs and projects on the text and JSON boards
+sessions_board_activity     session activity, stuck work and close eligibility
+sessions_board_views        board and here JSON fragments, optional summaries and test status
+sessions_board_text         text board and here presentation
+sessions_board_rows         the text board's session rows and idle places, for both its pages
+sessions_board_holder       the board a coordinator outside Claude reads: a page of named parts
+sessions_board              board, close-ask (j169)
+sessions_user_view          who reads the board as the user: the process walk, no harness on it (S2 D5)
+sessions_here               here, state; the caller's grant go reads
+sessions_here_line          here's own line, loaded without the board (j964)
+sessions_peer_board         tick: the short board of a chat beside a running Claude coordinator (j964)
+sessions_tick               tick: the coordinator mod's cycle in one run: roll, board, advance, line
+sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
+sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
+sessions_publish            board --publish
+sessions_decline            decline: the agreement's Declined roles line (j387)
+sessions_ready              ready: the full setup's items and their fixes (j387)
+sessions_roadmap            roadmap: the page's data and files
+sessions_go                 go
+sessions_decisions          the owner's decisions: go prints them, grant and queue their count
+sessions_advance            plan, advance
+sessions_spaces             space, survey
+sessions_hosting            hosting signs, hosting.json cache, the brief's platform lines (j780)
+sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
+sessions_style              check: the work-style lines, split-board warnings (j226)
+sessions_check              check: run_check and its lines (records, agreement, retention, spaces, sandbox, lost transcripts)
+sessions_raised             raise, raised: Sinter work noticed in any project (j1)
+sessions_sinter_update      the board's Sinter update line, from the update check's cache
+sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
+sessions_busy               busy
+sessions_busy_top           which programs use the CPU or memory: process table snapshots
+sessions_own_store          is the git folder a project names its own: asked before anything is written there
+sessions_own_folder         session-roles' folders are Sinter's own; a project's files are written inside it only
+sessions_own_load           busy's own-tree check: threads the calling session's child processes use (j497)
+sessions_updates            updates: Anthropic's changelog and model table against what Sinter relies on (j18)
+sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
+sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
+sessions_worktrees_pi       worktrees: left Pi role trees, cleaned once clean and landed (T4b-M8)
+sessions_worktrees_holds    worktrees: what a tree holds that git does not mention (skipped files, inner repository)
+sessions_worktrees_record    worktrees: what git's record of a tree alone holds (own references, set-aside edits, off-branch commits)
+sessions_worktrees_fetched  worktrees: a repository in a build folder that a build only fetched keeps no tree
+sessions_worktrees_landed   worktrees, land --branch: j<N> trees removed once landed, branch kept (j548)
+sessions_worktrees_remove   a worktree removed by git once no link in it leads outside; the hook loads it too
+sessions_worktrees_one      worktrees --remove PATH: one tree of any kind, for a typed git worktree remove
+sessions_catch_up           catch-up: a job's evidence and lean; --drop: owner check, leftovers, the drop (j703)
+sessions_catch_up_git       catch-up: own commits, paths, later commits, branches, merge-tree, job's trees (j703)
+sessions_rename             rename-project: Sinter's stores follow a project folder rename (j187)
+sessions_rename_names       rename-names: session names in each project's sessions.db take a new prefix (j285)
+sessions_instructions       instructions: the project's guide file, the one-line CLAUDE.md, the move to AGENTS.md (j614)
+sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
+sessions_tokens             tokens: the store, sinter/tokens.db, its update, the weekly summary, the view (j743)
+sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
+sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
+sessions_speed              speed: delivery time per finished job, where it went, weekly trend (j616)
+sessions_speed_roles        speed --roles: test cost per session role, place-full minutes (j791)
+sessions_machine            machine: chats working across projects vs the machine total (j497)
+sessions_place_full         place-full: minutes every place was full while a job waited, advance's log, the brief line (j791)
+sessions_beat               while a chat outside Claude coordinates: day roll, page, notices, its ring, from a tick or a window
+sessions_beat_page          a beat's files: the board page and its data, live.json
+sessions_beat_notices       a beat's desktop notices: which, once each, held while a heavy program runs
+sessions_beat_ring          a beat's ring to the Codex coordinator: the plan is finished or stuck
+sessions_beat_requests      a beat's side bar requests: applied once, each logged, the replies kept
+sessions_beat_reopen        a window's beat: which closed chat with planned work it is asked to open
+sessions_toast              one desktop notice from Python
+sessions_plan_run           the plan of a coordinator outside Claude goes on by itself: after a close, at a tick; `plan add`
+sessions_calls              call log: one line per command-line run; calls: the day's table
+sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
+sessions_key                key: the key sessions of an autonomous project, their flag (j108)
+sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
+sessions_process_chain      the process tree above this process: chain_state (j260 D1a), walk_chain, markers_here
+sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
+sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join, leave (Pi I10)
+sessions_outside_verbs      outside harness working verbs: status, inbox, go, done, send (split from sessions_outside)
+sessions_ag                 ag: an Antigravity chat's board row: caller check, row id, join..done (go_decision)
+sessions_codex_gate         which forms a Codex chat may run: caller test, allowlist (_dispatch, _terminal_only)
+sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
+sessions_codex_text         Codex text: Claude paths in Sinter's .md -> absolute paths (the Codex install)
+sessions_bridge             bridge: Claude rules -> .agents/rules, unsafe lines dropped; join's missing/stale check
+sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
+snapshot_folders            snapshot --folder: the outside folders the user chose, in this machine's own state
+sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
+sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
+sessions_batch_ready        batch --ready: which neighbouring tasks are free of each other, what ties the rest
+sessions_land_tests         land: the test run's setting (--tests on|off, its default and reason)
+sessions_land_hooks         land: which hooks git may run; the worktree hooks load it too (leaf: git_start alone)
+sessions_tree_repo          the worktree hooks: whose repository it is, which of its hooks and filters may run
+sessions_land_ignored       land: a file git could not give back is never replaced
+sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
+sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
+sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
+sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
+sessions_closed             a folder's closed Claude Code conversations: title, id, date, size; no transcript text (j257)
+sessions_merge_names        merge: another tool's chat of the same name; a name merged away and taken again
+sessions_merge_fold         merge: the database fold, one source's rows into the target by SQL (j219)
+sessions_merge_check        merge --check: every record's orphans, counts, rename, mentions, stored state (j219)
+sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
+sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
+sessions_merge_marks        merge: how far each table counted in its copy and at its write, kept in its record
+sessions_merge_back         merge --undo: its database copy read; chat rows, records, names, plain references back
+sessions_merge_between      merge --undo: rows written between a merge's copy and its write, by number or by time
+sessions_merge_words        merge --undo: what each chat is called, and the commands that still move what stays
+sessions_merge_back_jobs    merge --undo: jobs, notes, questions, leads, role places; all put back in order, proved
+sessions_merge_undo_text    merge --undo: what goes back, what stays and its way out, what is only told
+sessions_merge_undo         merge --undo N: who may, the dry run on a copy in memory, --apply in one transaction
+sessions_pi_state           pi: workers' state: {pi_state}, models.json, ledger, start lock, claims, spend (j240)
+sessions_pi_fingerprint     pi: model fingerprint: local server probe, seen-sets, lower-only reset, unstable (j325)
+sessions_pi_spend           pi: paid spend per provider: month total (workers + Pi sessions), levels, the level file (j402)
+sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
+sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
+sessions_pi_local_estimate  pi local: memory class and budget, model need estimate, pre-download refusal (j299)
+sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
+sessions_pi_local_fetch_named fetch --name: artefact placement, runner + companion zips, manifest, d336 (j299)
+sessions_pi_local_fit       pi local setup --fit: local-limits.json, the start's -c, the fit rule, trial loads (j374)
+sessions_pi_onboard         pi onboarding verbs: scan, propose, apply; their parser and dispatch (j299)
+sessions_pi_scan            pi scan: read-only machine scan, local servers on loopback, scan.json (j299)
+sessions_pi_smoke           pi smoke: one add_numbers tool-call request to a loopback local model (j299)
+sessions_pi_propose         pi propose: proposal verbs, steps, the proposals folder, hash, load re-check, ask (j299)
+sessions_pi_propose_rules   pi propose: content rules: start argv (R2), manifests (R5), Pi fields (R3), R30 text
+sessions_pi_apply           pi apply ID: owner's yes, steps in order, key prompt, one trust prompt, marker; --status
+sessions_pi_local_template  pi local setup: the GGUF chat template, later system turns allowed (j359)
+sessions_pi_manifest        pi local: artefact manifests, entry uses, file placement (R4, R19; j299)
+sessions_pi_remove          pi local remove: deletion rules (R15), stop first, removal, propose row, orphan identities
+sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark every verb but busy refuses (j240)
+sessions_pi_models          pi models: list, spend, track record, TIER_UP; add/set/remove/budget/apply; PI_PROBE (j240)
+sessions_pi_job             pi: the runner's kill-on-close Job Object, its end, kill_tree, breakaway check (j240)
+sessions_pi_runner          pi: the detached runner: Pi rounds, live cost and caps, tests, commit; launch (j240)
+sessions_pi_git             git for the Pi modules: git_start's way, the answer as text
+sessions_pi_store           pi run: whose git store a folder has; context files that lead out of the clone (j971)
+sessions_pi_clone           pi run: the clone outside the project, room and workspace checks (j240)
+sessions_room               tree room: checkout estimate vs cap, disk floor; the worktree hook loads it (j353 R7)
+sessions_pi_private         pi run --private: model gate, run-folder deny, per-run model file, run folder (j277)
+sessions_pi_private_runner  pi: the runner of a private run: fresh Pi rounds, no report or test output, hand-over (j277)
+sessions_outside_takeover   pi session join: a successor's takeover of an ended Pi row's role (j353 D3)
+sessions_pi_session         `pi session <verb>`: PI harness verbs, a joined row's own worktree (j353 D3)
+sessions_pi_join_intent     `pi session join --add`: the one-shot intent the extension writes after the confirm (j403)
+sessions_pi_session_install `pi install-session`: Sinter's Pi extension into the Pi agent dir, its uninstall (j353)
+sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
+sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
+sessions_land_escape        land: the note on a fix that names no stage
+sessions_land_new_tests     land: refuses more new tests than the limit without a written reason
+sessions_land_worktree      land --branch for a worktree branch: names, no merge commits, the recorded OK (j562)
+sessions_push               push: the user tests and pushes a batch from a terminal of their own, any tool
+sessions_main_back          main-back: the coordinator puts the main folder back on main, after a look
+sessions_push_main          push-main: main to origin, fast-forward, protected paths on the push-ok OK (j554)
+sessions_push_good          push-main's good step: origin/good to the canary's soaked proof, lease, holder only (j741)
+sessions_push_rights        push-rights: push roles and one-sha push grants the role fence reads; writer gate (j719)
+sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
+sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
+sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
+sessions_gpu                gpu: the GPU record gpu.json: holds, waiters, freed, needs; take, release, go check (j272)
+sessions_pi_server          pi local model server: lock, leases, start, verify, stop, orphans, GPU probes (j272)
+sessions_pi_server_os       pi local: the server's OS side: detached launcher, HTTP probe, tree kill, argv (j272)
+sessions_pi_run_local       pi run local: refusals, endpoint check, lease to every end, Pi-env key, wakes (j272)
+sessions_pi_server_stop     pi local: record files, owner check, stop and clear (GPU hold, woken waiters) (j272)
+sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
+sessions_pi_billing         pi session billing: its provider bills by plan, key or unknown; in its state file
+sessions_privacy            privacy on, off, check: privacy mode for a git repo; the check line, its blocks
+sessions_privacy_report     privacy scan (the gate), history, share (j277)
+sessions_privacy_mark       privacy mark, unmark: plans and applies a mark; the private: check line (j277)
+sessions_privacy_paths      mark patterns, Read deny rules, the workspace, .gitignore and settings bytes (j277)
+sessions_trust              destination trust: level and trust ranks, identity, shipped defaults (j325)
+sessions_trust_change       store change file, its console text, helper choice, elevated launch (j325)
+sessions_trust_floor        project id, floors, privacy confirm/lower, mark's admin offer, guard paths (j325)
+sessions_trust_check        machine store diagnostics, guard paths refresh and board count (j325)
+sessions_trust_cli          store setup [--update-helper]; trust list, set, remove; privacy rules set (j325)
+sessions_high_water         high-water records: raise (never lower), inherit on re-key and Pi takeover (j325)
+sessions_sender_check       sender checks: free text only to readers the rule trusts; code-made titles (j325)
+sessions_parts              every part in import order, where sessions.<name> looks a name up
+sessions_parser             the commands and flags
+sessions_forms              the common forms, misspelled reads accepted, the error reply naming the right form
+sessions_sender_verbs       sender checks in verbs: text table, the _dispatch gate, named delivery check (j325)

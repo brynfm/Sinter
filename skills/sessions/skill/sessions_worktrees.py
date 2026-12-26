@@ -27,11 +27,14 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
+import git_start
 from sessions_agreement import WORKSPACE, agreement_style
-from sessions_base import (AGREEMENT, NO_WINDOW, Refusal, State, _out_of_view, _record_data, config_root, process_state,
+from sessions_base import (AGREEMENT, Refusal, State, _out_of_view, _record_data, config_root, process_state,
                            this_machine_stamp)
+from sessions_worktrees_remove import remove_worktree
 
 STALE_HOURS = 24  # idle this long, an agent worktree's agent is done (issue #22: "older than a day")
 MAX_AGENT_WORKTREES = 5  # more at once than parallel work needs: piling up
@@ -39,13 +42,24 @@ AGENT_FOLDER = ('.claude', 'worktrees')  # where the Agent tool puts them, under
 AGENT_PREFIX = 'agent-'
 BRANCH_PREFIX = 'worktree-'  # the Agent tool's branch for folder NAME: worktree-NAME
 NAMES_SHOWN = 3  # names a brief line lists before "..."
+# Keeps a user's status.showUntrackedFiles=no from hiding untracked files from the check before a removal (review
+# B-1), and a core.fsmonitor script from answering that nothing changed.
+HONEST_STATUS = ('-c', 'status.showUntrackedFiles=normal', '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false')
+# Verbs no worktree is asked by path: they run in the project's main tree, whose config and hooks are the user's own.
+IN_MAIN = frozenset(('branch', 'cherry', 'merge-tree', 'worktree'))
+NO_HOOKS = ('-c', f'core.hooksPath={git_start.NOWHERE}')  # a clean may run with no person asking for it
 FILES_SHOWN = 20  # ignored paths a named clean lists before "..."
 MB = 1024 * 1024
 # Build output at which a merged tree waits no day: a build tree holds 5 GiB on average (2026-10-28: 22, 114 GiB), a
 # script project's caches a few MB, so 1 GiB tells them apart.
 BIG_BUILD = 1024 * MB
 QUIET_HOURS = 1  # such a tree written to since (git or build output) may hold a resumed builder: no lock says so
+SETTINGS_OF_ITS_OWN = ('cannot look inside: this repository gives its worktrees settings of their own '
+                       '(extensions.worktreeConfig, left on by git sparse-checkout). `git sparse-checkout disable` in '
+                       'each that uses it, `git config --unset extensions.worktreeConfig`, delete each '
+                       '.git/worktrees/<name>/config.worktree, then `sessions.py worktrees --clean`')
 REFLOG_STAMP = re.compile(r'@\{(\d+)\}')
+COMMIT_ID = re.compile('[0-9a-f]{40}|[0-9a-f]{64}')
 # Ignored content a removal deletes unlisted: an ignored folder with one of these names, or a file with one of these
 # suffixes, is build output or a cache (regenerated). Any other ignored file (a report or evidence under Sinter's ignored
 # docs/, temp/) keeps the tree from a bulk clean; a clean naming the tree lists it and removes it.
@@ -131,14 +145,32 @@ class AgentWorktree:
         return not self.reasons and not self.waiting(now) and not self.named and bool(self.loose)
 
 
-def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
-    # stdin closed: Git for Windows asks "Should I try again? (y/n)" on a held file only when it can read an answer
+def _git(cwd: Path | git_start.Tree, *args: str,
+         env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """returncode -1 with the reason: git was not started, a Tree with no plain record included (cannot tell, never
+    clean). A worktree comes as a Tree wherever git could run what its folder names (status, reflog). `worktree remove
+    --force` in the main tree is judged by the record of the folder it names. No time limit: a removal is never killed
+    half done."""
+    tree, folder = (cwd, cwd.folder) if isinstance(cwd, git_start.Tree) else (None, cwd)
+    if args[:3] == ('worktree', 'remove', '--force'):
+        tree = git_start.Tree(folder, args[3])
     try:
-        return subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL,
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        ran = git_start.git(folder, *args, seconds=None, env=env, tree=tree,
+                            own=tree is None and _verb(args) in IN_MAIN)
     except OSError as error:  # no git, or a command line too long (Windows: a reflog of ~800 shas): that tree's reason
         return subprocess.CompletedProcess(['git', *args], -1, '', str(error))
+    return subprocess.CompletedProcess(ran.args, ran.returncode, _text(ran.stdout), _text(ran.stderr))
+
+
+def _verb(args: Sequence[str]) -> str:
+    at = 0
+    while args[at].startswith('-'):
+        at += 2 if args[at] == '-c' else 1
+    return args[at]
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
 
 
 def _blocks(porcelain: str) -> list[dict[str, str]]:
@@ -277,15 +309,69 @@ def _size_on_disk(tree: AgentWorktree) -> int:
     return _measure(tree.path, ['.'])[1]
 
 
-def _status(path: Path) -> tuple[int, list[str]]:
-    """(uncommitted, ignored entries) of a worktree; (-1, []) when git failed. No index rewrite (resets the idle clock);
+def _status(main: Path, path: Path) -> tuple[int, list[str]]:
+    """(uncommitted, ignored entries) of a worktree; (-1, []) when git failed or cannot tell: a clean status says
+    nothing of edits inside a submodule."""
+    dirty, ignored = _plain_status(main, path)
+    return (-1, []) if dirty == 0 and _holds_another(main, path) else (dirty, ignored)
+
+
+def _holds_another(main: Path, path: Path) -> bool:
+    try:
+        return git_start.holds_another(git_start.Tree(main, path))
+    except (OSError, subprocess.TimeoutExpired):  # cannot tell
+        return True
+
+
+def _plain_status(main: Path, path: Path) -> tuple[int, list[str]]:
+    """_status, submodules unseen; by the main tree's record of the worktree. No index rewrite (resets the idle clock);
     modes explicit, so no user config (status.showUntrackedFiles=no) hides what a removal deletes (j548 review B-1)."""
-    status = _git(path, '--no-optional-locks', 'status', '--porcelain', '--ignored', '-unormal',
-                  '--ignore-submodules=none')
+    if not _leads_to_record(main, path):
+        return -1, []
+    status = _git(git_start.Tree(main, path), *HONEST_STATUS, '--no-optional-locks', 'status', '--porcelain',
+                  '--ignored', '-unormal')
     if status.returncode != 0:
         return -1, []
     ignored = [_unquote(line[3:]) for line in status.stdout.splitlines() if line.startswith('!! ')]
     return len(status.stdout.splitlines()) - len(ignored), ignored
+
+
+def has_own_config(tree: git_start.Tree) -> bool:
+    """Its record still holds the file git sparse-checkout wrote: git_start reads no such tree, the setting off or on."""
+    try:
+        return os.path.lexists(os.path.join(tree.record(), 'config.worktree'))
+    except OSError:
+        return False
+
+
+def cannot_tell(main: Path, path: Path) -> str:
+    """The words for a status of -1, its lasting cause named: one `git sparse-checkout` leaves the setting on."""
+    try:
+        git_start.Tree(main, path).place()
+    except git_start.NoRecord as error:
+        is_set_apart = 'worktreeConfig' in str(error) or has_own_config(git_start.Tree(main, path))
+        return SETTINGS_OF_ITS_OWN if is_set_apart else f'cannot look inside: {error}'
+    except OSError:
+        return 'git status failed'
+    if not _leads_to_record(main, path):
+        return 'cannot look inside: its .git leads elsewhere than the main tree says'
+    return 'cannot look inside the submodule it holds' if _holds_another(main, path) else 'git status failed'
+
+
+def _last_look(main: Path, path: Path) -> subprocess.CompletedProcess[str] | None:
+    """None: clean. Else a removal that did not start, and why. Asked directly before each `worktree remove --force`:
+    without --force git would look itself, but by the folder's own word, and run what that names. A submodule: the
+    forced removal itself refuses it (git_start)."""
+    dirty, _ = _plain_status(main, path)
+    if dirty == 0:
+        return None
+    said = cannot_tell(main, path) if dirty < 0 else 'it contains modified or untracked files'
+    return subprocess.CompletedProcess([], -1, '', said)
+
+
+def _taken(main: Path, path: Path) -> subprocess.CompletedProcess[str]:
+    """The removal of a tree judged clean: looked at once more, its links taken away, then git."""
+    return _last_look(main, path) or remove_worktree(partial(_git, main), path, '--force')
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -304,18 +390,26 @@ def _cherry(main: Path, into: str, head: str) -> set[str] | None:
 Entry = tuple[str, float | None, str]  # a reflog line: sha, unix time, what moved it ("commit (amend): ...")
 
 
-def _reflog(cwd: Path, ref: str) -> list[Entry] | None:
-    """A reflog, newest first; None when git cannot read one or it is empty."""
+def _reflog(cwd: Path | git_start.Tree, ref: str) -> list[Entry] | None:
+    """A reflog, newest first; None when git cannot read one, it is empty, or a line of it does not begin with a commit:
+    callers hand these to git as arguments, and whoever writes in `.git` writes the lines."""
     ran = _git(cwd, 'reflog', 'show', '--format=%H %gd %gs', '--date=unix', ref)
     if ran.returncode != 0:
         return None
     entries = []
-    for line in ran.stdout.splitlines():
+    for line in ran.stdout.removesuffix('\n').split('\n'):  # splitlines also cuts at U+2028 and the like in a subject
         sha, _, rest = line.partition(' ')
+        if not COMMIT_ID.fullmatch(sha):
+            return None
         label, _, subject = rest.partition(' ')
         found = REFLOG_STAMP.search(label)
         entries.append((sha, float(found.group(1)) if found else None, subject))
     return entries or None
+
+
+def _head_log(main: Path, path: Path) -> list[Entry] | None:
+    """A worktree's own HEAD reflog, by the main tree's record."""
+    return _reflog(git_start.Tree(main, path), 'HEAD')
 
 
 def _amended(entries: list[Entry]) -> set[str]:
@@ -325,17 +419,20 @@ def _amended(entries: list[Entry]) -> set[str]:
 
 
 def _history(main: Path, into: str, branch: str,
-             head_log: list[Entry] | None = None) -> tuple[int, int, list[float], list[str]]:
+             head_log: list[Entry] | None) -> tuple[int, int, list[float], list[str]]:
     """Commits on `branch` not on `into`; commits its reflog or its worktree's HEAD log held that are on neither (reset
     away, made on a detached HEAD; an amend's replaced commit excepted); the logs' times; and reasons to keep it the
-    counts do not give (a merge commit not on `into`, which git cherry cannot judge; git could not tell)."""
+    counts do not give (a merge commit not on `into`, which git cherry cannot judge; git could not tell).
+    `head_log`: None = it could not be read, and the removal would delete commits no branch holds."""
     tip = f'refs/heads/{branch}'
     log = _reflog(main, tip)
     if log is None:
         return 0, 0, [], ['no branch history (reflog): look by hand']
-    logs = log + (head_log or [])
+    if head_log is None:
+        return 0, 0, [], ['no HEAD history (reflog) in it: look by hand']
+    logs = log + head_log
     stamps = [stamp for _, stamp, _ in logs if stamp is not None]
-    amended = _amended(log) | _amended(head_log or [])
+    amended = _amended(log) | _amended(head_log)
     shas = [sha for sha in dict.fromkeys(sha for sha, _, _ in logs) if sha not in amended]
     revs = [tip, *shas, '--not', f'refs/heads/{into}']
     left = _git(main, 'rev-list', '--count', *revs)
@@ -366,16 +463,34 @@ def _history(main: Path, into: str, branch: str,
     return len(unmerged), len(rewound), stamps, reasons
 
 
+def _admin_folder(path: Path) -> Path | None:
+    """Where the worktree's own `.git` file leads."""
+    try:
+        pointer = (path / '.git').read_text(encoding='utf-8', errors='surrogateescape').strip()
+    except OSError:
+        return None
+    return path / pointer[len('gitdir:'):].strip() if pointer.startswith('gitdir:') else None
+
+
+def _leads_to_record(main: Path, path: Path) -> bool:
+    """The status is asked by the main tree's record: a repository made in the folder since, or a `.git` file leading to
+    another, would go unseen in it."""
+    admin = _admin_folder(path)
+    try:
+        return admin is not None and _real(admin) == _real(git_start.Tree(main, path).record())
+    except git_start.NoRecord:
+        return False
+
+
+def _real(path: Path | str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
 def _admin_stamps(path: Path) -> list[float]:
     """When git last touched the worktree's own files (index, HEAD, logs/HEAD): add, commit, reset, checkout."""
-    try:
-        pointer = (path / '.git').read_text(encoding='utf-8').strip()
-    except OSError:
+    admin = _admin_folder(path)
+    if admin is None:
         return []
-    if not pointer.startswith('gitdir:'):
-        return []
-    admin = Path(pointer[len('gitdir:'):].strip())
-    admin = admin if admin.is_absolute() else path / admin
     stamps = []
     for part in ('index', 'HEAD', 'logs/HEAD'):
         try:
@@ -426,7 +541,7 @@ def _merged_build(main: Path, tree: AgentWorktree, now: float) -> int:
     it may be building its first) and neither git nor a build wrote there in the last QUIET_HOURS."""
     if tree.reasons or tree.named:
         return 0
-    log = (_reflog(main, f'refs/heads/{tree.branch}') or []) + (_reflog(tree.path, 'HEAD') or [])
+    log = (_reflog(main, f'refs/heads/{tree.branch}') or []) + (_head_log(main, tree.path) or [])
     if not any(subject.startswith('commit') for _, _, subject in log):
         return 0
     size, newest = 0, max([stamp for _, stamp, _ in log if stamp is not None] + _admin_stamps(tree.path), default=now)
@@ -450,19 +565,17 @@ def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
     elif own == into:
         tree.reasons.append(f'its branch {own} is the one work goes to (--into): look by hand')
     else:
-        head_log = None if tree.gone else _reflog(tree.path, 'HEAD')  # its own HEAD: detached commits live there
+        head_log = [] if tree.gone else _head_log(main, tree.path)  # its own HEAD: detached commits live there
         tree.unmerged, tree.rewound, stamps, kept = _history(main, into, own, head_log)
         tree.reasons += kept
     if not tree.gone:
         stamps += _admin_stamps(tree.path)
-        tree.dirty, tree.ignored_paths = _status(tree.path)  # after the idle clock above is read
+        tree.dirty, tree.ignored_paths = _status(main, tree.path)  # after the idle clock above is read
         tree.ignored = list(dict.fromkeys(_top(path) for path in tree.ignored_paths))
         tree.loose = [path for path in tree.ignored_paths if not _is_build(path)]
-        if tree.loose and tree.named:
-            tree.loose_size = _measure(tree.path, tree.loose)
     tree.active = max(stamps, default=None)
     if tree.dirty < 0:
-        tree.reasons.append('git status failed: look by hand')
+        tree.reasons.append(f'{cannot_tell(main, tree.path)}: look by hand')
     elif tree.dirty:
         tree.reasons.append(_plural(tree.dirty, 'uncommitted change'))
     if tree.unmerged:
@@ -470,6 +583,12 @@ def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
     if tree.rewound:
         tree.reasons.append(f"{_plural(tree.rewound, 'commit')} no longer on its branch (reset away or made on a "
                             f'detached HEAD), not on {into}: look by hand')
+    if not tree.gone and not tree.reasons:  # only a tree that may go: this reads all of it
+        from sessions_worktrees_holds import loose_entries, unseen_work  # call time: it imports this file
+        tree.reasons += unseen_work(main, tree.path)
+        tree.loose = loose_entries(tree.path, tree.ignored_paths)
+    if tree.loose and tree.named:
+        tree.loose_size = _measure(tree.path, tree.loose)
     if live_owner is not None:  # named, its lock's process running: freed only when the agent left nothing there
         if tree.reasons or tree.loose or _own_commits(main, tree) != 0:
             tree.reasons.insert(0, f'locked by live pid {live_owner} (a named one is unlocked only when clean, with '
@@ -507,9 +626,10 @@ def _own_commits(main: Path, tree: AgentWorktree) -> int | None:
     entry): 0 = the agent never committed, merged or not. None when git cannot tell."""
     tip = f'refs/heads/{tree.branch}'
     log = _reflog(main, tip)
-    if log is None:
+    head_log = _head_log(main, tree.path)
+    if log is None or head_log is None:
         return None
-    logs = log + (_reflog(tree.path, 'HEAD') or [])
+    logs = log + head_log
     shas = list(dict.fromkeys(sha for sha, _, _ in logs))
     ran = _git(main, 'rev-list', '--count', tip, *shas, '--not', log[-1][0])
     return int(ran.stdout) if ran.returncode == 0 and ran.stdout.strip().isdigit() else None
@@ -519,11 +639,11 @@ def _changed_since_scan(main: Path, into: str, tree: AgentWorktree) -> str:
     """What differs from the scan's verdict, read again just before git removes the tree (removal deletes its HEAD log
     and its ignored files): a commit now unmerged or reset away (a detached HEAD's included), an uncommitted change, an
     ignored entry that was not there. '' = nothing."""
-    unmerged, rewound, _, kept = _history(main, into, BRANCH_PREFIX + tree.name, _reflog(tree.path, 'HEAD'))
-    dirty, ignored = _status(tree.path)
+    unmerged, rewound, _, kept = _history(main, into, BRANCH_PREFIX + tree.name, _head_log(main, tree.path))
+    dirty, ignored = _status(main, tree.path)
     found = kept + ([f"{_plural(unmerged, 'commit')} not on {into}"] if unmerged else []) +         ([f"{_plural(rewound, 'commit')} no longer on its branch, not on {into}"] if rewound else [])
     if dirty != tree.dirty:
-        found.append('git status failed' if dirty < 0 else 'uncommitted changes')
+        found.append(cannot_tell(main, tree.path) if dirty < 0 else 'uncommitted changes')
     elif set(ignored) != set(tree.ignored_paths):
         found.append(f'ignored files: {_listed(sorted(set(ignored) ^ set(tree.ignored_paths)))}')
     return '; '.join(found)
@@ -534,11 +654,16 @@ def clean_judged(main: Path, into: str, trees: list[AgentWorktree], now: float) 
     (never `git worktree prune`: it drops the entries of the user's own worktrees on a drive not mounted now). A
     refusal from git keeps both and says why. A tree is judged again just before git removes it (a change since the
     scan keeps it), and its branch after: unmerged now -> kept, the outcome says so. A bulk clean keeps a tree holding
-    ignored files that are not build output; a named one removes it after listing them. Never --force: git refuses a dirty or locked tree. Not atomic: on
-    Windows a file a program holds stops it partway."""
+    ignored files that are not build output; a named one removes it after listing them. One --force, after _last_look:
+    git still refuses a locked tree. Not atomic: on Windows a file a program holds stops it partway."""
+    from sessions_worktrees_holds import loose_entries, unseen_work  # call time: it imports this file
+    from sessions_worktrees_record import entry_holds
     for tree in trees:
         if tree.gone and not tree.locked and not tree.path.exists():
-            dropped = _git(main, 'worktree', 'remove', str(tree.path))  # folder missing: removes the entry only
+            if held := entry_holds(main, tree.path):
+                tree.outcome = f"folder gone, git's entry kept: {'; '.join(held)}"
+                continue
+            dropped = remove_worktree(partial(_git, main), tree.path)  # folder missing: removes the entry only
             tree.outcome = "folder gone: git's entry removed, branch kept" if dropped.returncode == 0 else \
                 f"folder gone; removing git's entry failed: {dropped.stderr.strip()[:120]}"
             continue
@@ -551,6 +676,12 @@ def clean_judged(main: Path, into: str, trees: list[AgentWorktree], now: float) 
             changed = 'in use again'
         if changed:
             tree.reasons.append(f'changed since the scan: {changed}')
+            continue
+        if unseen := unseen_work(main, tree.path):
+            tree.reasons += unseen
+            continue
+        if tree.loose != (loose := loose_entries(tree.path, tree.ignored_paths)):
+            tree.reasons.append(f'changed since the scan: a repository in {_listed(loose)}')
             continue
         if tree.locked:  # only a Claude agent lock --clean frees gets here (lock_note; removable() keeps the rest)
             if not tree.lock_note:
@@ -566,28 +697,31 @@ def clean_judged(main: Path, into: str, trees: list[AgentWorktree], now: float) 
                 print(f'    {path}')
             if len(tree.loose) > FILES_SHOWN:
                 print(f'    ... {len(tree.loose) - FILES_SHOWN} more')
-        removed = _git(main, 'worktree', 'remove', str(tree.path))
+        removed = _taken(main, tree.path)
         if removed.returncode != 0:
             if tree.locked:  # the lock back as it was: a kept tree is left as found
                 relocked = _git(main, 'worktree', 'lock', '--reason', tree.lock_reason, str(tree.path))
                 if relocked.returncode != 0:
                     tree.reasons.append(f'its lock is gone: git worktree lock failed ({relocked.stderr.strip()[:120]}); '
                                         f'lock it again by hand (reason: {tree.lock_reason})')
+            why = f'git worktree remove failed ({removed.stderr.strip()[:160]})'
+            if removed.returncode == -1 or (tree.path / '.git').is_file() and _status(main, tree.path)[0] == 0:
+                tree.reasons.append(f'{why}: look by hand')  # not started, or git refused before it deleted anything
+                continue
             tree.reasons.append(
-                f'git worktree remove failed ({removed.stderr.strip()[:160]}); if a program holds a file there, the '
-                f'folder may be partly deleted: close it, delete the folder, then git worktree remove '
-                f'{tree.path.as_posix()} and git branch -D {tree.branch} (its work is on {into})')
+                f'{why}; if a program holds a file there, the folder may be partly deleted: close it, delete the '
+                f'folder {tree.path.as_posix()}, then git branch -D {tree.branch} (its work is on {into})')
             continue
         removed_text = f'removed (ignored content deleted: {_listed(tree.ignored)})' if tree.ignored else 'removed'
         removed_text += f'; {tree.lock_note}: unlocked first' if tree.locked else ''
         # read again: a commit made after the scan (an agent still finishing) is on the branch alone now
-        unmerged, rewound, _, kept = _history(main, into, tree.branch)
+        unmerged, rewound, _, kept = _history(main, into, tree.branch, [])
         if unmerged or rewound or kept:
             state = kept + ([f"{_plural(unmerged, 'commit')} not on {into}"] if unmerged else []) + \
                 ([f"{_plural(rewound, 'commit')} no longer on it, not on {into}"] if rewound else [])
             tree.outcome = f"{removed_text}; branch kept: {'; '.join(state)}"
             continue
-        deleted = _git(main, 'branch', '-D', tree.branch)  # -D: a cherry-picked branch is not an ancestor
+        deleted = _git(main, *NO_HOOKS, 'branch', '-D', tree.branch)  # -D: a cherry-picked branch is not an ancestor
         tree.outcome = removed_text if deleted.returncode == 0 else \
             f'{removed_text}; branch delete failed: {deleted.stderr.strip()[:120]}'
 
@@ -600,7 +734,7 @@ def _orphans(main: Path, into: str, checked_out: set[str]) -> list[str]:
         branch = _short(ref) or ref
         if branch in checked_out:
             continue
-        unmerged, rewound, _, kept = _history(main, into, branch)
+        unmerged, rewound, _, kept = _history(main, into, branch, [])
         state = kept + ([f"{_plural(unmerged, 'commit')} not on {into}"] if unmerged else []) + \
             ([f"{_plural(rewound, 'commit')} no longer on it, not on {into}"] if rewound else [])
         found.append(f"{branch} {'; '.join(state) or 'merged'}")
@@ -710,14 +844,14 @@ def _other_lines(main: Path, into: str) -> list[str]:
             continue
         size = _measure(path, ['.'])[1]
         total += size
-        dirty, ignored = _status(path)
+        dirty, ignored = _status(main, path)
         head = block.get('HEAD', '')
         unmerged = _cherry(main, into, head)
         merges = _git(main, 'rev-list', '--count', '--merges', head, '--not', f'refs/heads/{into}')  # cherry skips them
         build = _measure(path, [entry for entry in ignored if _is_build(entry)])[1]
         loose = [entry for entry in ignored if not _is_build(entry)]
         state = (['locked'] if 'locked' in block else []) + \
-            (['git status failed'] if dirty < 0 else [_plural(dirty, 'uncommitted change')] if dirty else []) + \
+            ([cannot_tell(main, path)] if dirty < 0 else [_plural(dirty, 'uncommitted change')] if dirty else []) + \
             (['git cherry failed'] if unmerged is None or merges.returncode != 0 else
              ([f"{_plural(len(unmerged), 'commit')} not on {into}"] if unmerged else []) +
              ([f"{_plural(int(merges.stdout), 'merge commit')} not on {into}"] if merges.stdout.strip() != '0' else []))
@@ -733,10 +867,10 @@ def _other_lines(main: Path, into: str) -> list[str]:
 def workspace_root(cwd: Path) -> Path | None:
     """cwd's top level when it is a workspace board root (its agreement holds `Style: workspace`, j231 ruling), else
     None: a per-project board or no agreement keeps the one-repository run (design D5)."""
-    top = _git(cwd, 'rev-parse', '--show-toplevel')
-    if top.returncode != 0:
+    where = git_start.place(cwd)
+    if where is None:
         return None
-    root = Path(top.stdout.strip())
+    root = where.top
     try:
         text = (root / AGREEMENT).read_text(encoding='utf-8', errors='replace')  # as the sessions code reads it
     except OSError:

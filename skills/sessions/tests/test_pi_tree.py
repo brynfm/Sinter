@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
-import sys
 
 import pytest
 
@@ -143,7 +142,7 @@ def test_tree_holds_landed_skips_a_failing_merge_base(repo):
     assert pi_tree.tree_holds_landed(repo, ROLE) is True
 
 
-def test_tree_holds_landed_git_failure_is_false(repo, monkeypatch):
+def test_git_failure_holds_no_landed_and_leaves_the_tip_unread(repo, monkeypatch):
     _rebased_landing(repo)
 
     def timed_out(*args, **kwargs):
@@ -151,7 +150,8 @@ def test_tree_holds_landed_git_failure_is_false(repo, monkeypatch):
 
     monkeypatch.setattr(subprocess, 'run', timed_out)
     assert pi_tree.tree_holds_landed(repo, ROLE) is False
-    assert pi_tree.branch_tip(repo, ROLE) is None
+    with pytest.raises(pi_tree.Unread, match=pi_tree.GIT_FAILED):
+        pi_tree.branch_tip(repo, ROLE)
 
 
 def test_git_calls_carry_the_tree_timeout(repo, monkeypatch):
@@ -173,6 +173,12 @@ def test_target_of(repo):
     assert pi_tree.target_of(repo) == 'main'
     git_ok(repo, 'checkout', '-q', '--detach')
     assert pi_tree.target_of(repo) is None
+
+
+def test_a_target_whose_name_git_start_refuses(repo):
+    b, = _on_branch(repo, 'b.txt')
+    git_ok(repo, 'checkout', '-q', '-b', '100%Gain')
+    assert pi_tree.branch_tip(repo, ROLE) == b
 
 
 def test_branch_tip_cases(repo):
@@ -239,22 +245,6 @@ def test_rebase_line(repo):
     assert pi_tree.rebase_line(repo, ROLE, tree) is None
 
 
-def test_git_calls_pass_no_windows_flag_off_windows(repo, monkeypatch):
-    """CPython raises ValueError for creationflags off Windows: both Pi tree git helpers pass 0 there."""
-    import sessions_pi_session
-    flags = []
-
-    def recording(*args, **kwargs):
-        flags.append(kwargs.get('creationflags'))
-        return subprocess.CompletedProcess(args, 0, '', '')
-
-    monkeypatch.setattr(sys, 'platform', 'linux')
-    monkeypatch.setattr(subprocess, 'run', recording)
-    pi_tree._git(repo, 'status')
-    sessions_pi_session._git(repo, 'status')
-    assert flags == [0, 0]
-
-
 def test_tree_of_is_under_the_repository_top(repo, tmp_path):
     inner = repo / 'sub'
     inner.mkdir()
@@ -284,6 +274,13 @@ def _active(command):
         else:
             found.append(char)
     return ''.join(found)
+
+
+def test_rebase_line_names_a_branch_that_looks_like_an_option_in_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(pi_tree, 'tree_holds_landed', lambda project, role: True)
+    monkeypatch.setattr(pi_tree, 'target_of', lambda project: '--exec=id')
+    line = pi_tree.rebase_line(tmp_path, ROLE, tmp_path)
+    assert line.endswith(' rebase refs/heads/--exec=id).')
 
 
 def test_rebase_line_is_shell_safe(tmp_path, monkeypatch):

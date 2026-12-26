@@ -1,17 +1,15 @@
 ---
 name: sessions
-description: Find and message the project's registered sessions by role. Use before asking or handing work to another session; when work needs another session; when told to contact one; when its question, handover or hand-back arrives; to set a project up, register, list sessions, or the coordinator.
+description: Find and message the project's sessions by role. Use before asking or handing work to another; when told to contact one; when its question or handover arrives; to set up, register or list sessions, or the coordinator; to hunt for speed, security holes, silent failures; to sweep the backlog.
 ---
 
 # sessions: find the role that owns the work
 
-Several sessions can back a project role, one active at a time; one holds it (`sessions.py role show|join|claim|release`). Check registration first. §8: suggest sessions to start.
+Several sessions can back a project role; one holds it, its work moves with it (`sessions.py role show|join|claim|release`). Check registration first. §8: suggest sessions to start.
 
-- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). `sessions.py` below: either. Independent calls: one message.
-- Bulk reads, plans: `${CLAUDE_SKILL_DIR}/fan-out.md`.
-- Pi sessions: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
-- Projects (dates, cross-session tasks, `Project:` lines): `${CLAUDE_SKILL_DIR}/projects.md`.
-- Project guide defaults to CLAUDE.md. Shared guides: suggest.md.
+- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). `sessions.py` below: either.
+- Bulk reads: `${CLAUDE_SKILL_DIR}/fan-out.md`. Beside it: plans `batch.md`; hunts, backlog sweeps `hunt.md`; Pi sessions `pi-sessions.md`; projects (dates, cross-session tasks) `projects.md`, for a `Project:` line only its Handovers.
+- The project's guide: the file `sessions.py instructions` names.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read it now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
 - `pi run|status|stop|report|diff|verdict|land|clean|models|local`, `gpu`: `${CLAUDE_SKILL_DIR}/pi-workers.md`; `pi scan|propose`: `${CLAUDE_SKILL_DIR}/pi-setup.md`; a Pi worker runs only `busy`.
@@ -34,13 +32,13 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - Two rows, one name: pick by note and id, else ask the user.
 - You carry an outcome in any part. Another's work: only a risky area it owns or a file it is changing now. Its owner not running: tell the user in one line; carry on. Do it yourself only if it is small.
 - "Registered, not running": closed, or running under a changed conversation not yet registered (then also a `(no name)` row). Tell the user which session the work needs; its requests wait.
-- Warnings after the rows name who should act: act on yours. Message another session about one only when it concerns your own request (you wait on it or it holds it), once; else it is the user's.
+- Warnings after the rows name who should act: act on yours. Message another session about one only when it concerns your own request, once; else it is the user's.
 - "not set up": §6.
 
 ## 2. Sending
 
 - Bundle asks per owner. Each message costs a turn. **Never broadcast.** Only the coordinator may relay the user's instruction to all concerned.
-- **Cold** (`cold`, idle over an hour): the hook may queue instead of waking. Never resend a filed job (`j<id>`) or note (`n<id>`). On `Not sent, not filed: no label`, resend the same message with one prefix on its first line (§4).
+- **Cold** (`cold`: cache expired): the hook may queue instead of waking. Never resend a filed job (`j<id>`) or note (`n<id>`). On `Not sent, not filed: no label`, resend the same message with one prefix on its first line (§4).
 - `Work:` requests action (a job). `Note:` is information only. `Into j<N>:` adds a note to the receiver's open job. Outside sessions and anyone you wait on take work only.
 - `sessions.py queue SESSION --job "<line>" --work` files even for closed sessions. For notes substitute `--note` or `--into j<N>`. The coordinator decides when to wake.
 - Do small things yourself; hand over only another's work (§1). Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.
@@ -50,7 +48,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
   3. Tell the user in one line; end your turn: the hand-back wakes you. Meanwhile only small work on the same job.
 - **When the answer comes:** `sessions.py wait --done`, then carry on from your `--then`.
 - **Idle notice:** hand-back received, ignore. If they hold your request (`(N open)`), wait while they await another session, else remind them once. Request missing: resend once. Still missing next notice: tell the user and stop.
-- `SESSION`: a name from the listing, or its id (first eight chars); never an address.
+- `SESSION`: a role (`role:<role>`), a listed name or an id (first eight chars); never an address.
 - Never ask another session to do what your own was refused.
 
 ## 3. Receiving
@@ -108,12 +106,12 @@ The preview shows only line one. Include context, your name and first eight id c
 
     sessions.py register --note "<Outcome or role>: <what you carry now>. Owns: <risky areas, else none>."
 
-- Write the note yourself, folding in the user's hint: one or two lines, at most 300 characters, other sessions by name, never address.
+- Write the note yourself, folding in the user's hint: at most 300 characters, other sessions by name, never address.
 - Register when your row says `No note yet` or the conversation changed, when your work settles outside your note, or the user asks.
-- After `/clear`, register once the user has renamed the conversation.
+- After `/clear`, name the chat (`renameSession`, else the user's /rename), then register.
 - A running session's note already claims your role or risky area: tell the user; claim nothing.
 - `--coordinator`: the session that set the project up (§6), or the one the user names.
-- Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role here (then ask the user to /rename it); `sessions.py forget SESSION` deletes its file. Transcript gone: `recover-prompt X` (new session).
+- Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role here (then name the chat); `sessions.py forget SESSION` deletes its file. Transcript gone: `recover-prompt X` (new session).
 
 ## 6. Setup
 
@@ -123,19 +121,19 @@ Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style:
 
 ## 7. When the plumbing fails
 
-- The listing cannot read the records, or none carries this machine's stamp: use `ListAgents` (addresses, no notes), tell the user. `sessions.py check` tests this machine: run it on a new one and after a Claude Code update.
+- The listing cannot read the records, or none carries this machine's stamp: use `ListAgents`, tell the user. `sessions.py check` tests this machine: run it on a new one and after a Claude Code update.
 
 ## 8. With a coordinator
 
-When the agreement has "With a coordinator", one session paces the others for the user.
+Agreement has "With a coordinator": one session paces the others.
 
-- **Your status line,** when you start or finish a task and before you stop: `sessions.py status --doing "<line>" --next "<task>" --stuck "<line>" --on WHO`. An option replaces its field, `""` clears one, the rest is kept; `--job-done [j<id>]` closes your current job or that one. Up to five `--next`, in order, each naming its plan and task or its request; each becomes a job you keep by its `j<id>` (list it again so; current job's rest stays `--doing`); mark one that lands what the user can use, play or see `[delivers]`. `--stuck` needs `--on`: `user` (only they can answer), the session you wait on, or `blocked` (tree, running program, gate). Name its ask `(ask a3)`. A `go` start clears `--stuck`; `wait --on` sets `--stuck`, `wait --done` clears it.
-- **Before other work** (anything the user did not ask for in your own window; the tasks of a plan handed to you included): `sessions.py go --entry j<id>` for a job, else `sessions.py go --task "<the task>"`. Each backlog or queued item its own `go`. When, and what to do on stop: the agreement.
-- **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]` on yourself; `park --off` on resuming.
-- **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user.
+- **Your status line,** when you start or finish a task and before you stop: `sessions.py status --doing "<line>" --next "<task>" --stuck "<line>" --on WHO`. An option replaces its field (`""` clears it); `--job-done [j<id>]` closes your current job or that one. Up to five `--next`, in order, each naming its plan and task or its request; each becomes a job you keep by its `j<id>` (list it again so; current job's rest stays `--doing`); mark one that lands what the user can use, play or see `[delivers]`. `--stuck` needs `--on`: `user` (only they can answer), the session you wait on, or `blocked` (tree, running program, gate). Name its ask `(ask a3)`. `go` clears `--stuck`; `wait --on` sets it, `wait --done` clears it.
+- **Before other work** (anything the user did not ask for in your own window; a handed plan's tasks too): `sessions.py go --entry j<id>` for a job, else `sessions.py go --task "<the task>"`. Each backlog or queued item its own `go`. When, and what to do on stop: the agreement.
+- **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]`; `park --off` on resuming.
+- **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user. One outside Claude: `msg send --to role:coordinator`; it only paces.
 - **What only the user may do or decide** (a refused push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. Work goes on without it: add `--later` (never pushed to the phone). In Needs you till `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
-- Even without a board, give the decision and options or exact command once. For updates, check `sessions.py ask`. Verify job, detail and PC-only status separately. Never infer scope from wording. Reference only your single unchanged, unanswered ask on this job. State what is pending with its real ID (`ask a12`). Never repeat or reword the question or command. Keep urgency, `--later` and PC-only limits. New scope, options or decisions need a distinct `--why`.
+- Even without a board, give the decision and options or exact command once. For updates, check `sessions.py ask`. Answered: `ask --answer aN` (user's), `ask --decision aN` (coordinator's). Verify job, detail and PC-only status separately. Never infer scope from wording. Reference only your single unchanged, unanswered ask on this job. State what is pending with its real ID (`ask a12`). Never repeat or reword the question or command. Keep urgency, `--later` and PC-only limits. New scope, options or decisions need a distinct `--why`.
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories. `trust`, `store setup`, `privacy rules|mark|unmark`.
 - **Coordinator setup** (user asks): `${CLAUDE_SKILL_DIR}/onboarding.md`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; on yes, `sessions.py open --name N --brief-file F` opens a due role. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage your own list:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`. **Labels, notes, repeats, folds, keep:** `${CLAUDE_SKILL_DIR}/notes.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; `sessions.py offer`: one button opens a due role. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage your own list:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`. **Labels, notes, repeats, folds, keep:** `${CLAUDE_SKILL_DIR}/notes.md`.

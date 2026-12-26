@@ -299,6 +299,17 @@ test('sessionOf: a session or the coordinator on the data, with a short id; null
   assert.deepEqual(sessionOf(asking, CO), { id: CO, name: 'coordinator', shortId: '73239255' })
   assert.equal(sessionOf(asking, 'nobody'), null)
   assert.equal(sessionOf(null, GUNS), null)
+  // A coordinator outside Claude: its id is a role member's, so no terminal, command, tab or chat is ever its own.
+  const name = 'codex-0a1b2c3d (guns lead, Codex)'
+  const lead = harness => ({ board: { ...asking.board, coordinator: { name, id: 'codex-0a1b2c3d', running: true, harness, asks: [ASK] } } })
+  const inCodex = lead('codex')
+  assert.equal(sessionOf(inCodex, 'codex-0a1b2c3d'), null)
+  assert.equal(askMatches(inCodex, 'codex-0a1b2c3d', ASK), null)
+  assert.equal(chatTarget(inCodex, `Coordinator \u00b7 ${name}`, 'Claude Code'), null)
+  assert.deepEqual(openAllTargets(inCodex, [name, 'guns'], null).map(t => t.id), [GUNS])
+  assert.equal(tabOwner(inCodex, name), null)
+  assert.equal(sessionOf(inCodex, GUNS).name, 'guns')
+  assert.equal(sessionOf(lead('claude'), 'codex-0a1b2c3d').name, name)
 })
 
 test('askMatches: the session only when the latest data holds that ask equal in id, time and command (S12)', () => {
@@ -497,8 +508,14 @@ test("terminalOptions: with tmux, attach to the session's tmux session or make i
     name: 'flight [b14be18e]', cwd: '/home/robin/dev/acme', shellPath: 'tmux',
     shellArgs: ['new-session', '-A', '-s', 'acme-flight', '-c', '/home/robin/dev/acme'],
   })
-  assert.deepEqual(terminalOptions(s, 'Acme', '/home/robin/dev/acme', false), { name: 'flight [b14be18e]', cwd: '/home/robin/dev/acme' })
+  assert.deepEqual(terminalOptions(s, 'Acme', '/home/robin/dev/acme', false), {
+    name: 'flight [b14be18e]', cwd: '/home/robin/dev/acme', env: { NoDefaultCurrentDirectoryInExePath: '1' } })
   assert.deepEqual(terminalOptions(s, 'Acme', undefined, true).shellArgs, ['new-session', '-A', '-s', 'acme-flight'])
+})
+
+test("terminalOptions: tmux gets no text it would expand, neither a folder's nor the board data's", () => {
+  const args = terminalOptions({ name: null, shortId: '#(touch mark)' }, 'Acme#(x)', '/dev/a#(touch mark)', true).shellArgs
+  assert.deepEqual(args, ['new-session', '-A', '-s', 'acme-x-touch-mark'])
 })
 
 test("terminalAsk: a fresh ask gives its session; stale, from the future, or not one gives null; mid-write undefined", () => {

@@ -170,7 +170,7 @@ def _always_block(item: Item, root: Path) -> list[str]:
             problem = part[2] if len(part) > 2 and part[2] else ''
             lines.append(f'    {part[0]}: ~{_number(part, 1):,} tokens' + (f' ({problem})' if problem else ''))
     if memory:
-        lines.append('  CLAUDE.md files and their imports:')
+        lines.append('  instruction files and their imports:')
         lines += [f'    {part[0]}: ~{_number(part, 1):,} tokens' for part in memory]
     return lines + [f'  {ALWAYS_FIX}'] + _owner_lines(root, [part[0] for part in rules])
 

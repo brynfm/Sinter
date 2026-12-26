@@ -15,11 +15,12 @@ from sinterlib import status as statusing  # noqa: E402
 # D3 (j759): the no-extension path. Names asking Claude only: no command, no side bar (a machine without the
 # extension has neither). The cache comes from an earlier check; this line never starts one.
 UPDATE_FORWARD = 'Sinter update available: {count} new. Say "update Sinter" to get it.'
+OWN_LIST_WRONG = f'Sinter: {config.LOCAL_LIST_DEFAULT} has a mistake. Run: sinter.py status --harness {config.CLAUDE}'
 UPDATE_REPLACED = 'Sinter update available: a new history. Say "update Sinter" to get it.'
 
 
 def brief_line(sinter_dir: Path, env) -> str:
-    """The line, or '' when the machine matches or anything fails: never in a session's way."""
+    """The line, or '' when the machine matches or anything else fails: never in a session's way."""
     try:
         old = old_install.find(env, config.CLAUDE)  # I-6, rev 4.2 I-1: status names the way out first
         if old is not None:
@@ -27,7 +28,10 @@ def brief_line(sinter_dir: Path, env) -> str:
         record = planning.load_record(config.config_dir(env))
         if not record.machine:
             return ''
-        context = config.load(sinter_dir, env, record.machine, record)
+        try:
+            context = config.load(sinter_dir, env, record.machine, record)
+        except config.OwnListRefusal:
+            return OWN_LIST_WRONG
         return statusing.brief(statusing.lists(context, record, planning.build(context, record), None))
     except Exception:
         return ''

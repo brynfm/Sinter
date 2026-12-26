@@ -1,4 +1,5 @@
 """Copies of marketplace plugins' skills (j361): the copy script, the packs it made, the machines that take them."""
+# testing-select: reads agents/**/*.md, harness/antigravity/machine-*.json, harness/antigravity/skills/**/*, machines/*.json, rules/**/*.md, skills/**/*.md, third-party/**/*
 import hashlib
 import importlib.util
 import json

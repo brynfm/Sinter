@@ -48,15 +48,17 @@ def test_a_command_guard_review_brief_names_the_shell_quoting_forms():
                    'locale `$"..."`', 'heredoc delimiter', 'backtick escape', "here-strings `@'...'@`",
                    'typographic quotes', '`--%`', 'names the covering test or reports the gap'):
         assert needle in brief, needle
-    assert "a command-guard review's brief" in ' '.join(read('rules/agents.md').split())
+    assert "a command-guard review's brief" in ' '.join(read('rules/on-demand/agents.md').split())
 
 
 def test_review_first_only_for_history_data_secrets_deployments():
     # Owner 2026-12-18 (j723): every change lands first, its review behind, except these; the job stays open until
-    # the findings close. New work keeps its spec and review before the build.
-    rule = next(part for part in read('rules/agents.md').split('\n- ') if part.startswith('Land first, review behind'))
+    # the findings close. New work keeps its spec and review before the build. The always-loaded text says it too: it
+    # decides the order of work.
+    rule = next(part for part in read('rules/on-demand/agents.md').split('\n- ') if part.startswith('Land first, review behind'))
     text = ' '.join(rule.split())
     assert 'Review first only for history rewrites, data migrations, keys and secrets, deployments' in text
     assert 'stays open until its findings close' in text
-    design = ' '.join(read('rules/working-with-the-user.md').split())
-    assert 'Else a short spec and its review, then build' in design
+    assert 'A spec or plan written -> its independent review, unasked' in ' '.join(read('rules/on-demand/agents.md').split())
+    short = ' '.join(read('rules/agents.md').split())
+    assert 'Before landing only for history, data migrations, keys, deployments' in short

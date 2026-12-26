@@ -1,15 +1,19 @@
-"""Codex hook launcher: the one command ~/.codex/hooks.json runs, under every event it registers.
+"""Codex hook launcher: the one script ~/.codex/hooks.json runs, under every event it registers: by path, or through
+runpy with the same __file__, argv and __main__ where a missing file must stay silent (codex.QUIET_START).
 stdin = Codex hook payload (JSON); the event = its `hook_event_name`.
 - A known non-guard event (IDLE_HANDLERS) whose payload names no tool -> its handler: no guard file loaded, never
-  blocks (exit 0, own errors swallowed). SessionStart prints session_start_lines, flushed, then privacy_lines (stdout
-  = context for the chat); at least one line always, so silence means the hook did not run.
+  blocks (exit 0, own errors swallowed). SessionStart prints session_start_lines, flushed, then privacy_lines and
+  handoff_lines (stdout = context for the chat); at least one line always, so silence means the hook did not run. It
+  and Stop, which prints nothing, call undo_stopped_write.
 - Anything else (PreToolUse, an unknown or missing event, non-JSON, a payload naming tool_name/tool_input) -> the
   guard: codex_guard.hook_output, loaded by path from this file's folder. Refusal = exit 2, reason on stderr. Stdin
   naming no event that the guard would allow -> refused. Own failure on that path (codex_guard.py missing or broken:
   nothing can judge) -> the command runs with the OFF warning (owner word O2).
   Every OFF answer = off_answer() on stdout, exit 0; record_off keeps the first one's {at, reason} until an install
   clears it; SessionStart says since.
-- Residual: past hooks.json's timeout for the event Codex runs the command and says nothing, here or in its output.
+- Past hooks.json's timeout for the event Codex runs the command and says nothing: the guard's answer comes within
+  ANSWER_SECONDS, a refusal when it is not done by then. Residual: a Python that starts later than the time between;
+  over 100 KB of text built to hold one regex.
 Stdlib only, Python 3.10+, runs under `python -I`: loads files by path from its own folder, never sys.path or cwd."""
 import hashlib
 import json
@@ -17,7 +21,9 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import warnings
+from collections import namedtuple
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +32,10 @@ ADAPTER = 'codex_guard.py'
 ADAPTER_MODULE = 'codex_guard'
 EVENT_KEY = 'hook_event_name'
 TOOL_KEYS = ('tool_name', 'tool_input')  # a payload holding one goes to the guard, whatever its event
+ANSWER_SECONDS = 20.0  # below PreToolUse's `timeout` in hooks.json (a test pins it)
+LATE_TEXT = (f'Sinter guard: this line was not checked within {ANSWER_SECONDS:g} seconds, so it did not run. Split it into '
+             'shorter commands; write a long file with the file tool. A short line refused this way: the computer is '
+             'busy, try again.')
 ERROR_TEXT = 'Sinter guard: error judging this command, refused; report it'  # codex_guard.ERROR_TEXT
 INSTALL_COMMAND = 'python sinter.py install --harness codex --apply'  # codex_guard.INSTALL_COMMAND
 OFF_TEXT = 'Sinter guard OFF: {reason}; reinstall (`' + INSTALL_COMMAND + '`)'  # codex_guard.OFF_TEXT
@@ -34,6 +44,13 @@ OFF_SINCE_LINE = 'Sinter guard OFF since {at}: {reason}; reinstall'  # SessionSt
 GUARD_OFF_FILE = 'guard-off.json'  # under STATE: {at, reason} of the first OFF answer (sinterlib/codex.py GUARD_OFF_ID)
 OFF_REASON_CAP = 200  # characters of a recorded reason shown at SessionStart
 AT_CAP = 40  # characters of a proof's time shown there: the file is the same user's to write
+OWN_STATE = ('.sinter', 'sinter')  # under home; the names there that are nobody's data (store_move.own_state)
+NOT_DATA = ('installed.json', 'calls.jsonl', 'calls.jsonl.1', 'update-check.json', 'update-check.lock',
+            'update-apply.lock')
+HALF_COPY = '.sntr-mv'  # store_move.TEMP_SUFFIX
+RECORD = ('sinter', 'installed.json')  # under a Claude config folder
+TWO_HOMES_LINE = ('Sinter: two Sinter homes: ~/.sinter holds data that no chat sees now. The user brings them together '
+                  'with `python sinter.py install --harness codex`, then --apply.')
 NO_EVENT_TEXT = 'Sinter guard: hook input names no event, refused; report it'
 STATE = ('.codex', 'sinter')  # under home (codex_guard.STATE)
 LAUNCHED_FILE = 'launched.json'  # install writes it: {"hashes": {file name: sha256}} of what it put beside this file
@@ -51,6 +68,17 @@ SURFACE_NAME = re.compile(r'[\w .-]{1,64}')  # a key in the proof and a word in 
 # Beside this file, dependency order (sinterlib/codex.py PRIVACY_FILES): SessionStart's privacy line only. In
 # launched.json (CHANGED_LINE) but not guard files: never in the proof, never OFF_LINE.
 PRIVACY_FILES = ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_privacy.py')
+FOLD_FILE = 'testing_fold.py'  # beside this file (sinterlib/codex.py FOLD_FILE): fold_records only
+CHAT_FILE = 'chat_hook.py'  # beside this file (sinterlib/codex.py CHAT_FILE): the chat's handoff file
+BESIDE_FILES = (*PRIVACY_FILES, FOLD_FILE, CHAT_FILE)
+CHAT_ID = re.compile(r'[0-9A-Za-z-]{1,64}')
+HANDOFF_LINE = 'Sinter handoff file for this chat: '  # AGENTS-head.md names it
+NO_HANDOFF_LINE = "Sinter: no handoff file is kept here: this chat started below the project's top folder."
+LINKED_HANDOFF_LINE = ("Sinter: no handoff file is kept here: this project's Sinter folder is a link or belongs to "
+                       'another user.')
+STORE_JOURNAL = ('.claude', 'session-roles', 'sessions.db-journal')  # beside the store, under the main tree
+UNDO_SCRIPT = 'sessions/sessions_store_undo.py'  # run.py's word for it
+UNDO_SECONDS = 4.0  # well below SessionStart's and Stop's `timeout` in hooks.json
 PRIVACY_MODULE = 'outside_hook_privacy'
 PRIVACY_CONFIG = ('.claude', 'privacy.json')  # outside_hook_privacy.CONFIG
 PRIVACY_CONFIG_BYTES = 256 * 1024  # a larger one is not parsed: 10 MB took longer than SessionStart's timeout
@@ -193,7 +221,7 @@ def session_start_lines(home, folder=None, surface=UNKNOWN_SURFACE):
     record = _json_file(state / LAUNCHED_FILE)
     recorded = record.get('hashes') if isinstance(record, dict) else None
     lines, live = [], None
-    guard_names = [name for name in recorded if name not in PRIVACY_FILES] if isinstance(recorded, dict) else ()
+    guard_names = [name for name in recorded if name not in BESIDE_FILES] if isinstance(recorded, dict) else ()
     off = guard_off_line(folder, guard_names)
     if off:
         lines.append(off)
@@ -209,7 +237,7 @@ def session_start_lines(home, folder=None, surface=UNKNOWN_SURFACE):
             changed.append(LAUNCHER)
         if changed:
             lines.append(CHANGED_LINE.format(names=', '.join(changed)))
-    guard_live = None if live is None else {name: sha for name, sha in live.items() if name not in PRIVACY_FILES}
+    guard_live = None if live is None else {name: sha for name, sha in live.items() if name not in BESIDE_FILES}
     proven_at = _proven_at(state, guard_live, surface)
     if surface == UNKNOWN_SURFACE and not lines:
         return [UNNAMED_LINE]
@@ -227,21 +255,93 @@ class OnNetwork(Exception):
     """git_root met a path on another host: nothing opened there, so what it holds is unknown."""
 
 
-def _links_to_network(path):
-    """A link whose target is on the network (`\\\\?\\C:` is how Windows spells a local one)."""
-    try:
-        target = os.readlink(path)
-    except OSError:  # no link
-        return False
-    return on_network(target) and not re.match(r'\\\\\?\\[A-Za-z]:', target)
+LINKS_MOST = 40  # outside_hook_paths.LINKS_MOST, as the walk below
+LOCAL_DRIVE = re.compile(r'^\\\\\?\\(?=[A-Za-z]:)')  # how Windows spells a link's local target
+NETWORK_PLACE = re.compile(r'^\\\\\?\\UNC\\', re.I)  # and one on another host
+LOCAL_VOLUME = re.compile(r'\\\\\?\\Volume\{[^\\]*\}\\?$', re.I)
+KERNEL_NAME = re.compile(r'\\(?:Device|DosDevices|Global|GLOBAL\?\?|Sessions|\?\?)\\', re.I)  # a link made by hand can name a host this way
+VERBATIM_START = '\\\\?\\'
 
 
-def git_root(cwd):
-    """The repository root for cwd, as Pi's main_tree_place finds it (no git run): the first folder from cwd up
-    holding `.git`; a linked worktree's `.git` file (gitdir: <main>/.git/worktrees/<name>, its commondir) -> the main
-    tree <main>, where an untracked .claude/privacy.json lives. Real path. None: cwd not an absolute path to a folder,
-    or no repository. OnNetwork: cwd, `.git`, gitdir or the common folder is there (a project's own files name three of
-    them). A bare or unusual layout -> the folder holding the `.git` file."""
+def short_form(target):
+    """A link's target without the long spelling Windows gives it; any other text as it is."""
+    return NETWORK_PLACE.sub(lambda found: found[0][:2], LOCAL_DRIVE.sub('', target))
+
+
+def long_form(path):
+    """A full Windows path in the spelling that has no length limit."""
+    return VERBATIM_START + ('UNC' + path[1:] if on_network(path) else path)
+
+
+def share_of(path):
+    """The host and share a network path starts with, in one spelling; '' for any other path."""
+    text = os.path.normpath(short_form(path))
+    return os.path.normcase(os.path.splitdrive(text)[0]) if on_network(text) else ''
+
+
+def hides_links(text, is_target=False):
+    """A kernel name; or a text Windows walks as written, its long spelling and a link's target: to tidy a name's last
+    dot away, or a `..` in the first, would miss a link."""
+    is_long = text.startswith(VERBATIM_START)
+    return os.name == 'nt' and (KERNEL_NAME.match(text) is not None or (is_long or is_target) and any(
+        part.endswith(('.', ' ')) and (is_long or part not in ('.', '..')) for part in re.split(r'[/\\]', text)))
+
+
+def leads_to_network(path, opened=None):
+    """outside_hook_paths.leads_to_network, copied: this file runs before it may load another."""
+    if hides_links(os.fspath(path)):
+        return True
+    at, names, links = '', [os.path.abspath(short_form(os.fspath(path)))], 0
+    own: list[str] = []
+
+    def is_foreign(text):
+        if not on_network(text):
+            return False
+        if opened is not None and not own:  # asked once: on a share it is slow
+            own.append(share_of(os.path.realpath(opened)))
+        return not own or share_of(text) != own[0] or not own[0]
+    while names:
+        name = names.pop()
+        there = os.path.join(at, name)
+        if is_foreign(there):
+            return True
+        if os.path.isabs(name):
+            at, rest = os.path.splitdrive(name)
+            at += os.sep
+            names += [part for part in reversed(re.split(r'[/\\]' if os.name == 'nt' else '/', rest)) if part]
+            continue
+        if os.name == 'nt' and (name[-1] in '. ' or ':' in name):  # Windows opens another name than the one written
+            return True
+        try:  # verbatim: a path past the old length limit is read too
+            target = os.readlink(long_form(there) if os.name == 'nt' else there)
+        except (OSError, ValueError):  # no link, or nothing there
+            at = there
+            continue
+        links += 1
+        if links > LINKS_MOST:
+            return True
+        if LOCAL_VOLUME.match(target):  # a disk mounted in a folder: read as that folder
+            at = there
+            continue
+        if hides_links(target, is_target=True):
+            return True
+        target = short_form(target)
+        if is_foreign(target):
+            return True
+        names.append(os.path.abspath(os.path.join(at, target)))
+    return False
+
+
+GitPlace = namedtuple('GitPlace', 'tree main common')
+
+
+def git_place(cwd):
+    """The one reading of a project's git files, as Pi's main_tree_place finds the root (no git run): a second one by
+    other rules would open what this one never checked. tree: the first folder from cwd up holding `.git`, as cwd
+    spells it. main: the main tree, a real path; a linked worktree's `.git` file (gitdir: <main>/.git/worktrees/<name>,
+    its commondir) leads there; a bare or unusual layout -> tree. common: the git folder of main, a real path; None
+    unless `.git` is a folder, or that file leads to one named `.git`. None: cwd not an absolute path to a folder, or no
+    repository. OnNetwork: cwd, `.git`, gitdir or the common folder is there (a project's files name three of them)."""
     if not isinstance(cwd, str) or not cwd or '\0' in cwd:
         return None
     if on_network(cwd):
@@ -252,27 +352,34 @@ def git_root(cwd):
     if top is None:
         return None
     marker = top / '.git'
-    if _links_to_network(marker):
+    if leads_to_network(marker, cwd):
         raise OnNetwork
+    unusual = GitPlace(top, Path(os.path.realpath(top)), None)
     if not marker.is_file():
-        return Path(os.path.realpath(top))
+        return unusual._replace(common=Path(os.path.realpath(marker))) if marker.is_dir() else unusual
     try:
         with marker.open('rb') as handle:  # a .git file is one short line; a huge one is not read whole (TR8-2)
             text = handle.read(4096).decode('utf-8', errors='replace').strip()
         target = text[len('gitdir:'):].strip() if text.startswith('gitdir:') else None
         gitdir = top / target if target is not None else None
-        if gitdir is not None and (on_network(target) or on_network(gitdir)):
-            raise OnNetwork
         common_file = gitdir / 'commondir' if gitdir is not None else None
+        if common_file is not None and leads_to_network(common_file, cwd):
+            raise OnNetwork
         if common_file is None or not common_file.is_file():
-            return Path(os.path.realpath(top))
+            return unusual
         common_target = common_file.read_text(encoding='utf-8').strip()
-        if on_network(common_target) or on_network(gitdir / common_target):
+        if leads_to_network(gitdir / common_target, cwd):
             raise OnNetwork
         common = Path(os.path.realpath(gitdir / common_target))
     except (OSError, ValueError):
-        return Path(os.path.realpath(top))
-    return common.parent if common.name == '.git' else Path(os.path.realpath(top))
+        return unusual
+    return GitPlace(top, common.parent, common if os.path.isdir(common) else None) if common.name == '.git' else unusual
+
+
+def git_root(cwd):
+    """git_place's main tree, where an untracked .claude/privacy.json lives, or None. Raises OnNetwork."""
+    place = git_place(cwd)
+    return place and place.main
 
 
 def _load_by_path(folder, name):
@@ -312,7 +419,7 @@ def privacy_lines(folder, cwd):
     if root is None:
         return []
     try:
-        if _config_too_large(root):
+        if leads_to_network(root.joinpath(*PRIVACY_CONFIG), cwd) or _config_too_large(root):
             return [PRIVACY_UNCHECKED]
         for name in PRIVACY_FILES:
             _load_by_path(folder, name)
@@ -323,18 +430,125 @@ def privacy_lines(folder, cwd):
     return [line] if isinstance(line, str) and line else []
 
 
+def fold_records(folder, cwd):
+    """The test records this chat's sandbox left in its tree, into the project's record folder, each marked as no proof
+    (testing_fold.fold). The folder is found from the tree's `.git`: a forged one adds marked lines elsewhere, no more.
+    Says nothing, never raises."""
+    try:
+        main = git_root(cwd)
+        tree = main and next(place for place in _upward(Path(cwd)) if os.path.lexists(place / '.git'))
+        records = tree and tree.joinpath('.claude', 'session-roles', 'tests')
+        if main is None or leads_to_network(records, cwd) or not os.path.lexists(records):
+            return
+        fold = _load_by_path(folder, FOLD_FILE)
+        core = _load_by_path(folder, PRIVACY_FILES[0])
+        base = core.env_value(os.environ, 'TESTS_DIR')
+        if not base:
+            root = _load_by_path(Path(folder).parent, 'run.py').recorded_root(dict(os.environ))
+            base = core.state_dir(root) / 'tests'
+        fold.fold(tree, Path(base) / fold.record_key(main))
+    except BaseException:  # as privacy_lines
+        return
+
+
+def undo_stopped_write(folder, cwd):
+    """A command killed while it wrote the project's store: undoing it takes a folder no sandboxed command can write, and
+    this hook runs outside the sandbox. In a program of its own, which judges the journal; what a forged `.git` leads to
+    is judged the same. Says nothing, never raises."""
+    try:
+        place = git_place(cwd)
+        if place is None or place.common is None:
+            return
+        journal = place.main.joinpath(*STORE_JOURNAL)
+        if leads_to_network(journal, cwd) or not os.lstat(journal).st_size:  # none there: OSError
+            return
+        database = str(journal).removesuffix('-journal')
+        if leads_to_network(database, cwd) or not _load_by_path(folder, CHAT_FILE).ignored_by_sinter(place.common):
+            return
+        import subprocess  # rare: not at every turn's end
+        state = Path(folder).parent
+        subprocess.run([sys.executable, '-I', str(state / 'run.py'), UNDO_SCRIPT, database],
+                       cwd=state, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=UNDO_SECONDS, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (Exception, SystemExit):
+        return
+
+
+def is_main_compaction(payload):
+    """A sub-agent's payload names its parent's chat and its own rollout: any doubt leaves the note to its owner."""
+    if payload.get('source') != 'compact' or payload.get('agent_id') is not None:
+        return False
+    rollout = payload.get('transcript_path')
+    return rollout is None or (isinstance(rollout, str)
+                               and os.path.basename(rollout).endswith(payload['session_id'] + '.jsonl'))
+
+
+def handoff_lines(folder, payload):
+    """Where the chat keeps its handoff file, in its own tree; after its compaction, the note too. Nothing where Sinter
+    is not set up. Never raises: the lines already out stand."""
+    try:
+        cwd, chat_id = payload.get('cwd'), payload.get('session_id')
+        if not isinstance(chat_id, str) or not CHAT_ID.fullmatch(chat_id):
+            return
+        place = git_place(cwd)
+        if place is None or place.common is None:
+            return
+        chat, tree = _load_by_path(folder, CHAT_FILE), place.tree
+        if not chat.ignored_by_sinter(place.common):
+            return
+        if tree != Path(cwd):  # its sandbox writes below cwd only
+            yield NO_HANDOFF_LINE + '\n'
+            return
+        path = chat.handoff_path(tree, chat.thread_hash(chat_id))
+        if not chat.has_own_folders(tree, path):
+            yield LINKED_HANDOFF_LINE + '\n'
+            return
+        yield f'{HANDOFF_LINE}{path}\n'
+        if is_main_compaction(payload):
+            yield from chat.feed_handoff(tree, path)
+    except (Exception, SystemExit):
+        return
+
+
+def two_homes_line(home, env):
+    """TWO_HOMES_LINE while Sinter is recorded in a Claude folder and its own root holds data, else ''."""
+    try:
+        state = Path(home).joinpath(*OWN_STATE)
+        if not any((folder != str(state) or name not in NOT_DATA) and not name.endswith(HALF_COPY)
+                   for folder, _, names in os.walk(state) for name in names):
+            return ''
+        named = env.get('CLAUDE_CONFIG_DIR')
+        folders = [Path(home, name) for name in os.listdir(home) if name == '.claude' or name.startswith('.claude-')]
+        folders += [Path(named)] if named and not named.startswith(NETWORK_PREFIXES) else []
+        return TWO_HOMES_LINE + '\n' if any(folder.joinpath(*RECORD).is_file() for folder in folders) else ''
+    except Exception:
+        return ''
+
+
 def _session_start(home, folder, payload=None):
     """The guard's lines first and apart: whatever a project's files do to the privacy part, they are out."""
     yield '\n'.join(session_start_lines(home, folder, originator(payload, home))) + '\n'
+    undo_stopped_write(folder, payload.get('cwd') if isinstance(payload, dict) else None)
+    homes = two_homes_line(home, os.environ)
+    if homes:
+        yield homes
     yield ''.join(line + '\n' for line in privacy_lines(
         folder, payload.get('cwd') if isinstance(payload, dict) else None))
+    yield from handoff_lines(folder, payload)
+    fold_records(folder, payload.get('cwd') if isinstance(payload, dict) else None)
 
 
 def _idle(home, folder, payload=None):
     return ()
 
 
-IDLE_HANDLERS = {'SessionStart': _session_start, 'UserPromptSubmit': _idle, 'Stop': _idle, 'PostCompact': _idle}
+def _stop(home, folder, payload=None):
+    undo_stopped_write(folder, payload.get('cwd') if isinstance(payload, dict) else None)
+    return ()
+
+
+IDLE_HANDLERS = {'SessionStart': _session_start, 'UserPromptSubmit': _idle, 'Stop': _stop, 'SessionEnd': _idle,
+                 'PostCompact': _idle}
 
 
 def _event(payload):
@@ -449,8 +663,29 @@ def _emit(stream, text):
         stream.buffer.flush()
 
 
+def _refuse_late(answered):
+    """The refusal when the check is not done in time; answered: the lock whoever answers first keeps."""
+    if answered.acquire(blocking=False):
+        try:
+            _emit(sys.stderr, LATE_TEXT)
+        finally:
+            os._exit(2)  # the check is still running in the main thread
+
+
 def main():
-    code, out, err = respond(sys.stdin.buffer.read(), emit=lambda part: _emit(sys.stdout, part))
+    answered = threading.Lock()
+    late = threading.Timer(ANSWER_SECONDS, _refuse_late, (answered,))
+    late.daemon = True
+    try:
+        late.start()  # before the read: a stdin that stays open is refused too
+    except RuntimeError:  # no thread to be had: judged without a clock
+        pass
+    raw = sys.stdin.buffer.read()
+    if idle_handler(raw) is not None:  # an idle event never blocks
+        late.cancel()
+    code, out, err = respond(raw, emit=lambda part: _emit(sys.stdout, part))
+    answered.acquire()  # taken: the refusal is on its way out and ends the process
+    late.cancel()
     try:
         _emit(sys.stdout, out)
         _emit(sys.stderr, err)

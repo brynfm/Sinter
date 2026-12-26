@@ -12,7 +12,7 @@ from datetime import datetime
 import pytest
 
 from helpers import ROOT, World
-from sinterlib import config, level_note, levels, plan, profile_tier
+from sinterlib import config, level_note, levels, on_demand, plan, profile_tier
 
 NOW = datetime(2026, 12, 22, 9, 30, 0)
 ALL_LEVELS = (None, *levels.LEVELS)
@@ -24,15 +24,19 @@ TOP, SHARED = b'# Agents\n\nTop.\n\n', b'Shared: `full` tier, `extended` tier.\n
 
 
 def shipped(rule: str) -> bytes:
-    return (ROOT / 'rules' / f'{rule}.md').read_bytes().replace(b'\r\n', b'\n')
+    return (ROOT / on_demand.SOURCE / f'{rule}.md').read_bytes().replace(b'\r\n', b'\n')
 
 
 def rendered(level) -> dict:
-    """Rule name -> its text on a machine of `level` with every rule file Sinter ships."""
+    """Text name -> it on a machine of `level` with every rule file Sinter ships: the full texts, then the rules."""
     context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'windows')
     names = [path.stem for path in sorted((ROOT / 'rules').glob('*.md'))]
-    return dict(config.rule_parts(replace(context, machine={
-        **context.machine, 'rules': names, 'profile': {'tier': level} if level else {}})))
+    context = replace(context, machine={
+        **context.machine, 'rules': names, 'profile': {'tier': level} if level else {}})
+    full = sorted(path.stem for path in (ROOT / 'rules' / 'on-demand').glob('*.md'))
+    assert sorted(on_demand.named(context)) == full, 'a full text no rule names never ships'
+    return {**{name: on_demand.text(context, name) for name in full},
+            **{f'rule {name}': data for name, data in config.rule_parts(context)}}
 
 
 def test_the_levels_are_numbered_in_order_and_only_full_has_no_settings_of_its_own():
@@ -67,9 +71,9 @@ def test_extended_is_full_with_three_rows_its_heading_and_its_settings_file():
     full, extended = rendered('full'), rendered('extended')
     changed = [(name, one, other) for name in full
                for one, other in zip(full[name].splitlines(), extended[name].splitlines(), strict=True) if one != other]
-    assert [name for name, _, _ in changed] == ['agents'] * 4 + ['compacting']
-    assert all(b'`opus`' in other for _, _, other in changed[:4])
-    assert [other.split(b'|')[1].split(b' (')[0].split(b':')[0].strip() for _, _, other in changed[1:4]] == [
+    assert [name for name, _, _ in changed] == ['agents'] * 5 + ['compacting']
+    assert changed[0][2] == on_demand.tier_line('extended').encode() and all(b'`opus`' in each[2] for each in changed[1:5])
+    assert [other.split(b'|')[1].split(b' (')[0].split(b':')[0].strip() for _, _, other in changed[2:5]] == [
         b'Review of one feature', b'Re-review of a fix', b'Build']
 
 
@@ -92,12 +96,16 @@ def test_an_agents_rule_without_the_extended_row_set_serves_every_other_level():
 
 
 def world_with(tmp_path, level, rules, stubs=None) -> World:
-    """A machine of `level` on a copy of the shipped rules, or on `stubs` alone (rule name -> text)."""
+    """A machine of `level` on a copy of the shipped rules, or on `stubs` alone (rule name -> text; one the levels alter:
+    its full text, under a rule that names it)."""
     world = World(tmp_path)
     if stubs is None:
         shutil.copytree(ROOT / 'rules', world.sinter / 'rules', dirs_exist_ok=True)
         (world.sinter / 'rules' / 'one.md').unlink()
     for name, text in (stubs or {}).items():
+        if name in {pair.rule for pair in levels.PAIRS}:
+            world.sinter_file(f'{on_demand.SOURCE}/{name}.md', text)
+            text = f'# Short\n\nRead `{{rules}}/{name}.md`.\n'
         world.sinter_file(f'rules/{name}.md', text)
     world.machine({'root': '{home}/dev', 'rules': list(rules),
                    'profile': {'tier': level} if level else {'reviews_code': False}})
@@ -111,7 +119,7 @@ OLD_WINDOW = 'Set under `settings/shared.json`.\n'
 def test_a_rule_without_the_replaced_text_exactly_once_is_refused(tmp_path, text):
     world = world_with(tmp_path, 'standard', ['profile', 'compacting'], {'compacting': text})
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
-    assert code == 1 and 'Rule "compacting" no longer holds the text level "standard" replaces. Nothing' in out, out
+    assert code == 1 and 'compacting.md no longer holds the text level "standard" replaces. Nothing' in out, out
     assert world.live_bytes('CLAUDE.md') is None
 
 
@@ -129,8 +137,8 @@ def installed(tmp_path, level) -> tuple[World, dict]:
 
 
 def kept(world) -> dict:
-    paths = [*(world.sinter / 'rules').iterdir(), world.sinter / 'machines' / 'home.json']
-    return {path.name: path.read_bytes() for path in paths}
+    paths = [*(world.sinter / 'rules').glob('*.md'), *(world.sinter / on_demand.SOURCE).glob('*.md'), world.sinter / 'machines' / 'home.json']
+    return {('full ' if path.parent.name == 'on-demand' else '') + path.name: path.read_bytes() for path in paths}
 
 
 def edit_live(world, *swaps):
@@ -166,22 +174,37 @@ def test_adopt_keeps_every_section_of_an_edited_rule_around_a_new_heading(tmp_pa
 
 
 @pytest.mark.parametrize('level', ALL_LEVELS)
-def test_adopt_of_an_edited_agents_section_says_where_to_edit_it(tmp_path, level):
+def test_adopt_of_an_edited_agents_text_says_where_to_edit_it(tmp_path, level):
+    """The installed text holds one level's row set: taken into Sinter it would drop the others'."""
     world, before = installed(tmp_path, level)
-    edit_live(world, (b'- Unsure -> the higher.\n', b'- Unsure -> ask.\n'))
-    code, out = world.run('adopt', 'CLAUDE.md')
-    assert (code, out.strip()) == (0, "Not adopted: rules/agents.md holds every level's text: edit it there; install "
-                                      "puts Sinter's text back.")
+    item = f'{on_demand.CLAUDE_FOLDER}/agents.md'
+    world.live_file(item, world.live_bytes(item).replace(b'- Unsure -> the higher.\n', b'- Unsure -> ask.\n'))
+    code, out = world.run('adopt', item)
+    assert code == 1 and "rules/on-demand/agents.md holds every level's text" in out, out
     assert kept(world) == before
 
 
-@pytest.mark.parametrize('heading', [b'## Rounds', b'## Defaults'])  # a new part; a heading another listed rule has
-def test_adopt_refuses_a_heading_typed_inside_a_rule_the_level_alters(tmp_path, heading):
+def test_adopt_of_an_edited_rule_puts_the_folder_back_as_its_placeholder(tmp_path):
     world, before = installed(tmp_path, 'standard')
-    edit_live(world, (b'\n## Defaults\n', b'\nMine.\n'),
-              (b'\nReview rounds:\n', b'\n' + heading + b'\n\nReview rounds:\n'))
+    folder = config.posix(world.claude / on_demand.CLAUDE_FOLDER).encode()
+    assert b'{rules}' not in world.live_bytes('CLAUDE.md') and folder + b'/agents.md' in world.live_bytes('CLAUDE.md')
+    edit_live(world, (b'# Agents and reviews\n', b'# Agents and reviews\n\nMine.\n'))
+    assert 'Updated: rules/agents.md' in world.run('adopt', 'CLAUDE.md')[1]
+    changed = before['agents.md'].replace(b'\r\n', b'\n').replace(b'reviews\n', b'reviews\n\nMine.\n', 1)
+    assert kept(world) == {**before, 'agents.md': changed}
+
+
+def test_adopt_of_a_claude_md_from_before_the_short_rules_writes_nothing(tmp_path):
+    """Its headings are not today's: every long rule would come back into rules/ as a new part."""
+    world, before = installed(tmp_path, 'full')
+    path = plan.record_path(world.claude)
+    record = json.loads(path.read_text(encoding='utf-8'))
+    record['files'] = {rel: sha for rel, sha in record['files'].items()
+                       if not rel.startswith(f'{on_demand.CLAUDE_FOLDER}/')}
+    path.write_text(json.dumps(record), encoding='utf-8')
+    world.live_file('CLAUDE.md', b'# Python from a tool call\n\nLong.\n')
     code, out = world.run('adopt', 'CLAUDE.md')
-    assert code == 1 and f'The heading "{heading.decode()}" stands inside the text of rules/agents.md' in out, out
+    assert code == 1 and 'from an older Sinter' in out, out
     assert kept(world) == before
 
 
@@ -352,7 +375,8 @@ def test_adopt_of_a_value_the_level_sets_goes_to_the_levels_file(tmp_path):
 def from_before_levels(world):
     """The machine as an install from before levels left it: no level in the record, the shipped `standard` line."""
     path = world.claude / 'CLAUDE.md'
-    old = path.read_bytes().replace(b'`standard` tier (Max 5x', b'`standard` tier (Pro, Max 5x')
+    row_sets = re.findall(rb'^`\w+` tier \(.*\n', world.live_bytes(f'{on_demand.CLAUDE_FOLDER}/agents.md'), re.MULTILINE)
+    old = path.read_bytes() + b'\n' + b'\n'.join(row_sets)  # they stood in CLAUDE.md then
     path.write_bytes(old)
     record = record_of(world)
     record.pop('level', None)
@@ -364,7 +388,7 @@ def test_a_machine_that_ran_standard_before_levels_reads_what_changed_once(tmp_p
     world = world_with(tmp_path, 'standard', RULES)
     install(world)
     from_before_levels(world)
-    assert b'`standard` tier (Pro, Max 5x' in world.live_bytes('CLAUDE.md')
+    assert b'`standard` tier (Max 5x' in world.live_bytes('CLAUDE.md')
     assert level_note.UPGRADE in world.run('install')[1]
     assert level_note.UPGRADE in install(world)
     assert level_note.UPGRADE not in world.run('install')[1] and level_note.UPGRADE not in install(world)
@@ -400,7 +424,7 @@ def test_an_own_agents_rule_without_the_replaced_text_is_refused_by_name_and_not
     world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'], 'profile': {'tier': 'standard'}})
     before = {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
     code, out = world.run('install', '--apply', now=NOW)
-    assert code == 1 and 'Rule "agents" no longer holds the text level "standard" replaces. Nothing was written.' in out
+    assert code == 1 and 'agents.md no longer holds the text level "standard" replaces. Nothing was written.' in out
     assert {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()} == before
 
 

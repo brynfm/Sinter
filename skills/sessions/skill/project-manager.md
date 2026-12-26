@@ -1,7 +1,7 @@
 # The project manager
 
-Read this when the user or the coordinator asks for a pass (a session found by its listing note; no registered
-role). `sessions.py` is the script in this folder, run as SKILL.md says.
+Read this when the user or the coordinator asks for a pass (the `pm` role's session, else one found by its
+listing note). `sessions.py` is the script in this folder, run as SKILL.md says.
 
 ## 1. Your job
 

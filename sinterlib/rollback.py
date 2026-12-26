@@ -253,14 +253,17 @@ def _changed(step: Step) -> dict:
 
 def _left(claude: Path, writes: list, item_id: str) -> tuple:
     """(bytes of `item_id` once this rollback is done or None, where they come from): goal bytes when it writes the
-    item, else the installed file."""
+    item, else the installed file; b'' when that is there but cannot be read."""
     for step in writes:
         if step.item['id'] == item_id and step.item['kind'] == FILE:
             return step.goal_bytes, f'{item_id} as this rollback leaves it'
+    label = f'the installed {posix(claude / item_id)}'
     try:
-        return (claude / item_id).read_bytes(), f'the installed {posix(claude / item_id)}'
-    except OSError:
+        return (claude / item_id).read_bytes(), label
+    except FileNotFoundError:
         return None, ''
+    except OSError:
+        return b'', label
 
 
 def _stores(claude: Path, data: Path, writes: list, undo: bool) -> dict:
@@ -268,15 +271,18 @@ def _stores(claude: Path, data: Path, writes: list, undo: bool) -> dict:
     code, label = _left(claude, writes, store_scan.STORE_ITEM)
     target = store_scan.schema_in(code)
     found = store_scan.survey(data, target) if target is not None else []
-    lines = ([f'Cannot read the store schema of {label}: session stores not checked.'] if code and target is None
+    unread = code is not None and target is None
+    lines = ([f'Cannot read the store schema of {label}: session stores not checked.'] if unread
              else store_restore.plan_lines(found, target, label))
     if undo:
-        lines += store_scan.fence_warning(_left(claude, writes, store_scan.FENCE_ITEM)[0])
+        fence, fence_label = _left(claude, writes, store_scan.FENCE_ITEM)
+        lines += store_scan.fence_warning(fence) if fence != b'' else [
+            f'Cannot read {fence_label}: whether it checks a newer store is unknown.']
     else:
         redo = store_restore.redo_lines(data)
         lines += ['Aside copies a rollback made of session stores: this redo puts the newer code back, and their '
                   'writes stay out:'] + redo if redo else []
-    return {'target': target, 'found': found, 'lines': lines, 'unread': bool(code) and target is None}
+    return {'target': target, 'found': found, 'lines': lines, 'unread': unread}
 
 
 def _restored(part: dict, now, include_elsewhere: bool) -> list:

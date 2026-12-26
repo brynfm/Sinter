@@ -15,6 +15,7 @@ import outside_hook_core as core
 import sessions
 import sessions_external as external
 import sessions_files
+import sessions_halt
 import sessions_outside as outside
 import sessions_outside_rows as outside_rows
 import sessions_pi_session
@@ -281,10 +282,42 @@ def test_wake_on_message(board, tmp_path, capsys):
     assert sessions.run_send(tmp_path, claude(tmp_path, SID_A, 100), NOW, None, f'external:{MAPPER}', 'Hello',
                              None, state_of=alive) == 0
     assert wake(M_CHAT).exists() and not wake(B_CHAT).exists()
+    assert 'not woken' not in capsys.readouterr().out
+    wake(M_CHAT).unlink()
+    set_state(M_CHAT, **{core.KEY_WAKES: {core.WAKES_DATE: today(), core.WAKES_COUNT: wake_file.PI_WAKES_PER_DAY}})
+    for why in (wake_file.SPENT.format(most=wake_file.PI_WAKES_PER_DAY), wake_file.NOT_WRITTEN):  # the sender is told
+        assert sessions.run_send(tmp_path, claude(tmp_path, SID_A, 100), NOW, None, f'external:{MAPPER}', 'Again',
+                                 None, state_of=alive) == 0
+        assert wake_file.NOT_STARTED.format(row=row(M_CHAT), why=why) + '\n' in capsys.readouterr().out
+        core.state_file(pi_state(), row(M_CHAT)).unlink(missing_ok=True)  # the next round: nothing to count in
     with sessions._writing(board) as conn:
         store.add_external(conn, 'pi:idle', STAMP)  # a name no Pi session holds: posted, nothing to wake
     assert sessions.run_send(tmp_path, claude(tmp_path, SID_A, 100), NOW, None, 'external:pi:idle', 'Hello',
                              None, state_of=alive) == 0
+    assert 'not woken' not in capsys.readouterr().out
+
+
+def test_the_end_of_a_halt_wakes_the_chats_it_held_from_cleared_work(board, tmp_path, capsys, monkeypatch):
+    """A wake that comes under the halt is used up without work: without a new one the chat stays idle for good."""
+    def halt(action):
+        return sessions_files._in_scope(lambda: sessions_halt.run_halt(
+            tmp_path, claude(tmp_path), NOW, action, 'as I said', state_of=alive))  # as the command: the wake after its commit
+    for name in (BUILDER, MAPPER):
+        assert sessions.run_queue(tmp_path, claude(tmp_path), NOW, name, job='Map the coast', state_of=alive, work=True) == 0
+    assert halt('pause') == 0
+    assert sessions.run_grant(tmp_path, claude(tmp_path), NOW, MAPPER, 1, 'Map the coast', state_of=alive) == 0
+    wake(M_CHAT).unlink()  # taken by the chat, whose go then stopped
+    assert halt('resume') == 0
+    assert wake(M_CHAT).exists() and not wake(B_CHAT).exists()  # builder's job is not cleared
+    wake(M_CHAT).unlink()
+    set_state(M_CHAT, **{core.KEY_WAKES: {core.WAKES_DATE: today(), core.WAKES_COUNT: wake_file.PI_WAKES_PER_DAY}})
+    for said in (wake_file.UNWOKEN.format(name=MAPPER), wake_file.NOT_LOOKED):  # the halt ends and it says who stays idle
+        assert halt('pause') == 0
+        capsys.readouterr()
+        assert halt('resume') == 0
+        first, second = capsys.readouterr().out.splitlines()
+        assert first.startswith('Resumed: ') and second == said
+        monkeypatch.setattr(core, 'SCHEMA_EXPECTED', 0)  # the next round's read fails
 
 
 def test_no_wake_on_bare_queue(board, tmp_path):
@@ -298,7 +331,8 @@ def test_wake_cap_20(board):
     set_state(M_CHAT, **{core.KEY_WAKES: {core.WAKES_DATE: today(), core.WAKES_COUNT: wake_file.PI_WAKES_PER_DAY - 1}})
     assert wake_file.write_wake(env, row(M_CHAT), NOW) is True
     assert state(M_CHAT)[core.KEY_WAKES][core.WAKES_COUNT] == wake_file.PI_WAKES_PER_DAY
-    assert wake_file.write_wake(env, row(M_CHAT), NOW) is True  # the file there: kept, not counted
+    wake(M_CHAT).write_text('left', encoding='utf-8')  # the chat could not remove it: only a new file wakes it
+    assert wake_file.write_wake(env, row(M_CHAT), NOW) is True and wake(M_CHAT).read_bytes() == b''  # not counted
     assert state(M_CHAT)[core.KEY_WAKES][core.WAKES_COUNT] == wake_file.PI_WAKES_PER_DAY
     wake(M_CHAT).unlink()
     assert wake_file.write_wake(env, row(M_CHAT), NOW) is False and not wake(M_CHAT).exists()  # over the cap

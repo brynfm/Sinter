@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -582,3 +583,20 @@ def test_real_install_answers_a_lookup(world, monkeypatch):
     assert code == 0 and 'a.py' in out
     code, _out = world.run('remove')
     assert code == 0 and world.folders() == []
+
+
+@pytest.mark.parametrize('place', ['cache', '.git/info'])
+def test_nothing_is_written_behind_a_link_below_the_folders_it_names(world, place):
+    # Fault: Graphify's cache, or git's exclude file, is written in a folder of the user's.
+    world.run('setup')
+    theirs = world.tmp / 'theirs'
+    theirs.mkdir()
+    (theirs / 'exclude').write_text('mine', encoding='utf-8')
+    link = world.main / ('graphify-out/cache' if place == 'cache' else place)
+    if link.is_dir():
+        shutil.rmtree(link)
+    link_folder(link, theirs)
+    built = len(world.children.calls)
+    code, out = world.run('update' if place == 'cache' else 'setup')
+    assert (theirs / 'exclude').read_text(encoding='utf-8') == 'mine' and len(list(theirs.iterdir())) == 1
+    assert len(world.children.calls) == built, (code, out)

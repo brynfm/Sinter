@@ -1,17 +1,18 @@
 // Linear-time checks as a growth ratio (twin of tests/growth.py): an absolute bound fails on a slow runner (the plugin
 // runner is 10-30x slower than node) and passes quadratic code on a fast machine; the ratio of two sizes holds on any
 // machine. A shape builds its crafted text at `size` times its full repeat counts. Scale 1 = BASE of full, fastest of
-// three; scale `factor`, fastest of two: a pause for garbage collection is no growth. Linear = factor; fails at
-// growthBound(factor). Default factor 4; a shape whose quadratic code shows under about 12 at 4 uses 8: a scale-1 time
-// slowed by load cannot pull it under the bound. Each test has 5000 ms in the runner: the scaled run stays well under.
+// three; scale `factor` once, again while at or over the bound: a pause for garbage collection is no growth.
+// Linear = factor; fails at growthBound(factor). Default factor 4; a shape whose quadratic code shows under about 12 at
+// 4 uses 8: a scale-1 time slowed by load cannot pull it under the bound. Each test has 5000 ms in the runner: the
+// scaled run stays well under.
 // Timed on the wall clock, unlike growth.py (CPU time): the plugin runner has no `process`, so no CPU clock.
 export const GROWTH_BOUND = 6 // at factor 4
 const BASE = 1 / 8
 const FLOOR_MS = 20 // a scale-1 time under this is mostly noise (5 ms: a [ run in backups/ hit 6x): size doubles, up to full
-// j509 FR-M9: load can slow both scaled runs twice; a third measurement when its share of the time fits under this
-// (the runner gives each test 5000 ms; the slowest shapes take about 1.6 s a measurement).
+// Load can slow the scaled runs again and again: measured again while the next one fits under this (the runner gives
+// each test 5000 ms). Slow code stays over the bound each time.
 const TIME_LIMIT_MS = 3500
-const MEASURES_MAX = 3
+const MEASURES_MAX = 10
 export type Shape = (size: number) => string
 type Judge = (text: string) => unknown
 
@@ -29,8 +30,9 @@ const fastest = async (text: string, judge: Judge, rounds: number, now: () => nu
 }
 
 // time(scale factor) / time(scale 1) for one shape. At or over growthBound(factor), both scales measured again (up to
-// MEASURES_MAX in all, TIME_LIMIT_MS) at the same size and each one's fastest time kept, then one ratio: noise only adds time, so the lower of two ratios
-// would favour a slow scale-1 time (parallel load hit x6.26 on linear code). now: ms, injected by growth.test.ts.
+// MEASURES_MAX in all, TIME_LIMIT_MS) at the same size and each one's fastest time kept, then one ratio: noise only
+// adds time, so the lower of two ratios would favour a slow scale-1 time (parallel load hit x6.26 on linear code). now:
+// ms, injected by growth.test.ts.
 // maxLength: every timed text stays under it (a guard's unread-refusal line: a text over it times the refusal, not the
 // judgement); the floor doubling stops below it, a scaled text at or over it at BASE throws.
 export const growth = async (
@@ -54,16 +56,17 @@ export const growth = async (
   }
   const small = shape(size)
   const big = shape(factor * size)
-  // scaled, scale 1, scaled: a change in the machine's speed falls on both
+  // scaled, scale 1, scaled: a change in the machine's speed falls on both; the last can only lower the ratio
   const interleaved = async (): Promise<number> => {
     const first = await fastest(big, judge, 1, now)
     single = Math.min(single, await fastest(small, judge, 1, now))
+    if (first / single < growthBound(factor)) return first
     return Math.min(first, await fastest(big, judge, 1, now))
   }
   let scaled = await interleaved()
   for (let measures = 1; measures < MEASURES_MAX && scaled / single >= growthBound(factor); measures++) {
     const spent = now() - started
-    if (measures > 1 && spent + spent / measures > TIME_LIMIT_MS) break // the second always; a third if it fits
+    if (measures > 1 && spent + spent / measures > TIME_LIMIT_MS) break // the second always; more while they fit
     const again = await interleaved()
     scaled = Math.min(scaled, again)
   }

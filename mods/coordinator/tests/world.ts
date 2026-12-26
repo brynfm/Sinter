@@ -69,12 +69,14 @@ export type World = {
   configDir?: string // CLAUDE_CONFIG_DIR, when the user keeps Claude Code's folder elsewhere
   submitRefusals?: number // how many wakes the engine refuses before it takes one
   submitRefusalLate?: boolean // the first refusal comes only when the test calls `refuseLate` (a prompt that waits to enter)
+  rolesThere?: boolean // the project's session files folder can be looked at (fs.stat): the log file goes below it
   roles?: Record<string, number> // the project's session files: name -> last modified (ms)
   claudeSessions?: Record<string, number> // Claude Code's own `sessions` folder (config dir, else home's `.claude`): name -> last modified; unset = no such folder
   rolesUnlistable?: boolean // the project's session files folder cannot be listed
   hangBoardOnce?: boolean // the next board run never returns (a timer callback that died)
   headless?: boolean // Linux with no desktop: neither DISPLAY nor WAYLAND_DISPLAY set
   tidyExit?: number // what `sessions.py tidy` exits with (0 unless set)
+  agentsAnswers?: (number | 'timed out')[] // what each `sessions.py agents` exits with, in order; then 0
   backupExit?: number // what `sessions.py backup` exits with (0 unless set)
   snapshotExit?: number // what `sessions.py snapshot` exits with (0 unless set): 1 = its check failed
   snapshotStderr?: string // what it writes to stderr (an old sessions.py: argparse's error)
@@ -162,6 +164,7 @@ export type World = {
   // The engine's next `$.clock.now` throws once (a failure in the mod's step after the engine's own attach, j163 m1).
   nowThrows?: boolean
   busyExit?: number // what `sessions.py busy` exits with (0 unless set; 75: a heavy program or a busy machine)
+  listHeld?: boolean // the program list does not come until the test refuses it (`refuseList`): a machine at its limit
   busyHeld?: boolean // each `busy` run waits until the test releases it (`releaseBusy`): a slow busy
   // `sessions.py tick --json [--pane]` (j597): composed from the command handlers (tickAnswer) unless one of these says
   // otherwise. `tickParts`: a part given as sessions.py would print it, in place of its handler's.
@@ -174,6 +177,16 @@ export type World = {
   tickParts?: Record<string, TickPart>
   hereHeld?: boolean // each `here` run of its own waits until the test releases it (`releaseHere`)
   closeAskExits?: number[] // what each `sessions.py close-ask` exits with, in turn (0 once used up; 2: a refusal)
+  seatStamp?: number // when `seat.stamp` beside the store was written (ms); unset: no such file
+  seatMove?: object | string // what `sessions.py role seat-move --json` prints (no offer to this chat unless set)
+  seatMoveExit?: number // what it exits with (0 unless set)
+  backupStamp?: number // when `backup.stamp` beside the store was written (ms); unset: no backup is picked
+  backupAgain?: unknown // the `again` that `sessions.py role backup --look mod --json` prints (null unless set)
+  backupLookExit?: number // what it exits with (0 unless set)
+  wakes?: Record<string, number> // the files in `wakes` beside the store: conversation -> last modified (ms); unset: no such folder
+  wakeHeld?: boolean // each `wake` run waits until the test releases it (`releaseWake`)
+  wake?: object | string // what `sessions.py wake --json` prints (nothing waits unless set)
+  roleExit?: number // what `role claim` and `role release` exit with (0 unless set)
   closeAskFails?: boolean // each `sessions.py close-ask` run is refused by the engine (a timeout, a denial): it throws
 }
 
@@ -256,6 +269,7 @@ export const engine = (on: On, world: World) => {
   const writes = new Map<string, string>()
   const writeLog: string[] = [] // every fs.write's path, in order: a rewrite of the same text shows
   const prompts: string[] = []
+  const promptEvents: object[] = [] // each prompt as it arrived, beside `prompts`
   const checked: string[] = []
   const toolRuns: string[] = []
   const sends: { to: unknown; text: string }[] = [] // each $.session.send
@@ -265,9 +279,13 @@ export const engine = (on: On, world: World) => {
   const usageWaiting: (() => void)[] = [] // usage runs held (`usageHeld`), oldest first
   const releaseUsage = () => usageWaiting.shift()?.()
   const busyWaiting: (() => void)[] = [] // busy runs held (`busyHeld`), oldest first
+  let listWaiting: (() => void) | undefined
+  const refuseList = () => listWaiting?.()
   const releaseBusy = () => busyWaiting.shift()?.()
   const tickWaiting: (() => void)[] = [] // tick runs held (`tickHeld`), oldest first
   const releaseTick = () => tickWaiting.shift()?.()
+  const wakeWaiting: (() => void)[] = [] // `wake` runs held (`wakeHeld`), oldest first
+  const releaseWake = () => wakeWaiting.shift()?.()
   const hereWaiting: (() => void)[] = [] // `here` runs held (`hereHeld`), oldest first
   const releaseHere = () => hereWaiting.shift()?.()
   const starts: string[][] = [] // each process start's argv: a tick once (its parts are in `runs`, as their commands)
@@ -316,12 +334,37 @@ export const engine = (on: On, world: World) => {
     }
     return { deny: 'no such file' }
   })
+  const unnamed = new Map<string, string>() // ownfolder.ts writes a temporary name, then renames it
   on('fs.write', ($, e) => {
     if (world.eventWriteFails && slashes(e.path).includes('/session-roles/events/')) return { deny: 'disk full' }
-    if (world.liveWriteFails && slashes(e.path).endsWith('/session-roles/live.json')) return { deny: 'disk full' }
-    writes.set(slashes(e.path), e.text)
-    writeLog.push(slashes(e.path))
+    if (world.liveWriteFails && slashes(e.path).includes('/session-roles/live.json')) return { deny: 'disk full' }
+    unnamed.set(slashes(e.path), e.text)
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('fs.rename', ($, e) => {
+    writes.set(slashes(e.to), unnamed.get(slashes(e.from))!)
+    writeLog.push(slashes(e.to))
     return { value: undefined }
+  })
+  let wakeLooks = 0 // each look in `wakes`, the folder's own too
+  let stampLooks = 0 // each look at the seat's stamp
+  on('fs.stat', ($, e) => {
+    if (slashes(e.path) === `${ROLES}/backup.stamp` && world.backupStamp !== undefined) {
+      return { value: { kind: 'file' as const, size: 0, mtimeMs: world.backupStamp, isLink: false } }
+    }
+    if (slashes(e.path).startsWith(`${ROLES}/wakes/`) || slashes(e.path) === `${ROLES}/wakes`) {
+      wakeLooks += 1
+      const name = slashes(e.path).slice(`${ROLES}/wakes/`.length)
+      const mtimeMs = name === '' ? 1 : world.wakes?.[name]
+      if (world.wakes === undefined || mtimeMs === undefined) return { deny: 'ENOENT: no such file' }
+      return { value: { kind: name === '' ? 'directory' as const : 'file' as const, size: 0, mtimeMs, isLink: false } }
+    }
+    if (world.rolesThere && slashes(e.path) === ROLES) return { value: { kind: 'directory' as const, size: 0, mtimeMs: 1, isLink: false } }
+    if (world.rolesThere && writes.has(slashes(e.path))) return { value: { kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false } }
+    if (slashes(e.path) !== `${ROLES}/seat.stamp`) return { deny: 'ENOENT: no such folder' } // ownfolder.ts's look: not made yet
+    stampLooks += 1
+    if (world.seatStamp === undefined) return { deny: 'ENOENT: no such file' }
+    return { value: { kind: 'file' as const, size: 24, mtimeMs: world.seatStamp, isLink: false } }
   })
   on('fs.list', ($, e) => {
     listings.push(e.path ?? '')
@@ -406,6 +449,25 @@ export const engine = (on: On, world: World) => {
         return { value: ran('Usage saved.\n') }
       }
       if (['status', 'backlog', 'jobs'].includes(argv[2])) return { value: ran(world.toolOut ?? 'Status saved.\n') }
+      if (argv[2] === 'role' && argv[3] === 'seat-move') {
+        const answer = world.seatMove ?? { mine: false, made: null, handed: null }
+        return { value: ran(`${typeof answer === 'string' ? answer : JSON.stringify(answer)}\n`, world.seatMoveExit ?? 0) }
+      }
+      if (argv[2] === 'wake') {
+        const answer = world.wake ?? { wake: null, again: null }
+        const said = { value: ran(`${typeof answer === 'string' ? answer : JSON.stringify(answer)}\n`) }
+        if (world.wakeHeld) return new Promise<typeof said>(resolve => wakeWaiting.push(() => resolve(said)))
+        return said
+      }
+      if (argv[2] === 'role' && argv[3] === 'backup') {
+        if (argv.slice(4).join(' ') !== '--look mod --json') return { value: ran('', 2) }
+        return { value: ran(`${JSON.stringify({ again: world.backupAgain ?? null })}\n`, world.backupLookExit ?? 0) }
+      }
+      if (argv[2] === 'role') return { value: ran('You hold the seat.\n', world.roleExit ?? 0) }
+      if (argv[2] === 'agents') {
+        const answer = world.agentsAnswers?.shift() ?? 0
+        return answer === 'timed out' ? { deny: answer } : { value: ran('Agents saved.\n', answer) }
+      }
       if (argv[2] === 'job') return { value: ran('No job change.\n', world.jobExits?.shift() ?? 0) }
       if (argv[2] === 'close-ask') {
         if (world.closeAskFails) return { deny: 'timed out' }
@@ -473,6 +535,8 @@ export const engine = (on: On, world: World) => {
       const usage = world.boardUsage !== undefined ? { usage: world.boardUsage } : {}
       return { value: ran(JSON.stringify({ ...(world.board ?? quiet)(), ...usage }), world.boardExit ?? 0) }
     }
+    if (argv[0] === 'tasklist' && world.listHeld)
+      return new Promise<never>((_, reject) => { listWaiting = () => reject(new Error('aborted: still running after 15000ms')) })
     if (argv[0] === 'tasklist') return { value: ran(world.heavy ? '"Blender.exe","1"\r\n' : '"explorer.exe","1"\r\n') }
     if (world.linux && argv[0] === 'uname') return { value: ran('Linux\n') }
     if (world.linux && argv[0] === 'ps') return { value: ran(world.heavy ? 'systemd\nBlender\n' : 'systemd\n') }
@@ -529,6 +593,7 @@ export const engine = (on: On, world: World) => {
   }
   on('prompt.submit', ($, e) => {
     prompts.push(e.text)
+    promptEvents.push(e)
     contexts.push(e.context ?? [])
     if (world.submitRefusalLate) {
       world.submitRefusalLate = false
@@ -625,8 +690,11 @@ export const engine = (on: On, world: World) => {
   const dayRolls = () => runs.filter(r => r.argv[0].startsWith('python') && r.argv[2] === 'day')
   const fableAsks = () => runs.filter(r => r.argv[0].startsWith('python') && r.argv[2] === 'fable').map(r => r.argv.slice(2))
   const busyRuns = () => runs.filter(r => r.argv[0].startsWith('python') && r.argv[2] === 'busy')
+  const seatAsks = () => runs.filter(r => r.argv[2] === 'role' && r.argv[3] === 'seat-move').length
+  const wakeAsks = () => runs.filter(r => r.argv[2] === 'wake').map(r => r.argv.slice(2))
+  const backupLooks = () => runs.filter(r => r.argv[2] === 'role' && r.argv[3] === 'backup').length
   const closeAsks = () => runs.filter(r => r.argv[0].startsWith('python') && r.argv[2] === 'close-ask').map(r => r.argv[3])
-  return { starts, ticks, startsOf, releaseTick, releaseHere, listings, writeLog, busyRuns, closeAsks, fableAsks, fableRuns, dayRolls, clock, runs, writes, prompts, checked, boards, tidies, backups, dailies, tokenRuns, toasts, budgets, usages, agentRuns, requestRuns, jobRuns, events, toolRuns, statuses, heres, reaches, queues, sends, registered, world, opens, commands, panes, paneRuns, store, contexts, advances, releaseAdvance, releaseUsage, usageWaiting, releaseBusy, busyWaiting, releaseCron, refuseLate, timeouts, state, stateWrites, received, conversationLists: () => conversationLists, surfaceReads: () => surfaceReads, attaches: () => attaches }
+  return { starts, ticks, startsOf, releaseTick, releaseWake, releaseHere, listings, writeLog, seatAsks, backupLooks, wakeAsks, wakeLooks: () => wakeLooks, promptEvents, stampLooks: () => stampLooks, busyRuns, closeAsks, fableAsks, fableRuns, dayRolls, clock, runs, writes, prompts, checked, boards, tidies, backups, dailies, tokenRuns, toasts, budgets, usages, agentRuns, requestRuns, jobRuns, events, toolRuns, statuses, heres, reaches, queues, sends, registered, world, opens, commands, panes, paneRuns, store, contexts, advances, releaseAdvance, releaseUsage, usageWaiting, releaseBusy, refuseList, busyWaiting, releaseCron, refuseLate, timeouts, state, stateWrites, received, conversationLists: () => conversationLists, surfaceReads: () => surfaceReads, attaches: () => attaches }
 }
 
 export const START = { cwd: PROJECT_NATIVE, surface: null, isInteractive: true }

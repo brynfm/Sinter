@@ -19,6 +19,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from sinterlib import git_start
+
 # Windows: an exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
@@ -81,11 +83,13 @@ def not_a_database(error: sqlite3.Error) -> bool:
 
 def _read_only_uri(path: Path) -> str:
     """outside_hook_core.read_only_uri from this checkout's sessions skill: escaped ('#', '?', spaces) and a share's
-    empty authority (j570, j661)."""
+    empty authority. sqlite3.Error: a WAL side name leads elsewhere, where a read-only open would write."""
     folder = str(ROOT / 'skills' / 'sessions' / 'skill')
     if folder not in sys.path:
         sys.path.append(folder)  # last: nothing already importable is shadowed
     from outside_hook_core import read_only_uri
+    from sqlite_journal import places_of, refuse_linked
+    refuse_linked(places_of(path))
     return read_only_uri(path)
 
 
@@ -167,10 +171,11 @@ def archive_and_prove(staged: Path, archive: Path, password: str, work: Path) ->
         raise RuntimeError('the restored files differ from what was staged')
     git = restored / 'project'
     if (git / '.git').exists():
-        done = subprocess.run(['git', '-c', f'safe.directory={git.as_posix()}', '-C', str(git), 'fsck', '--no-dangling'],
-                              capture_output=True, text=True, errors='replace')
+        off = [part for setting in git_start.OFF for part in ('-c', setting)]  # the archive holds the project's config
+        done = git_start.git(git, '-c', f'safe.directory={git.as_posix()}', *off, 'fsck', '--no-dangling', seconds=None,
+                             env={**os.environ, **git_start.QUIET}, own=True)
         if done.returncode != 0:
-            raise RuntimeError(f'git fsck failed on the restore: {done.stderr[:300]}')
+            raise RuntimeError(f'git fsck failed on the restore: {done.stderr[:300].decode("utf-8", "replace")}')
 
 
 def read_record(text: str) -> tuple[Path, int]:

@@ -18,7 +18,7 @@ from test_pi_server import provider
 LOCAL = 'sinter-local'
 COUNTS = {'monthly_usd': None, 'max_run_usd': None, 'max_turns': 50, 'max_minutes': 10, 'idle_minutes': 5,
           'fix_rounds': 1}
-NAME = f'{NOW_MS}-cap0'
+NAME = f'{NOW_MS}-ca90'
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 REFUSED = ('refused: the side bar no longer applies a cap; reload the window (Set cap types the command for you) or '
            'run sessions.py pi models budget <provider> --monthly-usd <usd>')

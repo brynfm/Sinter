@@ -56,7 +56,7 @@ Same steps.
 - Stand-in's path comes from the user.
 - Real file's folder is never listed or read, even when it is in reach.
 - Real file inside a project -> offer to mark its folder: the sessions skill's `privacy mark <folder>` at the default
-  `restricted` (gitignored, Read denied, CLAUDE.md block). A lower level only on the user's word; never suggest
+  `restricted` (gitignored, Read denied, project-guide block). A lower level only on the user's word; never suggest
   lowering. Marked = private at any level: Claude reads none.
 - Pi route: `pi models` lists a local model, or the machine privacy store trusts one -> read
   `${CLAUDE_SKILL_DIR}/pi-route.md` before step 3: Pi may make the stand-in from the real file instead of the page.

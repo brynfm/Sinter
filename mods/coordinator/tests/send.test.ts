@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { FILED_TEXT_MAX, coldRefusal, filedNumber, jobLine, parseReach, type Reach } from '../hooks/send.ts'
+import { FILED_TEXT_MAX, coldRefusal, filedNumber, jobLine, parseReach, standbyRefusal, type Reach } from '../hooks/send.ts'
 
 const reach = (over: Partial<Reach> = {}): Reach => ({
   allow: false, id: '73239255-5541-4fe5-a139-c1bcc509206e', name: 'ships', cold: true, idleMinutes: 120, context: 150_000, why: 'cold', handBack: false, ...over,
@@ -25,6 +25,16 @@ test('handBack says the message answers work the receiver gave the sender; an ol
   expect(parseReach(0, printed(reach({ handBack: false })))?.handBack).toBe(false)
   const { handBack: _gone, ...older } = reach()
   expect(parseReach(0, printed(older))).toEqual(reach({ handBack: false }))
+})
+
+test('labelled work for a chat on standby is refused with the line that names the holder; the rest goes on', () => {
+  const line = 'guns does not hold rivers: ships (Claude) does. Name that chat.'
+  const waiting = parseReach(0, printed(reach({ standby: line })))!
+  for (const job of ['Work: the sights', 'note: for later', 'Into j12: more'])
+    expect(standbyRefusal(waiting, job)).toStartWith(`Not sent, not filed: ${line}`)
+  for (const job of ['Which colour?', 'Work: Question from ships: which colour?']) expect(standbyRefusal(waiting, job)).toBeNull()
+  expect(standbyRefusal({ ...waiting, handBack: true }, 'Work: the sights')).toBeNull()
+  expect(standbyRefusal(parseReach(0, printed(reach()))!, 'Work: the sights')).toBeNull() // an older script
 })
 
 test('anything else is no verdict: an exit code, a refusal, garbage, a field of the wrong kind, a denial with no one to file for', () => {

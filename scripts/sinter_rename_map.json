@@ -101,7 +101,7 @@
   ["skills/sessions/skill/pi/cide-guard.ts", "skills/sessions/skill/pi/sinter-guard.ts"],
   ["tests/test_cide_data_dir.py", "tests/test_sinter_data_dir.py"]
  ],
- "exclude_paths": ["docs/", "temp/", ".git/", "*.bundle", "skills/*/docs/", "mods/docs/", "scripts/sinter_window.py", "tests/test_sinter_window.py", "tests/sinter_window_fakes.py", "tests/test_rename_map.py", "scripts/sinter_rename.py", "scripts/sinter_rename_map.json", "cidelib/old_names.py", "cide.p[y]"],
+ "exclude_paths": ["docs/", "temp/", ".git/", "*.bundle", "skills/*/docs/", "mods/docs/", "scripts/sinter_rename.py", "scripts/sinter_rename_map.json", "cidelib/old_names.py", "cide.p[y]"],
  "include_paths": ["docs/macos-clone.md", "docs/linux-team-sandbox.md"],
  "exclude_patterns": ["CIDE #\\d+", "CIDE j\\d+"],
  "frozen": [
@@ -184,9 +184,11 @@
   ["CIDE_X", "test", "a test fixture name: proves other product variables are not passed on"]
  ],
  "state_sites": [
+  ["skills/sessions/skill/pi/sinter-session/config.ts", "\"sinter\", \"installed\\.json\"", "Pi's own install record, in Pi's agent folder, was introduced after the rename: it has no legacy location."],
   ["skills/sessions/skill/sessions_machine.py", "base / 'sinter' / 'places'", "Machine places records are one folder per user, outside every config folder, and new: it has no legacy location."],
   ["skills/testing/skill/testing_turn.py", "base / 'sinter' / 'test-queue'", "The test-turn lock is one per user, outside every config folder, and new: it has no legacy location."],
   ["sinterlib/placeholders.py", "base / 'sinter' / 'high-water'", "The OS-backed high-water reader uses only this directory. It has no legacy location."],
+  ["sinterlib/store_scan.py", "state_base\\(\\) / 'sinter' / module\\.RECOVERY_FOLDER", "The folder for a stopped write's recovery is one per user, outside every config folder, and new: it has no legacy location."],
   ["sinterlib/placeholders.py", "claude / 'sinter' / 'pi-handoffs'", "The deny rule must match the installer handoff location. Older layouts must be migrated before installation."],
   ["scripts/sinter_workspace.py", "base = local / \"sinter\" / \"workspace\"", "Workspace was introduced after the rename. Only the verified installation in its new directory may supply executable Zed tasks."],
   ["mods/sinter-extension/workspace/start.py", "home / \"AppData/Local/sinter/workspace/links\" /", "Workspace bindings were introduced after the rename. Do not import trust from another state directory."],
@@ -218,7 +220,9 @@
   ["mods/sinter-extension/sinterUpdate.js", "path\\.join\\(config, 'sinter', 'installed\\.json'\\)", "reader of the installer's record (the guide button, the update check and button): an old-name install has no guide page or update check, the button says to run install"],
   ["mods/sinter-extension/test/extension.test.js", "path\\.join\\(config, 'sinter'", "reader of the installer's record (the guide button's test): an old-name install has no guide page, the button says to run install"],
   ["cidelib/apply.py", "data / 'cide' / 'backup'", "installer: T13 refuses on an old install first; readers via old_record"],
-  ["cidelib/harness.py", "/ 'cide' / 'installed.json'", "installer: T13 refuses on an old install first; readers via old_record"],
+  ["harness/codex/run.py", "_record\\(home / '\\.codex' / 'sinter' / 'installed\\.json'\\)", "runs only as the installed copy"],
+  ["harness/codex/run.py", "_record\\(home / '\\.agents' / 'sinter' / 'installed\\.json'\\)", "runs only as the installed copy"],
+  ["harness/launcher/run.py", "home / folder / 'sinter' / 'installed\\.json'", "runs only as the installed copy"],
   ["cidelib/config.py", "ctx.data / 'cide'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["sinterlib/rule_assembly.py", "ctx\\.data / 'sinter' / OWN_RULES_FILE", "installer: the existing old-install refusal precedes assembly of the machine's own rules"],
   ["cidelib/config.py", "claude / 'cide' / 'machine.json'", "installer: T13 refuses on an old install first; readers via old_record"],
@@ -242,6 +246,8 @@
   ["project_backup.py", "OLD_ARCHIVE_PREFIX = ", "backup archive names, not a state folder: the prune reads both prefixes"],
   ["hooks/cide-notice.py", "PROJECT_MARKER = '.cide'", "a project marker, not a state folder: markers() returns the old marker too"],
   ["hooks/cide-notice.py", "claude / 'cide' / 'notice'", "runs only as the installed copy"],
+  ["hooks/cide-notice.py", "claude / 'cide' / 'rules'", "runs only as the installed copy"],
+  ["hooks/cide-notice.py", "claude / 'cide' / 'model-table'", "runs only as the installed copy"],
   ["skills/sessions/skill/prepush_scan.py", "SHARED_URL_KEY = 'cide.sharedUrl'", "a git config key, not a state folder: the old key is read too"],
   ["cidelib/publish.py", "SHARED_REF = 'refs/cide/shared/main'", "a git ref, not a state folder: shared_ref reads the old ref while the new is absent"],
   ["cidelib/publish.py", "URL first: git config --local cide\\.sharedUrl", "text naming the git key, not a state folder"],

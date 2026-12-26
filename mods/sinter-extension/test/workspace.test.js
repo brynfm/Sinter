@@ -399,6 +399,21 @@ test('the sidebar opens a clearly named workspace or the studio without starting
   }
 })
 
+test('Needs you in the sidebar prints the published count and says how many it does not list', async () => {
+  const a=windowFixture()
+  const outside={key:other+':stuck',ref:'',title:'(outside, unverified) "Which <b>trail</b>?"',state:'Open',source:'Scout',detail:''}
+  a.snapshot={...data(),board:{...board,open:4,needs:[...board.needs,outside]}}
+  await a.run('refresh')
+  const needs=a.get('needs')
+  assert.deepEqual([needs.label,needs.description],['Needs you','4'])
+  assert.deepEqual(needs.children.slice(1).map(entry=>entry.label),[outside.title,'2 more: see the board page'])
+  assert.deepEqual(parse(JSON.stringify(a.snapshot)).board.needs[1],outside)
+  a.snapshot={...data(),local:{...board,open:3},linked:true}
+  await a.run('refresh')
+  assert.deepEqual([a.get('needs').label,a.get('needs').description],['Recorded requests','1'])
+  a.done()
+})
+
 test('the sidebar keeps work first and retains a separate searchable list of older records', async () => {
   const a=windowFixture()
   const [first, second]=board.sessions.map(row=>({...row,title:'Session',detail:''}))
@@ -527,6 +542,7 @@ test('no start until a person chooses a native tool; open, focus and confirm end
   await a.run('new')
   const first=a.tabs[0],entry=a.get('running').children[0]
   assert.deepEqual(first.options.args,['launch','pi','--bound',stamp])
+  assert.equal(first.options.env.NoDefaultCurrentDirectoryInExePath,'1')
   assert.equal(first.shows,1)
   await a.run('select',{...entry})
   assert.equal(first.shows,1)
@@ -1072,6 +1088,7 @@ test('board roles pass whole; a wrong version or a bad enum drops every role, as
   bad[1].role='../coordinator'
   bad[3].members[1].member='4;rm'
   bad[0].reservedFor='a b'
+  delete bad[0].shownAs // older data: its words come from reservedFor
   const left=parseRoles({roles:bad,rolesVersion:1})
   assert.deepEqual(left.map(r=>r.role),['builder','planner','reviewer','tester','writer'])
   assert.equal(left[0].reservedFor,null)
@@ -1159,10 +1176,10 @@ test('the Roles group lists every role, vacant and holderless ones too, with dis
   assert.equal(group.label,'Roles')
   assert.deepEqual(group.children.map(r=>r.label),['builder','coordinator','planner','reviewer','tester','writer'])
   const by=id=>group.children.find(r=>r.label===id)
-  assert.equal(by('planner').description,'vacant')
+  assert.equal(by('planner').description,'nobody holds it')
   assert.equal(by('writer').description,'ghost-1, since 2026-12-14 11:00 UTC, held')
-  assert.equal(by('reviewer').description,'x (Claude Code), chat running, since 2026-12-14 11:00 UTC, held')
-  assert.equal(by('builder').description,'reserved for x')
+  assert.equal(by('reviewer').description,'guns (Claude Code), chat running, since 2026-12-14 11:00 UTC, held, 2 open jobs')
+  assert.equal(by('builder').description,'waiting for guns')
   assert.deepEqual(by('coordinator').children.map(e=>e.label),['Continue in x (Claude Code)','Continue in weapons ＄(x) (Claude Code)'])
   assert(!JSON.stringify(group).includes('$('))
   const command=member=>({role:'tester',member,action:'command'}), prompt=member=>({role:'tester',member,action:'prompt'})
@@ -1172,9 +1189,32 @@ test('the Roles group lists every role, vacant and holderless ones too, with dis
   assert.deepEqual(others.filter(e=>!e.copy).map(e=>[e.label,e.description]),[['x (Antigravity)',cannot]]) // Pi: continue null, joins by its own /sinter-join
   const [blocked]=roleTree(roles,['tester'],NO_LINES) // a path a command cannot carry leaves the chat prompt usable
   assert.deepEqual(blocked.children.flatMap(r=>r.children).filter(e=>!e.copy).map(e=>e.description)
-    .filter(d=>d!==NO_LINES),[cannot])
+    .filter(d=>d!==NO_LINES),[cannot,'standby, '+NO_LINES])
   assert.deepEqual(blocked.children.flatMap(r=>r.children).filter(e=>e.copy).map(e=>e.copy),[prompt('3'),prompt('4')])
   assert.deepEqual(roleTree(undefined,[],'').map(n=>n.label),['No roles to show. Publish the board to list them (sessions.py board --publish).'])
+})
+
+test('a role shows its jobs, its holder and its standby chats; a wrong type drops that field alone, older data reads as before', () => {
+  const {parseRoles,roleTree}=require('../workspaceRoles.js')
+  const board=rolesFixture().board, reviewer=board.roles.find(r=>r.role==='reviewer')
+  const shown=()=>{ const r=roleTree(parseRoles(board),[],'')[0].children.find(c=>c.label==='reviewer')
+    return [r.description,r.children.find(c=>c.id==='role-reviewer:4')] }
+  reviewer.sharedWith=['tester']
+  const [held,standby]=shown()
+  assert.equal(held,'guns (Claude Code), chat running, since 2026-12-14 11:00 UTC, held, 2 open jobs, shared with tester')
+  assert.deepEqual([standby.label,standby.description,standby.copy.action],['Continue in lost (Claude Code)','standby, recover','command'])
+  reviewer.openJobs=0
+  assert.equal(shown()[0],'guns (Claude Code), chat running, since 2026-12-14 11:00 UTC, held')
+  const before=['x (Claude Code), chat running, since 2026-12-14 11:00 UTC, held','Continue in 4 (Claude Code)','recover']
+  const old=()=>{ const [description,entry]=shown(); return [description,entry.label,entry.description] }
+  Object.assign(reviewer,{openJobs:'2',sharedWith:'tester',shownAs:7})
+  for (const m of reviewer.members) Object.assign(m,{chatName:{},standby:'yes',ownJobs:-1})
+  assert.deepEqual(old(),before)
+  const parsed=parseRoles(board).find(r=>r.role==='reviewer')
+  assert(![parsed,...parsed.members].some(x=>['openJobs','sharedWith','shownAs','chatName','standby','ownJobs'].some(key=>key in x)))
+  for (const key of ['openJobs','sharedWith','shownAs']) delete reviewer[key]
+  for (const m of reviewer.members) for (const key of ['chatName','standby','ownJobs']) delete m[key]
+  assert.deepEqual(old(),before)
 })
 
 test('Continue a Role posts only the role and member; the host copies its own lines once and starts nothing', async t => {

@@ -17,6 +17,7 @@ from pathlib import Path
 import sessions_fold  # beside this script: a relabelled job's folded jobs unfold (j478 S)
 import sessions_notes  # beside this script: every id a session has had (j478)
 import sessions_notes_store as notes_store  # beside this script: schema 21's notes (j478)
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import process_state, Refusal, ROLE_UNREADABLE, _stamp, State
 from sessions_coordination import own_process, say_unavailable
@@ -115,7 +116,7 @@ def _tell(conn: store.Connection, who: _Caller, owner: int, line: str, stamp: st
 def _sender_name(row: sqlite3.Row) -> str:
     if row['origin'] not in ('queued', 'handover'):
         return ''
-    return row['origin_name'] or (row['origin_id'] or '')[:8]
+    return row['origin_name'] or store.queued_by(row['origin_id']) or (row['origin_id'] or '')[:8]
 
 
 def _cut_rest(number: int, text: str) -> str:
@@ -161,11 +162,12 @@ def _note_to_work(conn: store.Connection, who: _Caller, found: sqlite3.Row, stam
                          text=found['text'])
     if origin != 'request':  # the note's sender stays the job's (its sender may relabel it while untouched)
         sender = found['origin_from']
+        by = store.queued_by(found['origin_name']) if sender is None and origin == 'queued' else None  # Queued.by
         conversation = store.conversation_of(conn, owner)
         with store.classified(conn.path):
             conn.execute('UPDATE jobs SET origin_from = ?, origin_id = ?, origin_name = ?, owner_name = ? WHERE id = ?',
-                         (sender, store.conversation_of(conn, sender) if sender is not None else None,
-                          found['origin_name'], owner_name(conversation) if conversation else None, made))
+                         (sender, store.conversation_of(conn, sender) if sender is not None else by,
+                          found['origin_name'] if by is None else '', owner_name(conversation) if conversation else None, made))
     store._history(conn, made, 'intake', stamp, BY, f'from note n{number}')
     notes_store.set_promoted(conn, number, made)
     notes_store.mark_notes_read(conn, [number], stamp, who.key)  # it is the job now: never unread beside it
@@ -184,6 +186,9 @@ def _note(conn: store.Connection, who: _Caller, number: int, work: bool, note: b
         raise Refusal(f"n{number} was made j{found['promoted']} already: that job is its work.")
     _may(who, found['owner'], found['origin_from'], None if found['read_at'] is None else 'was read', f'n{number}')
     if work:
+        if found['owner'] not in who.keys:  # the owner's own relabel is its own work, as job new
+            conversation = store.conversation_of(conn, found['owner']) or ''
+            standby.refuse_standby(conn, conversation, owner_name(conversation), standby.OWN_BY_ITSELF)
         return _note_to_work(conn, who, found, stamp, owner_name)
     assert into is not None  # one of --work, --note, --into
     if found['job'] == into:

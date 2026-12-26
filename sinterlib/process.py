@@ -14,10 +14,14 @@ import tempfile
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
+from sinterlib import git_start
+
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # a console child never opens a window
 # No credential prompt can open: Git Credential Manager would show a browser or dialog for a private remote.
 NO_PROMPT_ENV = {'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
 KILL_WAIT_S = 30
+# git_start's settings, for a git bounded here: with its QUIET, nothing the folder's config names starts
+GIT_OFF = tuple(part for setting in git_start.OFF for part in ('-c', setting))
 
 
 class Ran(NamedTuple):
@@ -114,3 +118,19 @@ def run_bounded(args: list[str], *, timeout: float, env: Mapping[str, str] | Non
         out.seek(0)
         err.seek(0)
         return Ran(code, out.read().decode('utf-8', 'replace'), err.read().decode('utf-8', 'replace'))
+
+
+def run_git(folder: Path, *args: str, timeout: float, env: Mapping[str, str], stdin_text: str | None = None) -> Ran | None:
+    """git in `folder`, answered as run_bounded answers. A question starts no other program: git_start's way, where an
+    object a partial clone lacks is missing, never fetched. Any other verb may start a filter, which outlives git_start's
+    limit: run_bounded ends the whole tree. No network verb comes here."""
+    verb = next((word for word in args if not word.startswith('-')), '')
+    if verb not in git_start.QUESTIONS:
+        return run_bounded(['git', '-C', str(folder), *GIT_OFF, *args], timeout=timeout,
+                           env={**env, **git_start.QUIET}, stdin_text=stdin_text)
+    try:
+        done = git_start.git(folder, *args, seconds=timeout, env=env,
+                             data=None if stdin_text is None else stdin_text.encode('utf-8'))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return Ran(done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace'))

@@ -40,7 +40,7 @@ class CoreFileList(unittest.TestCase):
         self.assert_no_drift()
 
     def test_the_check_names_an_unlisted_and_a_missing_file(self):
-        with TemporaryDirectory(dir=Path(__file__).resolve().parent) as trial:
+        with TemporaryDirectory() as trial:
             copy = Path(trial) / "workspace"
             for name in setup.FILES:
                 if name not in setup.STARTERS:
@@ -60,7 +60,7 @@ class CoreFileList(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "Windows local tasks")
 class Installer(unittest.TestCase):
     def setUp(self):
-        trial = TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        trial = TemporaryDirectory()
         self.addCleanup(trial.cleanup)
         root = Path(trial.name)
         self.project = root / "My project"

@@ -20,11 +20,13 @@ type Member = {
   member: string; harness: string; label: string; joinedAt: string; leftAt: string | null
   chat: { harness: string; label: string; mode: typeof CHAT_MODES[number] }; tag: string | null; continue: How | null
   state?: typeof CHAT_STATES[number] // T3; absent in older data or when off the list (never drops a role)
+  chatName?: string | null; standby?: boolean; ownJobs?: number // absent: older data, or a wrong type, dropped alone
 }
 type Holder = { member: string | null; harness: string | null; harnessLabel: string | null; label: string; legacy: boolean }
 type RoleLine = {
   role: string; revision: number; since: string | null; reservedFor: string | null; state: typeof STATES[number]
   holder: Holder | null; members: Member[]
+  openJobs?: number | null; sharedWith?: string[]; shownAs?: string | null // absent as the member's
 }
 type TreeNode = {
   id: string; label: string; description?: string; icon: string; expanded?: boolean; children?: TreeNode[]
@@ -66,6 +68,13 @@ function label(v: unknown, fallback: string): string {
   return clean && !PRIVATE.test(clean) ? clean : fallback
 }
 
+// projection.py `_count`, `_words`: undefined for a wrong type, so that the field alone is dropped.
+const count = (v: unknown): number | undefined => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : undefined
+const words = (v: unknown): string | null | undefined =>
+  v === null ? null : typeof v === 'string' ? label(v, '') || undefined : undefined
+const present = <T extends object>(fields: T): Partial<T> =>
+  Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>
+
 // projection.py's rule: a bad id drops that member or role alone; any other fault throws and drops every role.
 function member(v: unknown): Member {
   check(object(v) && id(v.member) && object(v.chat))
@@ -74,7 +83,8 @@ function member(v: unknown): Member {
   const harness = code(chat.harness)
   return { member: v.member, harness: code(v.harness), label: label(v.label, v.member), joinedAt: time(v.joinedAt),
     leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode },
-    tag: optional(v.tag, code), continue: how, ...(among(CHAT_STATES, v.state) ? { state: v.state } : {}) }
+    tag: optional(v.tag, code), continue: how, ...(among(CHAT_STATES, v.state) ? { state: v.state } : {}),
+    ...present({ chatName: words(v.chatName), standby: typeof v.standby === 'boolean' ? v.standby : undefined, ownJobs: count(v.ownJobs) }) }
 }
 
 function role(v: unknown): RoleLine {
@@ -94,9 +104,11 @@ function role(v: unknown): RoleLine {
     return { member: who, harness, harnessLabel: optional(h.harnessLabel, x => label(x, harness || '')),
       label: label(h.label, who || name), legacy: h.legacy }
   })()
+  const shared = Array.isArray(v.sharedWith) && v.sharedWith.length <= ROLES_MAX && v.sharedWith.every(id) ? v.sharedWith : undefined
   // a reservedFor id off the rule is dropped alone (spec D2), as projection.py
   return { role: name, revision: Number(v.revision), since: optional(v.since, time), reservedFor: reserved,
-    state: v.state, holder, members }
+    state: v.state, holder, members,
+    ...present({ openJobs: v.openJobs === null ? null : count(v.openJobs), sharedWith: shared, shownAs: words(v.shownAs) }) }
 }
 
 // Validated copy of board.roles, else undefined (the board stands). Unknown keys never survive.
@@ -144,13 +156,19 @@ const blocked = (): string | undefined => usable(installed().script) ? undefined
 const display = (s: string): string => s.replace(/\$\(/g, '＄(')
 const when = (at: string): string => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 
+// The board page's words (roles.ts there): the chat's name now, else its label; the role's open jobs, '' for none or no count.
+const nameOf = (m: Member): string => m.chatName || m.label
+const jobsText = (r: RoleLine): string => !r.openJobs ? ''
+  : r.openJobs + ' open job' + (r.openJobs === 1 ? '' : 's') + (r.sharedWith?.length ? ', shared with ' + r.sharedWith.join(' and ') : '')
+
 function summary(r: RoleLine): string {
+  if (!r.holder && r.shownAs) return [r.shownAs, jobsText(r)].filter(Boolean).join(', ')
   if (r.state === 'vacant') return 'vacant'
   if (r.state === 'reserved') return r.reservedFor
     ? 'reserved for ' + (r.members.find(m => m.member === r.reservedFor)?.label || r.reservedFor) : 'reserved'
   const h = r.holder, held = h?.member ? r.members.find(m => m.member === h.member) : undefined
-  return [h && h.label + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), held && 'chat ' + held.chat.mode,
-    held?.state, r.since && 'since ' + when(r.since), r.state].filter(Boolean).join(', ')
+  return [h && (held?.chatName || h.label) + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), held && 'chat ' + held.chat.mode,
+    held?.state, r.since && 'since ' + when(r.since), r.state, jobsText(r)].filter(Boolean).join(', ')
 }
 
 // A role's state group (T3, as projection.py `_role_rank`): its holder's chat state; vacant -> its best current
@@ -170,9 +188,10 @@ function roleTree(roles: RoleLine[] | undefined, prompts: string[], reason = blo
   return [{ id: 'roles', label: 'Roles', icon: 'organization', expanded: true, description: String(roles.length),
     children: byRank(roles).map(r => ({ id: 'role-' + r.role, label: r.role, description: display(summary(r)), icon: 'person',
       children: r.members.filter(m => m.continue).flatMap(m => {
-        const at = 'role-' + r.role + ':' + m.member, chat = m.label + ' (' + m.chat.label + ')'
+        const at = 'role-' + r.role + ':' + m.member, chat = nameOf(m) + ' (' + m.chat.label + ')'
         const command: TreeNode = m.continue === 'none' ? { id: at, label: display(chat), icon: 'circle-slash', description: CANNOT }
-          : { id: at, label: display('Continue in ' + chat), icon: reason ? 'circle-slash' : 'terminal', description: reason || m.chat.mode,
+          : { id: at, label: display('Continue in ' + chat), icon: reason ? 'circle-slash' : 'terminal',
+            description: (m.standby ? 'standby, ' : '') + (reason || m.chat.mode),
             ...(reason ? {} : { copy: { role: r.role, member: m.member, action: 'command' } }) }
         return prompts.includes(r.role) ? [command, { id: at + ':prompt', label: display('Prompt for ' + chat), icon: 'comment',
           description: 'paste in the chat', copy: { role: r.role, member: m.member, action: 'prompt' } }] : [command]

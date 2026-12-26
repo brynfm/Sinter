@@ -22,10 +22,12 @@ from pathlib import Path
 import sessions_state_dir
 from sessions_agreement import _coordinator_part, declined_items, staged_roles
 from sessions_base import AGREEMENT, board_page, CORE_ROLES, core_role_of, FILES_DIR, process_state, State
-from sessions_coordination import holder_running, load_coordinator
+from sessions_coordination import Coordinator, holder_running
 from sessions_decline import known_role
 from sessions_directory import find_caller
 from sessions_files import load_session_files
+from sessions_seat import project_seat, WAY_OUT
+from sessions_seat_lines import CHAT_GONE, coordinator_view, seat_words
 
 NOTE = '"<what it handles>"'
 FIX_SETUP = 'sessions.py setup --user "<your name>"'
@@ -77,8 +79,7 @@ def session_candidates(project: Path) -> int:
         text = (project / AGREEMENT).read_text(encoding='utf-8')
     except OSError:
         return 0
-    held = bool(_coordinator_part(text)) and load_coordinator(project) is not None
-    roles = _core_states(project, declined_roles(text), held, staged_roles(text))
+    roles = _core_states(project, declined_roles(text), project_seat(project) is not None, staged_roles(text))
     return sum(state == 'missing' for state in roles.values())
 
 
@@ -94,6 +95,7 @@ class _Found:
     project: Path
     board_parent: Path | None
     coordinator: str
+    coordinator_words: str  # the same for a person: a holder outside Claude by its name
     coordinator_fix: str | None
     page: str
     page_fix: str | None
@@ -118,24 +120,32 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
         return fix if board_parent is None else f'in {board_parent.as_posix()}: {fix}'
 
     declined = declined_roles(text) if text is not None else set()
-    holder = load_coordinator(project) if text is not None and _coordinator_part(text) else None
+    seated = project_seat(project)
     coordinator_fix: str | None = None
+    words = ''
     if 'coordinator' in declined:
         coordinator = 'declined'
         if text is not None and staged_roles(text):
             coordinator_fix = where('Staged projects require a running Coordinator. Review the decline with the user.')
-    elif holder is None:
+    elif seated is None:
         coordinator = 'missing'
         coordinator_fix = where(FIX_SETUP if text is None else FIX_SECTION if not _coordinator_part(text)
                                 else FIX_COORDINATOR)
+    elif not isinstance(seated.record, Coordinator):  # before the records: none of them tells of it
+        view = coordinator_view(root, project, seated, None, ())
+        if view['running']:
+            coordinator, words = 'running', seat_words(root, project, seated, ())
+        else:
+            coordinator, coordinator_fix = 'not running', where(WAY_OUT)
+            words = f"{coordinator}, {view['name']}, {CHAT_GONE}"
     elif not caller.records_read:
         coordinator, coordinator_fix = 'unknown', FIX_RECORDS  # review 3a M3: never claim not running unread
-    elif holder_running(holder, caller.records, state_of):
+    elif holder_running(seated.record, caller.records, state_of):
         coordinator = 'running'
     else:
         coordinator, coordinator_fix = 'not running', where(FIX_COORDINATOR)
     page = _page(project, env)
-    roles = _core_states(project, declined, holder is not None, staged_roles(text)) if text is not None else {
+    roles = _core_states(project, declined, seated is not None, staged_roles(text)) if text is not None else {
         role: 'missing' for role in CORE_ROLES}
     # declined stack roles, after the core ones (R11: ready shows them); a word naming no role (`none`) left out (R-m2)
     stack = [] if text is None else [role for role, _ in declined_items(text)
@@ -145,7 +155,8 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
                   if state == 'missing' and role != 'coordinator'}  # the coordinator's fix is coordinator_fix
     page_fix = where(FIX_PAGE) if page == 'missing' else None
     fixes = [fix for fix in (coordinator_fix, page_fix) if fix] + list(role_fixes.values())
-    return _Found(project, board_parent, coordinator, coordinator_fix, page, page_fix, roles, role_fixes, fixes)
+    return _Found(project, board_parent, coordinator, words or coordinator, coordinator_fix, page, page_fix, roles,
+                  role_fixes, fixes)
 
 
 def _keys(found: _Found) -> dict:
@@ -171,7 +182,7 @@ def run_ready(root: Path, env: Mapping[str, str], as_json: bool,
                             'run the fixes there', None))
     page_where = f' ({board_page(found.project).as_posix()})' if found.page != 'n/a' else ''
     unread = RECORDS_UNREAD if found.coordinator == 'unknown' else ''
-    lines += [(found.coordinator_fix is None, f'coordinator: {found.coordinator}{unread}',
+    lines += [(found.coordinator_fix is None, f'coordinator: {found.coordinator_words}{unread}',
                found.coordinator_fix),
               (found.page != 'missing', f'page: {found.page}{page_where}', found.page_fix)]
     for role, state in found.roles.items():

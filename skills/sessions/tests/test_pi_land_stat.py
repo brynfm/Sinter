@@ -2,6 +2,8 @@
 git's filters (line-ending normalisation) is no dirt; temp git repos only, on test_pi_land's rig."""
 import subprocess
 
+import pytest
+
 import sessions_pi_state as pi_state
 from test_pi_land import FOO, OWNER, git, rig, seamed_git  # noqa: F401  (rig: the fixture)
 
@@ -29,6 +31,21 @@ def test_land_ignores_a_stat_only_change(rig, capsys):
     assert rig.land() == 0, capsys.readouterr().out
     assert (rig.project / 'other.txt').read_text(encoding='utf-8') == 'from the worker\n'
     assert pi_state.read_run(rig.state, 'j7-1').record.get('landed')
+
+
+@pytest.mark.parametrize('how', ['fast-forward', 'merge commit'])
+def test_land_never_stashes_whatever_the_merge_config(rig, capsys, how):
+    """merge.autoStash would stash main's stat-only file, reset it and write it back with other line ends."""
+    stat_only_change(rig.project)
+    if how == 'fast-forward':
+        git(rig.clone, 'fetch', '-q', str(rig.project), 'HEAD')
+        git(rig.clone, 'reset', '-q', '--hard', 'FETCH_HEAD')
+    rig.work({'other.txt': 'from the worker\n'})
+    assert rig.verdict() == 0
+    git(rig.project, 'config', 'merge.autoStash', 'true')
+    capsys.readouterr()
+    assert rig.land() == 0 and how in capsys.readouterr().out
+    assert (rig.project / 'eol.txt').read_bytes() == b'line\r\n'
 
 
 def test_land_still_refuses_a_content_change_beside_a_stat_only_one(rig, capsys):

@@ -11,7 +11,6 @@ import argparse
 import json
 import math
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import sessions_directory
+from program_lookup import find_program
 from sessions_base import NO_WINDOW, Refusal
 import outside_hook_core as core
 import outside_hook_cost as cost
@@ -108,7 +108,7 @@ BUDGET_FLAGS = (('monthly_usd', 'monthlyUsd'), ('max_run_usd', 'maxRunUsd'), ('m
                 ('max_minutes', 'maxMinutes'), ('idle_minutes', 'idleMinutes'), ('fix_rounds', 'fixRounds'))
 
 
-def pi_command(which: Callable[[str], str | None] = shutil.which) -> list[str] | None:
+def pi_command(which: Callable[[str], str | None] = find_program) -> list[str] | None:
     """Pi's entry as Pi workers start it: node + the package's bin.pi script, never pi.cmd. None when pi or node is
     not on PATH or the package cannot be read."""
     found, node = which('pi'), which('node')

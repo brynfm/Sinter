@@ -214,7 +214,7 @@ def test_the_board_carries_the_places_now_and_why(tmp_path, capsys):
         (True, 3, 4, '3 + 1: pace 124% of even until the resets')
     capsys.readouterr()
     assert sessions.run_board(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive) == 0
-    assert 'of 4 places held, 3 + 1: pace 124% of even until the resets' in capsys.readouterr().out
+    assert 'of 4 places in use, 3 + 1: pace 124% of even until the resets' in capsys.readouterr().out
 
 
 def test_with_the_pace_on_and_no_reading_the_board_says_so(tmp_path):

@@ -3,6 +3,7 @@ record a run may reuse, and the text `status` and `run` print about them. testin
 tests use (`testing.X` keeps working). Imports nothing from testing.py at run time: a leaf module."""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -13,10 +14,14 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 
 import testing_day
+import testing_peak_reset
+import testing_sandbox
 from testing_due import due_line
+from testing_fold import (RUNS_FILE, TRIM_DAYS, WRITE_LOCK, WRITE_WAIT_SECONDS, append_chunks, is_marked, marked,
+                          one_at_a_time, parsed, tree_lines)
 from testing_slots import OVERLAP_FACTOR
 
 if TYPE_CHECKING:
@@ -26,15 +31,16 @@ if TYPE_CHECKING:
 # Machine-local, never committed: runs.jsonl (a line per executed target, per executed full tier, per routine check),
 # status.json rebuilt from it, logs/<name>-<pid>-<epoch ms>.log, junit/<name>-<pid>-<epoch ms>.xml.
 
-RUNS_FILE = 'runs.jsonl'
 STATUS_FILE = 'status.json'
 BEHIND_RUNS = 'behind-runs'  # testing_behind.RUNS_FOLDER: behind's record folder in the project's
-TRIM_DAYS = 90
 WINDOW_DAYS = 30                   # FELL BACK counts forced full runs this far back; CHECK DUE after this long
+# past TRIM_DAYS too: what a test caught shields it for good (testing_worth.py), an answer stands (testing_where.py)
+KEPT_KINDS = ('caught', 'judged', 'speed-answer')
+DUE_MINUTES = 2000                 # CHECK DUE after this many test minutes too: a busy project judges every few days
 SLOWER_RATIO = 1.5                 # SLOWER: > 1.5 x the median of the last 10 earlier passed runs, at least 5
 SLOWER_HISTORY = 10
 SLOWER_MINIMUM = 5
-SLOWER_FLOOR_SECONDS = 1.0         # and at least this past it: a ratio on milliseconds is noise
+SLOWER_FLOOR_SECONDS = 5.0         # and at least this past it: a small target's ratio is the machine's noise
 PROCESS_RATIO, PROCESS_EXTRA = 1.5, 50  # MORE PROCESSES: past the ratio and this many above the median
 LOAD_CPU_PERCENT = 60              # a run started at this machine CPU or more: its time says nothing of the tests
 CLOCK_SKEW = timedelta(minutes=5)  # a record further ahead than this (the clock went back) is never reused
@@ -64,9 +70,13 @@ def now_utc() -> datetime:
 
 
 def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # a whole number no float holds
+        return None
+    return number if math.isfinite(number) else None
 
 
 BEHIND_ENV = 'SINTER_BEHIND'  # set by `testing.py behind` for the runs it starts
@@ -87,63 +97,69 @@ def _who() -> dict[str, str | None]:
 
 def with_shared(records: list[dict[str, Any]], env: Mapping[str, str]) -> list[dict[str, Any]]:
     """`behind` records in a folder of its own: with SHARED_ENV set, the main folder's run lines join them (by time,
-    never written back), so a target a job run passed on the same content id, command and config is REUSED, not rerun."""
+    never written back), so a target a job run passed on the same content id, command and config is REUSED, not rerun. A
+    peak reset counts by the main file's own order, so it is applied before the join."""
     base = env.get(SHARED_ENV)
     if not base:
         return records
-    joined = [line for line in read_records(Path(base)) if line.get('kind') == 'run'] + records
+    main = testing_peak_reset.counting(read_records(Path(base)))
+    joined = [dict(line) for line in main if line.get('kind') == 'run'] + records
     return sorted(joined, key=lambda line: str(line.get('time') or ''))
 
 
 def read_records(folder: Path) -> list[dict[str, Any]]:
-    """runs.jsonl's objects in file order. Torn lines (Windows O_APPEND seeks then writes: two writers can tear one),
-    non-JSON lines and non-objects are skipped."""
+    """The lines that can prove something, in file order: never one a run inside Codex's sandbox wrote (MARK), which its
+    chat could forge. What reads the record reads it here; all_records' and joined's few callers are a test's list."""
+    return [line for line in all_records(folder) if not is_marked(line)]
+
+
+def all_records(folder: Path) -> list[dict[str, Any]]:
+    """runs.jsonl's objects in file order, marked ones too. Torn lines (Windows O_APPEND seeks then writes: two writers
+    can tear one), non-JSON lines and non-objects are skipped."""
     try:
         data = (Path(folder) / RUNS_FILE).read_bytes()
     except OSError:
         return []
-    records: list[dict[str, Any]] = []
-    for raw in data.split(b'\n'):
-        raw = raw.rstrip(b'\r')
-        if not raw.strip():
-            continue
-        try:
-            record = json.loads(raw.decode('utf-8'))
-        except ValueError:  # JSONDecodeError and UnicodeDecodeError
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
+    return [line for row in data.split(b'\n') if (line := parsed(row)) is not None]
+
+
+def joined(folder: Path, tree: Path) -> list[dict[str, Any]]:
+    """all_records and the tree's own lines, by time: no proof. The tree's come last on a tie: whole, where fold kept
+    a part."""
+    def time_of(line: Mapping[str, Any]) -> str:  # never str() of what a chat wrote: nested deep, it raises
+        return value if isinstance(value := line.get('time'), str) else ''
+
+    return sorted([*all_records(folder), *tree_lines(tree)], key=time_of)
+
+
+@contextlib.contextmanager
+def writing(folder: Path) -> Iterator[bool]:
+    """One writer of a record file at a time: on Windows an append seeks, then writes, so two at once lose a line. Never
+    keeps a line back: a lock that cannot be had in WRITE_WAIT_SECONDS is done without. False then: what replaces the
+    file waits for another time."""
+    with one_at_a_time(Path(folder) / WRITE_LOCK, WRITE_WAIT_SECONDS) as mine:
+        yield mine is True
 
 
 def _append_lines(folder: Path, lines: Sequence[Mapping[str, Any]]) -> bool:
-    """One os.write per line on an O_APPEND handle; False when the record cannot be written."""
-    path = Path(folder) / RUNS_FILE
+    """One os.write per line on an O_APPEND handle; False when the record cannot be written. The one writer of run
+    records: from a Codex chat every line is marked, wherever it goes."""
+    lines = [marked(line) for line in lines] if testing_sandbox.inside(os.environ) else lines
     try:
         Path(folder).mkdir(parents=True, exist_ok=True)
-        lead = b''
-        if path.exists():
-            with open(path, 'rb') as existing:  # a torn last line has no newline: start a line of our own
-                if existing.seek(0, os.SEEK_END) > 0:
-                    existing.seek(-1, os.SEEK_END)
-                    lead = b'' if existing.read(1) == b'\n' else b'\n'
-        handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0), 0o644)
-        try:
-            for line in lines:
-                os.write(handle, lead + json.dumps(line).encode('ascii') + b'\n')
-                lead = b''
-        finally:
-            os.close(handle)
     except OSError:
         return False
-    return True
+    with writing(folder):
+        return append_chunks(folder, [json.dumps(line).encode('ascii') + b'\n' for line in lines])
 
 
 def _replace_file(path: Path, data: bytes) -> bool:
     """Temp file beside path, then os.replace; False on OSError (on Windows a reader holding the file blocks it)."""
     temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     try:
-        temp.write_bytes(data)
+        temp.unlink(missing_ok=True)
+        with open(temp, 'xb') as handle:  # its name can be guessed: a link waiting there is not followed
+            handle.write(data)
         os.replace(temp, path)
     except OSError:
         try:
@@ -245,6 +261,12 @@ def proven_heads(records: Sequence[Mapping[str, Any]]) -> frozenset[str]:
                      and entry['committed_tree'] and entry['covered'] > 0 and entry.get('reason') != 'all skipped')
 
 
+def entry_id(mode: str, blob: str) -> str:
+    """A listed file's part of a content id: its blob, and its mode where that is not the plain one (an executable bit,
+    a link), so a changed mode is changed content; bare for 100644, the id most files always had."""
+    return blob if mode == '100644' else f'{blob}:{mode}'
+
+
 def committed_tree(git: Callable[..., str | None], root: Path, tested_id: str | None,
                    hidden: Callable[[Path], Mapping[str, bool] | None],
                    content_id: Callable[[Mapping[str, str]], str],
@@ -266,10 +288,10 @@ def committed_tree(git: Callable[..., str | None], root: Path, tested_id: str | 
         return head, False
     tree: dict[str, str] = {}
     for meta, _, path in (item.partition('\t') for item in listing.split('\0') if item):
-        _mode, kind, object_id = meta.split(' ', 2)
+        mode, kind, object_id = meta.split(' ', 2)
         if kind == 'commit' and needed(f'{path}/') and not os.path.lexists(os.path.join(root, path, '.git')):
             return head, False
-        tree[path] = object_id
+        tree[path] = entry_id(mode, object_id)
     return head, content_id(tree) == tested_id
 
 
@@ -310,6 +332,16 @@ def _gone_tests(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         if record.get('kind') == 'job-run' and record.get('gone') and isinstance(record.get('job'), str):
             last[record['job']] = record
     return [{'job': job, 'time': r.get('time'), 'head': r.get('head'), 'gone': r['gone']} for job, r in last.items()]
+
+
+def _minutes_since(runs: Sequence[tuple[datetime, Mapping[str, Any]]], checked: datetime | None,
+                   config: Config | None) -> int:
+    """Test minutes run since the last check. A full command's line holds the targets beside it; without one, the full
+    line only sums its targets' lines."""
+    whole = config is not None and bool(config.full.command)
+    summed = set(config.beside) if whole else {'full'}
+    return round(sum(record['seconds'] for moment, record in runs if (checked is None or moment > checked)
+                     and record['target'] not in summed) / 60)
 
 
 def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, root: Path,
@@ -422,6 +454,8 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
         due = bool(raised) or (bool(runs) and now - runs[0][0] > timedelta(days=WINDOW_DAYS))
     else:
         due = now - checked > timedelta(days=WINDOW_DAYS) or any(moment > checked for moment in raised)
+    minutes = _minutes_since(runs, checked, config)
+    worth = {'check_minutes': minutes} if minutes >= DUE_MINUTES else {}
     return {'version': 1, 'root': Path(os.path.abspath(root)).as_posix(), 'updated': stamp(now),
             'budget_minutes': config.full.budget_minutes if config is not None else None, 'last_full': last_full,
             'full_by_head': _full_by_head(full_runs),
@@ -429,7 +463,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
             'checked': stamp(checked) if checked is not None else None, 'targets': targets,
             'flags': {'over_budget': over, 'slower': slower, 'over_processes': over_processes,
                       'more_processes': more_processes, 'fell_back': len(forced), 'fell_back_top': top,
-                      'check_due': due, 'spikes': spikes}}
+                      'check_due': due or bool(worth), **worth, 'spikes': spikes}}
 
 
 RUN_FILE_NAME = re.compile(r'.+-\d+-\d+\.(?:log|xml)\Z')  # run_command's <name>-<pid>-<epoch ms>
@@ -462,17 +496,22 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
         size = runs_path.stat().st_size
     except OSError:
         size = -1
-    records = read_records(folder)
+    records = all_records(folder)  # the trim keeps marked lines; the status is built without them
     cutoff = now - timedelta(days=TRIM_DAYS)
-    kept = [r for r in records if (moment := parse_time(r.get('time'))) is not None and moment >= cutoff]
+    kept = [r for r in records if (moment := parse_time(r.get('time'))) is not None
+            and (moment >= cutoff or r.get('kind') in KEPT_KINDS)]
     if len(kept) < len(records):
-        try:
-            unchanged = runs_path.stat().st_size == size  # a line appended meanwhile: trim at the next rebuild
-        except OSError:
-            unchanged = False
-        if unchanged:
-            _replace_file(runs_path, b''.join(json.dumps(r).encode('ascii') + b'\n' for r in kept))
+        with writing(folder) as mine:
+            try:  # a line appended meanwhile, or one that may be under way: trim at the next rebuild
+                unchanged = mine and runs_path.stat().st_size == size
+            except OSError:
+                unchanged = False
+            if unchanged:
+                _replace_file(runs_path, b''.join(json.dumps(r).encode('ascii') + b'\n' for r in kept))
+        if not mine:
+            print(f'lines older than {TRIM_DAYS} days stay for now (the record is locked)', file=sys.stderr)
     _remove_old_files(folder)
+    kept = [line for line in kept if not is_marked(line)]
     status = _status_from(kept, config, root, now)
     behind_folder = folder / BEHIND_RUNS / folder.name  # behind's own run lines count toward the day's machine time
     budget = config.day_budget if config else None
@@ -518,15 +557,21 @@ def pass_time(record: Mapping[str, Any], name: str) -> Any:
     return entry.get('time') if entry is not None and 'time' in entry else record.get('time')
 
 
+def _ended(record: Mapping[str, Any]) -> datetime | None:
+    start = parse_time(record.get('time'))
+    return None if start is None else start + timedelta(seconds=_number(record.get('seconds')) or 0)
+
+
 def _failed_since(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str, since: Any,
                   ever: bool = False) -> bool:  # ever: before the pass too
-    """A failed run of `name` on this very id and config after the pass at `since`: the pass is not trusted. A tie
-    (one clock second: stamps have whole seconds, a line's time is its start) blocks: never reused on doubt."""
+    """A failed run of `name` on this very id and config that ended after the pass at `since` began (two worktrees may
+    run it at once): the pass is not trusted. A tie (one clock second: stamps have whole seconds, a line's time is its
+    start) blocks: never reused on doubt."""
     start = parse_time(since)
     for record in records:
         if record.get('kind') == 'run' and record.get('target') == name and record.get('passed') is False \
                 and record.get('target_id') == tid and record.get('config') == config.hashes[name]:
-            moment = parse_time(record.get('time'))
+            moment = _ended(record)
             if ever or moment is not None and start is not None and moment >= start:
                 return True
     return False
@@ -592,7 +637,7 @@ def _full_failed_since(config: Config, records: Sequence[Mapping[str, Any]], rec
         return True
     since, since_text = min(parsed, key=lambda pair: pair[0])
     for other in records:
-        moment = parse_time(other.get('time'))
+        moment = _ended(other)
         if other.get('kind') == 'run' and other.get('target') == 'full' and other.get('passed') is False \
                 and other.get('full_id') == record.get('full_id') and other.get('config') == config.hashes['full'] \
                 and (moment is None or moment >= since):  # a tie (one clock second) refuses: never reused on doubt
@@ -668,6 +713,8 @@ def _flag_texts(flags: Any) -> list[str]:
         spikes = flags.get('spikes') if isinstance(flags.get('spikes'), list) else []  # absent: an older runner
         shown = [_spike_text(spike) for spike in spikes[:SHOWN_SPIKES]]
         more = f', +{len(spikes) - SHOWN_SPIKES} more' if len(spikes) > SHOWN_SPIKES else ''
+        if minutes := _number(flags.get('check_minutes')):
+            shown.insert(0, f'{minutes:g} test minutes since the last check')
         texts.append('CHECK DUE' + (f': {", ".join(shown)}{more}' if shown else ''))
     return [f'{text} {FLAG_ACTION}' for text in texts]
 

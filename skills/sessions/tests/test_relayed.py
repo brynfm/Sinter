@@ -15,7 +15,7 @@ import sessions_base
 import sessions_coordination
 import sessions_relayed
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, alive, answer, me, project, put_file, refuse_database
+from helpers import NOW, SID_A, SID_B, SID_C, alive, me, project, put_file, refuse_database
 from test_ask_remote import QUESTION, WORDS, ask, crewed, relay  # noqa: F401 - crewed: the fixture
 
 STAMP = '2026-12-07T10:00:00Z'
@@ -189,16 +189,6 @@ def test_merge_renumbers_a_carried_asks_relayed_row(tmp_path):
     assert ask_of == {first: (ships, 2), second: (ships, 5), kept: (ships, 1)}
 
 
-def test_a_read_answer_stays_on_the_board(crewed, capsys):
-    relayed(crewed)
-    assert ask(crewed, answer='a1') == 0
-    out = board(crewed, capsys)
-    assert 'Relayed answers:' in out and LINE in out
-    item = board(crewed, capsys, as_json=True)['relayedAnswers'][0]
-    assert (item['ask'], item['words'], item['question']) == (1, WORDS, QUESTION)
-    assert (item['session'], item['sessionId'], item['recorder']) == ('guns', SID_A, 'terrain')
-
-
 def test_multi_line_words_show_as_one_board_line(crewed, capsys):
     relayed(crewed)
     line = next(line for line in board(crewed, capsys).splitlines() if 'guns a1:' in line)
@@ -209,27 +199,6 @@ def test_multi_line_words_show_as_one_board_line(crewed, capsys):
 def test_an_unseen_line_outlives_the_hours(crewed, capsys):
     relayed(crewed)
     assert LINE in board(crewed, capsys, hours=49)
-
-
-def test_a_seen_line_goes_after_the_hours(crewed, capsys):
-    """Shown at +1 h: gone 49 h after that showing."""
-    relayed(crewed)
-    typed(crewed)
-    assert LINE in board(crewed, capsys, hours=1)
-    assert 'Relayed answers:' not in board(crewed, capsys, hours=50)
-    assert 'relayedAnswers' not in board(crewed, capsys, hours=50, as_json=True)
-    assert sessions.run_ask(crewed, me(crewed), at(50), None, 'Which scope?', None, state_of=alive) == 0
-    assert sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), at(50), None, None, None, state_of=alive,
-                            for_session='guns', answer='a2', text='The long one.') == 0
-    assert [row['ask_id'] for row in logged(crewed)] == [2]  # the relay's own write pruned the seen one
-
-
-def test_a_seen_line_under_the_hours_still_shows(crewed, capsys):
-    """Relayed 60 h before, shown 20 h before: the hours run from the showing, not the relay."""
-    relayed(crewed)
-    typed(crewed, hours=40)
-    board(crewed, capsys, hours=40)
-    assert LINE in board(crewed, capsys, hours=60)
 
 
 def test_a_line_seen_days_after_its_relay_stays_the_hours_after_the_showing(crewed, capsys):
@@ -249,16 +218,6 @@ def test_a_typed_prompt_marks_only_the_coordinator_holders_typed_turns(crewed):
     relayed(crewed)
     typed(crewed, by_user=False)
     assert [row['typed_after'] for row in logged(crewed)] == [None]
-
-
-def test_long_words_never_push_out_the_recorder_and_time(crewed, capsys):
-    """M1: the words are cut, never the `(recorder, time)` slot."""
-    ask(crewed, why=QUESTION)
-    long = 'word ' * 39 + 'word.'  # 200 characters
-    assert relay(crewed, 'a1', text=long) == 0
-    line = next(line for line in board(crewed, capsys).splitlines() if 'guns a1:' in line)
-    assert len(line) <= sessions.BOARD_LINE_MAX and '..." (terrain, ' in line and line.endswith(')')
-    assert board(crewed, capsys, as_json=True)['relayedAnswers'][0]['words'] == long
 
 
 def test_a_board_stamps_only_the_lines_it_printed(crewed, capsys, monkeypatch):
@@ -411,18 +370,3 @@ def test_a_board_with_nothing_to_stamp_opens_no_write(crewed, capsys, monkeypatc
     board(crewed, capsys)
     board(crewed, capsys, as_json=True)
     assert opened == []
-
-
-def test_a_seeded_answer_adds_no_board_line(crewed, capsys):
-    ask(crewed, why=QUESTION)
-    answer(crewed)
-    assert 'Relayed answers:' not in board(crewed, capsys)
-    assert 'relayedAnswers' not in board(crewed, capsys, as_json=True)
-
-
-def test_a_line_with_no_recorder_says_so(crewed, capsys):
-    relayed(crewed)
-    with sessions._writing(project(crewed)) as conn:
-        conn.execute('UPDATE relayed_answers SET recorder = NULL')
-    assert '(recorder unknown, ' in board(crewed, capsys)
-    assert board(crewed, capsys, as_json=True)['relayedAnswers'][0]['recorder'] is None

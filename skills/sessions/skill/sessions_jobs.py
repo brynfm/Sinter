@@ -7,12 +7,14 @@ import dataclasses
 import os
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
 
 import sessions_fold  # a job made current lists its folded jobs (j478 S)
 import sessions_next
 import sessions_store as store
+from sessions_base import _parse_stamp
 
 TITLE_MAX = 200  # sessions.py's LINE_MAX: a job's title is one line
 SKILL_STAGES = {'brainstorming': 'spec', 'writing-plans': 'plan', 'executing-plans': 'build',
@@ -58,6 +60,20 @@ PIPE_FILE = re.compile(rf'\|[ \t]*(?:Tee-Object|Out-File|tee(?:\.exe)?)(?![^\s;&
 PATH_FLAGS = frozenset({'-filepath', '-literalpath', '-path'})  # Out-File, Tee-Object: the next word is the file
 VALUE_FLAGS_OUT = frozenset({'-encoding', '-width', '-variable'})  # a flag whose value is not the file
 OUTPUT_TAIL_BYTES = 65536  # the total line is the run's last
+FINISHED_STAGES = ('review', 'gates')  # j161 4c: a `(jN)` commit after the job reached one says its work is done
+
+
+def _reached_finish(history: Sequence, stage: str) -> datetime | None:
+    """When the job last reached review or gates and stayed there (the first of its trailing rows in those stages);
+    None while its stage is neither: a job sent back to build is not finished."""
+    if stage not in FINISHED_STAGES:
+        return None
+    reached = None
+    for row in reversed(history):
+        if row['stage'] not in FINISHED_STAGES:
+            break
+        reached = _parse_stamp(row['at'])
+    return reached
 
 
 @dataclasses.dataclass(frozen=True)

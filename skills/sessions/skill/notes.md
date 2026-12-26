@@ -24,7 +24,7 @@ Read when `queue` or `backlog add` refuses or warns, a `notes` or `may repeat` l
 - `N unread notes (sessions.py notes)` on backlog, jobs and status. `notes`: the unread ones, NOTE_PREVIEW characters
   each; marks read only what it printed. `--all`: the last NOTES_READ_SHOWN read ones too. `note n<id>`: whole text.
   `Into` notes show under their job (`job j<N>`).
-- Coordinator: `notes --for S` (§7).
+- Coordinator: `notes --for S` (`coordinator-jobs.md`).
 - A note never counts as work, never closes; its title and text never change. Needs work after all: `relabel`.
 
 ## 3. Relabel
@@ -63,23 +63,3 @@ Read when `queue` or `backlog add` refuses or warns, a `notes` or `may repeat` l
 - `job j<N> reopen` undoes any close and makes it current; `--keep-current`: reopened, your current job stays.
 - `job j<N> --title "<new>"`: the old title stays in history (`retitled from "<old>"`).
 - `job j<N> --owner S`: moves it to another session, history and notes with it (yours only).
-
-## 7. Coordinator: another session's job
-
-- Any open job of another session: `job j<N> --to-triage --why "<line>"` flags it for its owner's triage (listed first,
-  triage due at once); closes, moves nothing. A session still active: tell its owner instead (`queue S --note`).
-- `--for-owner`: only when the owner is long closed (not running, last active over CLOSED_LONG_DAYS ago; unknown =
-  refused) and the job never started (intake, never current, not set aside). Then one job at a time, every form and
-  its undo with `--why "<line>"` (the owner reads it; refused without):
-  - `job j<N> drop|done --for-owner --because cancelled|landed|repeat --why "<line>"`;
-  - `job j<N> --title "<new>" --for-owner --why "<line>"`, `job j<N> --unfold --for-owner --why "<line>"`;
-  - `job j<N> --owner S --for-owner --why "<line>"`: moves it, history and notes too; re-owns its day's plan item
-    and grant; refused when that plan item names other jobs.
-- The owner gets a notice note naming the act, why and its undo. Undo = the inverse command with `--for-owner --why
-  "<line>"`, no age check: `reopen`, the old `--title`, `--refold` (an unfold's undo), `--owner` back. Undo rows read
-  `coordinator: undo: `; an undo is never itself undone (a redo = a new act). A next-list job's drop undone comes back
-  `queued`.
-- `notes --for S`: a session's notes, a closed one's too; marks its unread ones read (its unread count drops).
-- Board `refused: HH:MM[ resent] | <sender> -> <target>: <title>`: an unlabelled message turned away, kept
-  REFUSED_SHOWN_HOURS; the sender was told to resend labelled; `resent` once it did. Nothing to do unless one sender
-  keeps hitting it.

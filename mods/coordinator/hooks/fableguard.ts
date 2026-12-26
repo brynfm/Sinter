@@ -16,6 +16,7 @@ import { readPid, runSessions } from './run.ts'
 export const FABLE_READ_MS = 30 * MIN
 const FABLE_NOTE_MS = 60 * MIN
 const FABLE_TIMEOUT_MS = 120_000
+const KEY_LOOP_OFF_MS = 30 * MIN // a "no key main loop on Fable" stands this long; then asked again (`--refresh` too)
 
 // j74: every FABLE_READ_MS the coordinator starts `sessions.py usage --fable`, which records the Fable weekly window
 // on its account; the next board carries it. Not awaited: the probe takes seconds, the tick never waits on it.
@@ -110,16 +111,23 @@ async function fableJudge($: EngineInterface, reading: FableReading | null = nul
   return { outcome, line: await fableTell($, outcome, verdict, presence) }
 }
 
-// j108 D3: in an autonomous project a key session's main loop goes out on Fable for the turn: decided at the turn's
-// first main step by the verdict's main loop, then each step up before j116's guard (fableStep), which takes it down
-// on any cause. A key session kept on its own model by a cause is told. Agent steps, a Fable main loop: as they were.
+// Whether a recent verdict said that no key session's main loop goes on Fable.
+async function keyLoopOff($: EngineInterface): Promise<boolean> {
+  const last = live.fableGood
+  return last?.verdict.keyMainLoop === false && (await $.clock.now()) - last.at < KEY_LOOP_OFF_MS
+}
+
+// j108 D3: in an autonomous project a key session's main loop goes out on Fable for the turn, where sessions.py allows
+// it (keyMainLoop): decided at the turn's first main step, then each step up before j116's guard (fableStep), which
+// takes it down on any cause; one kept on its own model by a cause is told. Where it does not, every main loop stays
+// on its own model and that first step asks once per KEY_LOOP_OFF_MS. Agent steps, a Fable main loop: as they were.
 // Mode no longer autonomous mid-turn (M-2): the hold clears. Returns the reading it took, for j116's guard (M-5).
 async function fableMain($: EngineInterface, e: TurnStepInput): Promise<{ step: TurnStepInput; reading: FableReading | null }> {
   if (e.agentId !== undefined) return { step: e, reading: null }
   let reading: FableReading | null = null
   if (!live.fableHoldDecided) {
     live.fableHoldDecided = true
-    if (live.mode === 'autonomous' && !isFable(e.model)) {
+    if (live.mode === 'autonomous' && !isFable(e.model) && !(await keyLoopOff($))) {
       reading = await fableReading($)
       const { presence, verdict } = reading
       if (presence !== 'headless' && upRewrite(e.model, verdict, false) !== null) live.fableHold = { ownModel: e.model }

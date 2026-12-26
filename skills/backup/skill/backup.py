@@ -24,6 +24,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import git_start
+
 # Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
@@ -360,7 +362,10 @@ def git_state(project: Path, run: Runner) -> GitState:
         elif ahead := re.search(r'ahead (\d+)', track):
             state.ahead.append((branch, int(ahead.group(1))))
     code, out = run(['stash', 'list'])
-    state.stashes = len(out.splitlines()) if code == 0 else 0
+    if code != 0:
+        state.error = f'git stash list failed (exit {code})'
+        return state
+    state.stashes = len(out.splitlines())
     return state
 
 
@@ -400,7 +405,13 @@ def _command(args: Sequence[str], timeout: float = COMMAND_TIMEOUT_SECONDS) -> t
 
 
 def git_runner(project: Path) -> Runner:
-    return lambda args: _command(['git', '-C', str(project), *args])
+    def run(args: Sequence[str]) -> tuple[int, str]:
+        try:
+            done = git_start.git(project, *args, seconds=COMMAND_TIMEOUT_SECONDS, own=True)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 127, ''
+        return done.returncode, done.stdout.decode('utf-8', 'replace')
+    return run
 
 
 def _windows_drives() -> list[tuple[Path, int]] | None:

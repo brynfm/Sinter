@@ -1,8 +1,11 @@
 """Tickets that order the runs waiting for the test turn: one file per run in <queue>/waiting/, named
 <created_ns:020d>-<token>.json, holding JSON {key, touched_ns, expected_s, slots, reserve_bytes, record_folder,
-units, urgent, settle}: slots to units = the run's slot need (slots null or missing = every slot); settle = the
+units, urgent, ranked, settle, project}: slots to units = the run's slot need (slots null or missing = every slot); settle = the
 smaller share it takes instead ([slots, reserve_bytes, seconds]; null or missing = none); urgent missing = no. A field an
-older runner does not know it ignores, one it did not write reads as the safe side. Order comes from the name only. A
+older runner does not know it ignores, one it did not write reads as the safe side. Order (_rank): urgent first,
+then the projects without a run under way, then the longest wait compared with the run's own length; the wait is read
+from the name. Beside a ticket whose `ranked` is not RANKED (a runner with another order) every run goes by name, as
+that one then does: with two orders each waits for the other. A
 ticket whose owner holds its OS lock is present; an absent one is a reservation: it blocks others for RESERVE_S after its
 written touched_ns, its key may adopt it, and once untouched for LITTER_S any run deletes it. turn.lock stays the only
 truth of who holds the turn: a queue failure loses order, never adds a holder. No pid, no mtime in any decision."""
@@ -15,7 +18,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,11 +37,14 @@ URGENT_GAP_NS = 1_000_000   # an urgent ticket's name sits this far below the fi
 RESERVE_S = 120             # an absent ticket blocks others this long after its last touch
 ADOPT_RETRY_S = 1.0         # a reader's brief probe must not lose an adoption
 LITTER_S = 2 * CALL_LIMIT_SECONDS
+UNKNOWN_LENGTH_S = 1200     # a run without an estimate queues as a long one
+WIDE_PATIENCE_S = 600       # a run needing several slots goes next after this wait: each short run let by takes one
 LOCK_OFFSET = 1 << 20       # Windows locks this byte, far past the JSON: readers of a present ticket never meet it
 DELETE_RETRY_S = 2.0        # Windows: readers' and scanners' open handles refuse a delete for a while
 RETRY_STEP_S = 0.05
 READ_LIMIT = 1 << 16        # below LOCK_OFFSET
 WAITING = 'waiting'
+RANKED = 2                  # the order _rank gives: another order, another number
 HELD_ERRNOS = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
 OPEN_FLAGS = getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOINHERIT', 0)
 NAME = re.compile(r'(\d{20})-([0-9a-f]+)\.json')
@@ -61,6 +67,13 @@ class Ticket:
     units: tuple[str, ...] = ()
     urgent: bool = False    # a run asked with --full: placed before every waiting ticket that is not urgent
     settle: Settle | None = None
+    ranked: bool = True     # its runner goes by _rank
+    project: str = ''       # as the slot infos name it; '': unknown, never placed behind for it
+
+    def wide(self) -> bool:
+        """Cannot start on one slot (None = every slot)."""
+        least = self.settle.slots if self.settle is not None else self.slots
+        return least is None or least > 1
 
     def need(self) -> Need:
         return Need(self.slots, self.reserve_bytes, self.record_folder, self.units, self.settle)
@@ -77,6 +90,8 @@ class Fields(NamedTuple):
     units: tuple[str, ...]
     urgent: bool
     settle: Settle | None
+    ranked: bool
+    project: str
 
 
 def _set_need(ticket: Ticket, need: Need) -> None:
@@ -90,10 +105,12 @@ def _plain_int(value: object) -> bool:
 
 def _settle(value: object, slots: int | None) -> Settle | None:
     """A ticket's `settle` list; None unless whole and smaller than the slots asked for."""
-    if slots is None or not isinstance(value, list) or len(value) != 3:
+    if not isinstance(value, list) or len(value) != 3:
         return None
     share, reserve, seconds = value
-    if not (_plain_int(share) and 1 <= share < slots and _plain_int(reserve) and reserve >= 0):
+    if not (_plain_int(share) and 1 <= share and _plain_int(reserve) and reserve >= 0):
+        return None
+    if slots is not None and share >= slots:
         return None
     plain = isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < float('inf')
     return Settle(share, reserve, float(seconds)) if plain else None
@@ -200,6 +217,7 @@ def _fields(data: bytes, created_ns: int, now: int) -> Fields:
         found, expected_s = {}, 0.0
     key, touched, slots = found.get('key'), found.get('touched_ns'), found.get('slots')
     reserve, folder, units = found.get('reserve_bytes'), found.get('record_folder'), found.get('units')
+    ranked, project = found.get('ranked'), found.get('project')
     if _plain_int(touched):
         touched_ns = 0 if touched > ahead else touched
     else:
@@ -210,17 +228,18 @@ def _fields(data: bytes, created_ns: int, now: int) -> Fields:
                   reserve if _plain_int(reserve) and reserve >= 0 else ALL.reserve_bytes,
                   folder if isinstance(folder, str) else ALL.record_folder,
                   tuple(units) if units_ok else ALL.units, found.get('urgent') is True,
-                  _settle(found.get('settle'), slots))
+                  _settle(found.get('settle'), slots), _plain_int(ranked) and ranked == RANKED or not found,
+                  project if isinstance(project, str) else '')
 
 
 def _write(descriptor: int, ticket: Ticket) -> bool:
     """Rewrites every field from offset 0 (never at LOCK_OFFSET), so readers can read it while it is locked; a field
     left out here is lost at the next refresh. Best effort (False: not written): a reader of a partial file keeps its
-    place. Units only matter to a run of some slots: every slot needs none. Too long to read back (READ_LIMIT): written
-    as needing every slot, so the key and time still read."""
+    place. Too long to read back (READ_LIMIT): written as needing every slot, so the key and time still read."""
     fields = {'key': ticket.key, 'touched_ns': ticket.touched_ns, 'expected_s': ticket.expected_s,
               'slots': ticket.slots, 'reserve_bytes': ticket.reserve_bytes, 'record_folder': ticket.record_folder,
-              'units': list(ticket.units) if ticket.slots is not None else [], 'urgent': ticket.urgent,
+              'units': list(ticket.units) if ticket.slots is not None or ticket.settle is not None else [],
+              'urgent': ticket.urgent, 'ranked': RANKED if ticket.ranked else False, 'project': ticket.project,
               'settle': list(ticket.settle) if ticket.settle is not None else None}
     data = json.dumps(fields).encode('utf-8')
     if len(data) > READ_LIMIT:
@@ -253,6 +272,30 @@ def _order(ticket: Ticket) -> tuple[int, str]:
     return ticket.created_ns, ticket.token
 
 
+def _rank(ticket: Ticket, now: int, running: Collection[str] = ()) -> tuple[bool, bool, bool, float, int, str]:
+    """Next first: a project in `running` (it holds a slot) after the others, so no project's runs fill every slot while
+    another waits; then (waited + length) / length, so a short run passes a long one soon; a newcomer starts at 1, below
+    every run that waits already. A run that needs several slots comes before those once it waited WIDE_PATIENCE_S.
+    Two runs may rank a pair differently for a moment (each its own now): the slot locks still decide."""
+    length = max(ticket.expected_s or UNKNOWN_LENGTH_S, 1.0)
+    waited = max(now - ticket.created_ns, 0) / SECOND_NS
+    impatient = ticket.wide() and waited >= WIDE_PATIENCE_S
+    return (not ticket.urgent, ticket.project in running, not impatient, -(waited + length) / length,
+            *_order(ticket))
+
+
+def _next_first(tickets: list[Ticket], now: int, running: Callable[[], Collection[str]],
+                but: Ticket | None = None) -> list[Ticket]:
+    """By rank; by name while the ticket of a runner with another order (never `but`) stands. `running` (it probes slot
+    locks) is asked only while tickets of two projects stand."""
+    if any(not ticket.ranked and ticket is not but and now - ticket.touched_ns < RESERVE_S * SECOND_NS
+           for ticket in tickets):
+        return sorted(tickets, key=_order)
+    projects = {ticket.project for ticket in tickets if ticket.project}
+    under_way = running() if len(projects) > 1 else ()
+    return sorted(tickets, key=lambda ticket: _rank(ticket, now, under_way))
+
+
 class Queue:
     """The tickets of one test-turn folder. Keeps no state: every run reads the same files."""
 
@@ -260,6 +303,10 @@ class Queue:
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self.tickets = Path(folder) / WAITING
         self.now_ns, self.sleep = now_ns, sleep
+
+    def _running(self) -> set[str]:
+        from testing_turn import running_projects  # noqa: PLC0415  it imports this module: imported when called
+        return running_projects(self.tickets.parent)
 
     def listing(self) -> list[Ticket]:
         """Every ticket, oldest name first. A file that cannot be opened now is skipped until the next poll."""
@@ -300,16 +347,20 @@ class Queue:
         """Present, or absent and touched less than RESERVE_S ago. The time is checked first: no probe needed."""
         return now - ticket.touched_ns < RESERVE_S * SECOND_NS or self.present(ticket)
 
-    def join(self, key: str, expected_s: float, need: Need | None = None, urgent: bool = False) -> Ticket:
-        """This run's ticket, its lock held: the absent ticket of `key` adopted (place kept; its stored need kept when
-        `need` is None), else a new one after every listed ticket, holding `need` or ALL; `urgent`: after the urgent
-        ones but before the first other (a name just below it, when one is free). OSError: this folder cannot hold
-        tickets."""
+    def join(self, key: str, expected_s: float | None, need: Need | None = None, urgent: bool = False,
+             project: str = '') -> Ticket:
+        """This run's ticket, its lock held: the absent ticket of `key` adopted (place kept; its stored need and length
+        kept where `need`, `expected_s` are None), else a new one after every listed ticket, holding `need` or ALL;
+        `urgent`: after the urgent ones but before the first other (a name just below it, when one is free). OSError:
+        this folder cannot hold tickets."""
         listed = self.listing()
         if any(ticket.key == key for ticket in listed):
             adopted = self._adopt(listed, key)
             if adopted is not None:
-                adopted.touched_ns, adopted.expected_s = self.now_ns(), float(expected_s)
+                adopted.touched_ns, adopted.ranked = self.now_ns(), True
+                adopted.project = project or adopted.project
+                if expected_s is not None:
+                    adopted.expected_s = float(expected_s)
                 adopted.urgent = adopted.urgent or urgent  # the place stays; a later urgent join raises it
                 if need is not None:
                     _set_need(adopted, need)
@@ -336,8 +387,9 @@ class Queue:
             with suppress(OSError):
                 os.remove(path)
             raise
-        ticket = Ticket(created_ns=created_ns, token=token, key=key, touched_ns=now, expected_s=float(expected_s),
-                        path=path, fd=descriptor, urgent=urgent)
+        ticket = Ticket(created_ns=created_ns, token=token, key=key, touched_ns=now,
+                        expected_s=float(expected_s or 0.0), path=path, fd=descriptor, urgent=urgent,
+                        project=project)
         _set_need(ticket, need or ALL)
         _write(descriptor, ticket)
         return ticket
@@ -389,11 +441,11 @@ class Queue:
             _release(descriptor)
 
     def order(self, own: Ticket, aside: Callable[[Ticket], bool] | None = None) -> tuple[Ticket | None, int, int]:
-        """One listing, at most one probe per ticket: the head (oldest blocking ticket: only it may try the turn), own
-        place among the blocking tickets (1 = oldest) and their count; own counts even when not blocking. `aside`:
-        whether an older ticket steps aside for own now; it keeps its place and is passed over as head."""
+        """One listing, at most one probe per ticket: the head (first blocking ticket by _rank: only it may try the
+        turn), own place among the blocking tickets (1 = next) and their count; own counts even when not blocking.
+        `aside`: whether a ticket before own steps aside for it now; it keeps its place and is passed over as head."""
         now, head, ranked = self.now_ns(), None, []
-        for ticket in self._ordered(own):
+        for ticket in self._ordered(own, now):
             blocks = self.blocking(ticket, now)
             if blocks and head is None and (ticket is own or aside is None or not aside(ticket)):
                 head = ticket
@@ -462,15 +514,20 @@ class Queue:
             else:
                 _release(descriptor)
 
-    def _ordered(self, own: Ticket) -> list[Ticket]:
-        """Listed tickets with own in its place, also when its file is gone."""
+    def _ordered(self, own: Ticket, now: int) -> list[Ticket]:
+        """Listed tickets by rank with own in its place, also when its file is gone."""
         others = [ticket for ticket in self.listing() if _order(ticket) != _order(own)]
-        return sorted([*others, own], key=_order)
+        return _next_first([*others, own], now, self._running, but=own)
+
+    def waiting(self) -> Iterator[Ticket]:
+        """The blocking tickets, next first."""
+        now = self.now_ns()
+        return (ticket for ticket in _next_first(self.listing(), now, self._running) if self.blocking(ticket, now))
 
     def _adopt(self, listed: list[Ticket], key: str, retry_s: float = ADOPT_RETRY_S) -> Ticket | None:
         """Locks the oldest absent ticket of `key`, retrying over readers' brief probes for up to ADOPT_RETRY_S.
         Litter met under the lock is deleted, never adopted: its place has lapsed. The adopted ticket carries the need
-        read under the lock."""
+        and length read under the lock."""
         mine = [ticket for ticket in listed if key and ticket.key == key]
 
         def attempt() -> Ticket | bool | None:
@@ -487,7 +544,7 @@ class Queue:
                     self._delete_held(descriptor, ticket.path, 0.0)
                     mine.remove(ticket)
                 elif found is not None and found.key == key:
-                    ticket.fd = descriptor
+                    ticket.fd, ticket.expected_s = descriptor, found.expected_s
                     _set_need(ticket, Need(found.slots, found.reserve_bytes, found.record_folder, found.units,
                                            found.settle))
                     return ticket

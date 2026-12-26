@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sessions_base import _clock, Refusal, _stamp, _unstuck
 from sessions_files import last_ask_id, SessionFile
-from sessions_ask_items import Ask, ASK_NAME, ASK_WORD, _folded
+from sessions_ask_items import answer_verb, Ask, ASK_NAME, ASK_WORD, _folded, OWN
 
 
 def _ask_ids(asks: Iterable[Ask]) -> str:
@@ -60,7 +60,8 @@ def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, r
     asks.append({'id': number, 'run': run, 'why': why, 'at': _stamp(now), **({'job': job} if job is not None else {}),
                  **({'turn': True} if turn else {}), **({'dialog': True} if dialog and turn else {}),
                  **({'detail': detail} if detail else {}),
-                 **({'atPc': True} if at_pc else {}), **tie, **({'later': True} if later and not turn else {})})
+                 **({'atPc': True} if at_pc else {}), **tie, **({'later': True} if later and not turn else {}),
+                 'origin': OWN})  # a new one only: one the coordinator filed stays its own when asked again
     payload['askLast'] = number
     return number
 
@@ -81,4 +82,4 @@ def _unstick_answered(payload: dict, answered: Iterable[str], ids: Iterable[int]
 
 def _ask_line(item: Ask) -> str:
     return (f'a{item.id} ({_clock(item.at)}) {item.why}' + (f': {item.run}' if item.run else '')
-            + (' (when you can)' if item.later else '') + (f' (answered: sessions.py ask --answer a{item.id})' if item.answer else ''))
+            + (' (when you can)' if item.later else '') + (f' (answered: sessions.py {answer_verb(item)})' if item.answer else ''))

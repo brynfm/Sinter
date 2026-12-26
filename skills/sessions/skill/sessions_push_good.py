@@ -14,6 +14,7 @@ from pathlib import Path
 
 import sessions_land_worktree as worktree
 import sessions_push_main as push_main
+from sessions_base import Refusal
 from sessions_land_state import LandError, _text
 from sessions_store import sanitize
 
@@ -28,6 +29,7 @@ SHORT = push_main.SHORT
 
 NO_GOOD = 'Good: not shared (--no-good).'
 GRANT_ONLY = 'good not shared (grants cover main only).'
+CHAT_FIRST_GOOD = f'good not shared: origin has no good yet; the user makes it, or {push_main.CLAUDE_ONCE_SEATED}.'
 NOTHING_SOAKED = 'Good: nothing soaked yet{due}; origin/good unchanged.'
 ALREADY = 'Good: origin/good is at {sha} already{due}.'
 OLDER = 'Good: origin/good {remote} already holds {label} {sha}; unchanged{due}.'
@@ -138,18 +140,20 @@ def share_good(main: Path, env: Mapping[str, str], now: datetime, main_sha: str,
             raise LandError(1, DIVERGED.format(label=label, sha=sha[:SHORT], remote=remote[:SHORT]))
         if not _compared(main, sha, main_sha):
             raise LandError(1, NOT_IN_MAIN.format(label=label, sha=sha[:SHORT], main=main_sha[:SHORT]))
-        _power(main, env, sha, remote)
+        by_chat = _power(main, env, sha, remote)
         done = f'{sha[:SHORT]} to origin/good ({how})'
         if dry_run:
             print(f'Dry run: would push {done}.')
             return 0
         # Lease = origin/good as listed (empty: must not exist yet): a race refuses. No --no-verify: pre-push scan runs.
-        pushed = push_main._run(main, 'push', '-q', f'--force-with-lease={GOOD_REF}:{remote or ""}', push_main.REMOTE,
+        pushed = push_main._run(main, 'push', '-q', *([push_main.NO_FOLLOWED_TAGS] if by_chat else []),
+                                f'--force-with-lease={GOOD_REF}:{remote or ""}', push_main.REMOTE,
                                 f'{sha}:{GOOD_REF}', mutating=True)
         if pushed.returncode != 0:
-            said = push_main._shown(_text(pushed.stderr) or _text(pushed.stdout))
+            said = push_main._reported(_text(pushed.stderr) or _text(pushed.stdout))
             raise LandError(1, f'good not shared: git push failed: {said}.')
         print(f'Pushed {done}.')
+        push_main.say_names(pushed.stderr)
         return 0
     except LandError as error:
         if required:
@@ -167,7 +171,7 @@ def _remote_good(main: Path) -> str | None:
     """origin's good now (`git ls-remote`, as update.py reads it); None when origin has none."""
     listed = push_main._run(main, 'ls-remote', push_main.REMOTE, GOOD_REF)
     if listed.returncode != 0:
-        said = push_main._shown(_text(listed.stderr)) or 'no answer'
+        said = push_main._reported(_text(listed.stderr)) or 'no answer'
         raise LandError(1, f'good not shared: git ls-remote origin failed: {said}.')
     for line in _text(listed.stdout).splitlines():
         sha, _, ref = line.partition('\t')
@@ -184,15 +188,25 @@ def _compared(main: Path, older: str, newer: str) -> bool:
     return found
 
 
-def _power(main: Path, env: Mapping[str, str], sha: str, remote: str | None) -> None:
-    """The push power for the good update (role_fence.fence_rule): a grant never covers it (GRANT_REF is main)."""
+def _power(main: Path, env: Mapping[str, str], sha: str, remote: str | None) -> bool:
+    """The push power for the good update (role_fence.fence_rule), or refused; True: a Codex chat's, by its seat. A grant
+    never covers it (GRANT_REF is main)."""
     import role_fence
     import sessions_role
+    try:
+        by_chat = push_main.chat_basis(main, env, sha, GOOD_REF)
+    except Refusal as refused:
+        raise LandError(1, f'good not shared: {refused}') from refused
+    if by_chat is not None:
+        if remote is None:  # a new branch is no fast-forward: the hook refuses it too
+            raise LandError(1, CHAT_FIRST_GOOD)
+        return True
     push = role_fence.Push(push_main.REMOTE, (role_fence.PushUpdate(sha, GOOD_REF, remote or role_fence.ZERO_SHA),),
                            lambda update: True)  # fast-forward proven above
     refusal = sessions_role.power_refusal(main, role_fence.PUSH, env, push=push, basis=[])
     if refusal is not None:
         raise LandError(1, f'good not shared: {refusal}')
+    return False
 
 
 def run_good_only(folder: Path, env: Mapping[str, str], now: datetime, good_now: str | None, dry_run: bool) -> int:
@@ -203,7 +217,7 @@ def run_good_only(folder: Path, env: Mapping[str, str], now: datetime, good_now:
         fetched = push_main._run(main, 'fetch', '-q', push_main.REMOTE,
                                  f'+{push_main.LOCAL_REF}:{push_main.REMOTE_REF}', mutating=True)
         if fetched.returncode != 0:
-            raise LandError(1, f'git fetch origin failed: {push_main._shown(_text(fetched.stderr)) or "no answer"}. '
+            raise LandError(1, f'git fetch origin failed: {push_main._reported(_text(fetched.stderr)) or "no answer"}. '
                                'Nothing pushed.')
         origin_main = push_main._ref_sha(main, push_main.REMOTE_REF, 'origin/main')
     except LandError as error:

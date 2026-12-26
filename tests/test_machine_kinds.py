@@ -6,7 +6,7 @@ from datetime import datetime
 
 from helpers import ROOT, World
 from sinterlib import apply as applying
-from sinterlib import config, plan, status
+from sinterlib import config, notice, plan, status
 from sinterlib.config import posix
 
 NOW = datetime(2026, 11, 12, 9, 0, 0)
@@ -163,6 +163,7 @@ def test_the_local_list_lies_over_the_kind_its_base_names(tmp_path):
 def test_a_local_list_on_another_base_or_none_is_left_out(tmp_path):
     for own in ({**OWN, 'base': 'linux'}, {'root': '{home}/projects', 'profile': PROFILE}):
         world = kind_world(tmp_path / own.get('base', 'none'), own)
+        world.machine(KIND, 'linux')
         ctx = config.load(world.sinter, world.env, 'windows')
         assert 'profile' not in ctx.machine and ctx.root_source == f'the default {config.ROOT_DEFAULT}', own
 
@@ -231,12 +232,13 @@ def old_world(tmp_path, old='home', root=None):
     return world
 
 
-def test_a_broken_or_baseless_local_list_is_never_laid_over_a_kind(tmp_path):
-    for name, text in (('broken', '{not json'), ('list', '[1]'), ('baseless', json.dumps({'root': '{home}/x'}))):
+def test_a_baseless_local_list_is_never_laid_over_a_kind_and_the_install_says_so(tmp_path):
+    for name, text in (('list', '[1]'), ('baseless', json.dumps({'root': '{home}/x'}))):
         world = kind_world(tmp_path / name)
         world.sinter_file(config.LOCAL_LIST_DEFAULT, text)
         code, out = world.run('install', '--machine', 'windows')
         assert code == 0 and out.startswith('Machine "windows": '), (name, out)
+        assert f'Not used here: {posix(world.sinter)}/{config.LOCAL_LIST_DEFAULT}' in out, (name, out)
 
 
 def test_adopt_of_an_edited_profile_names_the_local_list(tmp_path):
@@ -437,6 +439,24 @@ def test_a_second_install_sandbox_leaves_rules_add_as_it_is(tmp_path, monkeypatc
     for _ in range(2):
         assert world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)[0] == 0
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules_add': ['sandbox']}
+
+
+def test_a_local_list_that_cannot_be_used_refuses_naming_the_mistake(tmp_path):
+    """Fault caught: one stray comma, or a misspelt base, dropped the person's own settings and deny lines from the plan
+    without a word, and the session-start line went silent with them."""
+    deny = 'Read(//c/private/**)'
+    world = kind_world(tmp_path, {**OWN, 'settings': {'permissions': {'deny': [deny]}}})
+    code, out = world.run('install', '--machine', 'windows', '--apply', now=NOW)
+    assert code == 0 and deny in world.live_bytes('settings.json').decode('utf-8'), out
+    own = world.sinter / config.LOCAL_LIST_DEFAULT
+    before = world.live_bytes('settings.json')
+    for text, named in (('{\n  "base": "windows",\n  "root": "x" "y"\n}\n', 'line 3'), ('{"base": "window"}', '"window"')):
+        own.write_text(text, encoding='utf-8')
+        for more in ((), ('--apply',)):
+            code, out = world.run('install', '--machine', 'windows', *more, now=NOW)
+            assert code == 1 and posix(own) in out and named in out and 'Nothing was written.' in out, out
+        assert notice.brief_line(world.sinter, world.env) == notice.OWN_LIST_WRONG
+    assert world.live_bytes('settings.json') == before
 
 
 # -- j493: --machine-file with a `base` lies over its kind as machine.local.json does; without one, the whole list
@@ -691,3 +711,20 @@ def test_adopt_of_a_deny_list_that_keeps_every_kind_line_or_drops_one_by_deny_re
     assert code == 0, out
     assert json.loads(local.read_text(encoding='utf-8'))['settings']['permissions'] == {
         'deny': [DENY[1]], 'deny_remove': [DENY[0]]}
+
+
+def test_an_own_third_party_list_keeps_the_skills_of_a_plugin_the_kind_turns_off(tmp_path):
+    # j832 F1: the list replaces the kind's, the plugin's `false` merges in: the skills were gone without a word.
+    key = 'superpowers@claude-plugins-official'
+    kind = {**KIND, 'third_party': ['superpowers', 'other'], 'settings': {'enabledPlugins': {key: False}}}
+    cases = (({'third_party': []}, ['superpowers']), ({'third_party': [], 'third_party_remove': ['superpowers']}, []),
+             ({'third_party': [], 'settings': {'enabledPlugins': {key: True}}}, []), ({}, ['superpowers', 'other']))
+    for index, (own, packs) in enumerate(cases):
+        world = kind_world(tmp_path / str(index), {**OWN, **own})
+        world.machine(kind, 'windows')
+        for pack in kind['third_party']:
+            world.sinter_file(f'third-party/{pack}/{pack}-skill/SKILL.md', 'Text.\n')
+        context = config.load(world.sinter, world.env, 'windows')
+        assert context.machine['third_party'] == packs, own
+        assert ('superpowers-skill' in config.skill_names(context)) is ('superpowers' in packs)
+        assert context.packs_added == (('superpowers',) if index == 0 else ()), own

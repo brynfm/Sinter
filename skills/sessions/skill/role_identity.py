@@ -1,6 +1,6 @@
 """Caller identity (j508 spec D2): the process chain above this one, its nearest harness, the Claude session rows it
-proves, the owner's console proof, the project's db path. Stdlib only, no sessions import: the git pre-push hook and
-hooks/compact-handoff.py load it. Readers only: callers decide. Tests inject the walk and the console."""
+proves, the owner's console proof, the project's db path. Stdlib and the leaves below only, no sessions import: the git
+pre-push hook and hooks/compact-handoff.py load it. Readers only: callers decide. Tests inject the walk and the console."""
 from __future__ import annotations
 
 import calendar
@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -17,8 +18,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-# j676 T1 M5: the console lives in role_console (stdlib leaf); its names stay importable from here
+import git_start  # stdlib only
 import pid_namespace  # the Bash sandbox rule, stdlib only
+# j676 T1 M5: the console lives in role_console (stdlib leaf); its names stay importable from here
 from role_console import (  # noqa: F401 -- re-exported for callers and tests
     CODE_LETTERS, code_typed_back, Console, open_console, OWNER_PROMPT, ROLE_CONFIRM_SECONDS, _TtyConsole,
     _WindowsConsole)
@@ -31,8 +33,6 @@ PS_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'}
 PS_SECONDS = 0.8  # inside the 1 s identity budget
 PROC_ROOT = Path('/proc')  # Linux process files (tests point it at a temp folder)
 PROJECT_DB = Path('.claude', 'session-roles', 'sessions.db')  # the role db under a main tree: sessions_base.DATABASE
-# git from a windowless hook flashes no console; stdlib's constant (this module imports no sessions_base)
-NO_WINDOW: int = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 HARNESSES = ('claude', 'pi', 'antigravity', 'codex')
 # Pi's entry script as node's script argument (as sessions_strays.PI_CLI); Codex CLI's npm package in node's command
 PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\Z', re.IGNORECASE)
@@ -77,12 +77,16 @@ UNPROVEN = 'unknown'  # marker of a node row whose script is unproven: the walk 
 CLAUDE_ENV_ROWS = ('claude', UNPROVEN)  # nearest markers a Claude env id may bind to (j676 D1 C2 a: macOS npm node)
 NO_OTHER_HARNESS = (None, 'claude')  # markers of a walk with no harness but Claude Code (j682)
 CODEX_THREAD_ENV = 'CODEX_THREAD_ID'  # Codex puts its thread id in its shell commands' env (S2 T0)
+CODEX_SESSION_ENV = 'CODEX_SESSION_ID'  # T0: the thread id in a chat, another id in its sub-agents (ruling d411)
+WORKER_ENV = ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID', 'PI_SESSION_ID')  # a dispatcher's env inherited: a worker
+WALK, ENV_ONLY, SUBAGENT = 'walk', 'env', 'subagent'  # codex_how: a Codex chat's proof; a sub-agent's refusal
 # The kernel's exe path of a native Claude Code (j670 Part C): `claude`, or the version file the native installer's
 # `~/.local/bin/claude` symlink points at (`~/.local/share/claude/versions/2.1.348`); ' (deleted)' once updated past.
 CLAUDE_EXE = re.compile(r'(?:\A|/)(?:claude|claude/versions/\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?: \(deleted\))?\Z')
 PROC_PIDPATH_SIZE = 4096  # PROC_PIDPATHINFO_MAXSIZE (macOS libproc)
 PI_ENV_KEYS = ('PI_CODING_AGENT', 'PI_SESSION_ID', 'SINTER_PI_MARK')  # present, empty too = Pi's shell
 SESSION_ENV = 'CLAUDE_CODE_SESSION_ID'
+HERDR_ENV = 'HERDR_ENV'  # set in every pane of Herdr
 WALKS: dict[int, 'list[Proc] | None'] = {}  # read_walk's own-process walk by pid (tests reset it)
 
 
@@ -672,8 +676,8 @@ def under_other_harness(env: Mapping[str, str], walk: list[Proc]) -> bool:
 
 
 def nested_claude(caller: Caller) -> bool:
-    """resolve's answer for a Claude under another harness: a worker. A Codex worker is none (a Codex holder under its own
-    npm launcher reads as one and keeps its token)."""
+    """resolve's answer for a Claude under another harness: a worker. A Codex worker is none: a Codex holder under its own
+    npm launcher reads as one (codex_how tells them apart)."""
     return caller.how == 'worker' and caller.harness in CLAUDE_ENV_ROWS
 
 
@@ -772,6 +776,40 @@ def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
     return Caller(nearest, 'anonymous', (), readable)
 
 
+def _codex_worker(walk: list[Proc]) -> bool:
+    """Review F-I1 (lead ruling d409; S1 resolve left as is): codex rows directly above the nearest one are that
+    chat's own launcher (command runner -> codex.exe, npm's node codex.js, the desktop app); any marker past them
+    (another harness, UNPROVEN, a codex row after a shell) makes the caller a worker."""
+    found = [marker(proc) for proc in walk]
+    above = found.index('codex') + 1
+    while above < len(found) and found[above] == 'codex':
+        above += 1
+    return any(name is not None for name in found[above:])
+
+
+def codex_how(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> str:
+    """How a caller stands as a Codex chat. WALK: nearest harness Codex, under its own launcher only. ENV_ONLY (ruling
+    d410): a cut walk with no marker at all (sandboxed desktop), the thread id set, no Claude, Pi or other harness env
+    key; residual: a local process can learn a thread id (rollout file names). 'worker'. SUBAGENT (ruling d411):
+    CODEX_SESSION_ENV set and not the thread id (T0: only a sub-agent). 'none': not a Codex chat. Grants nothing by
+    itself: the caller asks what the chat may do. Names Codex itself: the hook's path reads no harness table."""
+    if walk is None:
+        return 'none'
+    thread = (env.get(CODEX_THREAD_ENV) or '').strip()
+    dispatched = any(_has_key(env, key) for key in WORKER_ENV)
+    if caller.harness == 'codex':
+        if _codex_worker(walk) or dispatched:
+            return 'worker'
+        how = WALK
+    elif (caller.harness is None and thread and not dispatched and not _harness_env(env)
+          and all(marker(proc) is None for proc in walk)):
+        how = ENV_ONLY
+    else:
+        return 'worker' if caller.how == 'worker' else 'none'
+    session = (env.get(CODEX_SESSION_ENV) or '').strip()
+    return SUBAGENT if session and thread and session != thread else how
+
+
 # -- the owner at the console ------------------------------------------------------------------------------------------
 
 def _has_key(env: Mapping[str, str], name: str) -> bool:
@@ -831,12 +869,21 @@ def in_bash_sandbox() -> bool:
     return BASH_SANDBOX()
 
 
+def in_herdr(env: Mapping[str, str], walk: list[Proc] | None) -> bool:
+    """This process runs in a pane of Herdr (`herdr*`: its Linux download's name too), whose server lets any program of
+    the account read the screen and type there: a code typed back proves nobody. Both signs, as a shell can drop the
+    variable. Its own question, never a marker(): a chat in a pane is no other harness's worker. Not seen: a WSL shell or an
+    ssh session opened in a pane, a tmux server started elsewhere and attached in one. Other programs that share a
+    terminal (tmux, screen) are not asked about."""
+    return _has_key(env, HERDR_ENV) or any(_short_name(proc.name).startswith('herdr') for proc in walk or ())
+
+
 def owner_at_console(env: Mapping[str, str], walk: list[Proc] | None, console: Console | None, action: str) -> bool:
     """The owner's proof (spec D2): walk readable with no harness marker, no harness env marks, AND 4 random letters
     typed back at this process's console within ROLE_CONFIRM_SECONDS. A detached or new-window start passes the walk
-    but cannot type the code. Never in a Bash sandbox (j729: its walk is cut, a harness above unseen)."""
+    but cannot type the code. Never in a Bash sandbox (its walk is cut, a harness above unseen), nor in Herdr."""
     if (walk is None or any(marker(proc) is not None for proc in walk) or _harness_env(env) or console is None
-            or in_bash_sandbox()):
+            or in_herdr(env, walk) or in_bash_sandbox()):
         return False
     return code_typed_back(console, action)
 
@@ -850,16 +897,14 @@ def project_db(cwd: Path, timeout_s: float = 5.0) -> Path | None:
     what is not UTF-8 (T2-M4, F-I1): a fence refuses on it, never reads it as None. git prints paths in UTF-8 (Git
     for Windows too): the locale's code page garbled a non-ASCII main tree's path into a folder that does not exist."""
     try:
-        ran = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=cwd, capture_output=True,
-                             encoding='utf-8', errors='strict', timeout=timeout_s, stdin=subprocess.DEVNULL,
-                             env={**os.environ, 'LC_ALL': 'C'},
-                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        ran = git_start.git(cwd, 'rev-parse', '--git-common-dir', seconds=timeout_s,
+                            env={**os.environ, 'LC_ALL': 'C'})
+        found = ran.stdout.decode('utf-8').strip()
     except UnicodeDecodeError as error:  # the bytes only: never echoed (a path)
         raise ProjectUnknown('git: output is not UTF-8') from error
     except (OSError, subprocess.SubprocessError) as error:
         raise ProjectUnknown(f'git: {error}') from error
-    found = ran.stdout.strip()
-    if ran.returncode != 0 and 'not a git repository' in ran.stderr:  # LC_ALL=C: git's own words
+    if ran.returncode != 0 and b'not a git repository' in ran.stderr:  # LC_ALL=C: git's own words
         return None
     if ran.returncode != 0 or not found:
         raise ProjectUnknown(f'git rev-parse exit {ran.returncode}')
@@ -870,6 +915,22 @@ def project_db(cwd: Path, timeout_s: float = 5.0) -> Path | None:
 def project_main(db: Path) -> Path:
     """The main tree holding `db`, a project_db answer."""
     return db.parents[len(PROJECT_DB.parts) - 1]
+
+
+def open_read_only(db: Path, seconds: float) -> sqlite3.Connection:
+    """`db` on db_uri's URI. Refused where a WAL side name is a link: a read-only open writes through it once the header
+    says WAL (sqlite_journal.linked_beside's rule, here because the role files load no other module)."""
+    for place in {os.path.abspath(db), os.path.realpath(db)}:
+        for name in (place + '-wal', place + '-shm'):
+            try:
+                found = os.lstat(name)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise sqlite3.OperationalError(f'{name} could not be looked at: {error}') from error
+            if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+                raise sqlite3.OperationalError(f'{name} is a link or has a second name')
+    return sqlite3.connect(db_uri(db), uri=True, timeout=seconds, isolation_level=None)
 
 
 def db_uri(db: Path) -> str:

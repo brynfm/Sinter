@@ -1,7 +1,7 @@
 # humanizer
 
 Origin: https://github.com/blader/humanizer. Upstream commit a32f24407364c74c812b43c15926d638bee1e072 (v4.0.0
-plus unreleased changes), `SKILL.md` copied on 2026-11-26 (one local change, below) as `humanizer/SKILL.md`.
+plus unreleased changes), `SKILL.md` copied on 2026-11-26 (local changes below) as `humanizer/SKILL.md`.
 Licence: LICENSE beside this file (MIT).
 Upstream paths: SKILL.md -> humanizer/SKILL.md
 Why a copy: every machine takes it (`machines/*.json` `third_party`), including those whose policy blocks
@@ -9,7 +9,7 @@ marketplaces; an upstream change reaches the machines only through a refresh her
 
 ## Where it applies
 
-`rules/writing.md`, "Writing for people": text a person reads (reports, change requests, emails, PR descriptions,
+`rules/writing.md`: text a person reads (reports, change requests, emails, PR descriptions,
 published pages, a product's own words) is cut to what its reader needs, then run through this skill. Text for
 Claude (handoffs, plans, specs, memory, comments) never is: it turns the terse fragments back into sentences.
 `project-report` and `production-change` call it before handing their documents over.
@@ -29,6 +29,14 @@ Claude (handoffs, plans, specs, memory, comments) never is: it turns the terse f
   sentence in "How to work" step 1 and a line ending section B. Both files install together (the installers copy
   a pack's whole skill folder; the chat pack copies `more-patterns.md`). A refresh re-applies the split;
   `tests/test_third_party.py::test_every_skill_installed_for_antigravity_fits_its_skill_cap` checks the cap.
+
+- `humanizer/SKILL.md`, second paragraph, marked `Sinter local change`: other languages are left alone (it stood in
+  `rules/writing.md` before). A refresh re-applies it.
+- `humanizer/more-patterns.md` part G (§27-§33), marked `Sinter local change`, 2026-12-24: patterns of
+  https://github.com/FeedHive/ai-slop-detector at 95d550706040191b0e75f1d89296a648bacb126e (120 patterns, MIT) that
+  §1-§26 do not name, in Sinter's words; the other patterns there are covered. The owner asked for that skill; a second
+  skill with the same trigger was not taken. `LICENSE` holds its notice below upstream's. A refresh keeps part G and
+  that notice; a pattern upstream has since taken up leaves part G.
 
 ## Refresh
 

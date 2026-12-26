@@ -5,6 +5,11 @@ sandboxed Bash may write <sinter>, so code from there would escape it. No copy y
 
 Then, after that line, one more when cwd is a git work tree without a Sinter marker, an empty folder, or a non-empty
 folder with no git above it (project_nudge).
+Then, where the install set a cache folder for sandboxed Bash, one line when it is not in force (cache_line); files read:
+installed.json, settings.json.
+Then, where the installed model table changed after a memory note of this project that names a model was written, one
+line, once per change and project (table_line); it reads the rows and, once per change, the older notes up to the first
+that names a model: nothing of a note is printed or kept. It writes empty marker files in <claude>/sinter/model-table/.
 Then, quietly, the marked-paths list (feeds trust setup) rewritten by the installed sessions.py (guard_paths, j325 R14).
 Then, only for a session that starts on Fable, one more when the Fable week is past its share (fable_line, j116 D7).
 Then, last, the rule-budget line (budget_line, j550 C3): stdin `source` startup and cwd in a git top (`.git` folder or
@@ -23,11 +28,12 @@ Start child read set (spec C3; the child's, not this hook's):
 - runs: nothing (no git, no subprocess). writes: nothing.
 
 Never in a session's way: any failure, or a step slower than its own timeout, prints nothing for that step. Time rule
-(spec C3), clock from main()'s entry: existing steps' worst case BUDGET_SECONDS + GUARD_PATHS_SECONDS + FABLE_SECONDS,
-plus START_MARGIN_SECONDS, stays under EVENT_LIMIT_SECONDS (a test pins it); the budget child is collected by
-EVENT_LIMIT_SECONDS - START_MARGIN_SECONDS, then killed, nothing printed."""
+(spec C3), clock from main()'s entry: existing steps' worst case BUDGET_SECONDS + TABLE_SECONDS + GUARD_PATHS_SECONDS +
+FABLE_SECONDS, plus START_MARGIN_SECONDS, stays under EVENT_LIMIT_SECONDS (a test pins it); the budget child is
+collected by EVENT_LIMIT_SECONDS - START_MARGIN_SECONDS, then killed, nothing printed."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,6 +45,13 @@ from pathlib import Path
 BUDGET_SECONDS = 1.0
 NUDGE = 'No Sinter project here: the new-project skill sets one up.'
 NUDGE_NO_GIT = 'No Sinter project or git repo here: say "new project" and the new-project skill sets one up.'
+TABLE_CHANGED = ('Sinter: the table of models and efforts for agents changed. Memory notes of this project that name a '
+                 'model are older and may repeat old values: check those, propose the fixes to the user, change none '
+                 'without their yes.')
+TABLE_SECONDS = 0.05  # reading older notes for a model's name, newest first; past it the next start begins again, so a
+# folder of hundreds of notes may stay silent
+NOTE_READ_BYTES = 64 * 1024
+MODEL_NAME = re.compile(rb'\b(?:opus|sonnet|haiku|fable)\b', re.IGNORECASE)
 PROJECT_MARKER = '.sinter'  # a project folder this product set up (new-project skill)
 OLD_PROJECT_MARKER = '.cide'  # reader: a project set up under the old product name still counts
 WALK_LEVELS = 32  # cwd and this many parents
@@ -167,6 +180,85 @@ def guard_paths(claude: Path) -> str | None:
     return None
 
 
+def cache_line(claude: Path, record: dict) -> str | None:
+    """One line when the cache folder the install set (sinterlib/cache_place.py) is not in force: sandboxed commands then
+    fail on the home folder and ask. A hook runs outside the sandbox, so `sessions.py check` inside it is the proof."""
+    try:
+        place = record['settings']['env.XDG_CACHE_HOME']['value']
+        held = json.loads((claude / 'settings.json').read_text(encoding='utf-8-sig'))
+        opened = [*held.get('sandbox', {}).get('filesystem', {}).get('allowWrite', []),
+                  *held.get('permissions', {}).get('additionalDirectories', [])]
+    except Exception:
+        return None  # none set, or not readable: the notice above names a difference
+    if not Path(place).is_dir():
+        return f'Sinter: the tool cache folder {place} is missing, so sandboxed commands may ask: make it again.'
+
+    def plain(path) -> str:
+        return os.path.normcase(os.path.normpath(str(path))).rstrip('/\\') + os.sep
+
+    if plain(os.environ.get('XDG_CACHE_HOME', '')) != plain(place) or \
+            not any(plain(place).startswith(plain(each)) for each in opened):
+        return (f'Sinter: tool caches do not go to {place} as installed, so sandboxed commands may ask: run '
+                '`sinter.py install --harness claude` in your own terminal to see what changed, then restart.')
+    return None
+
+
+def names_model(note: Path) -> bool:
+    """Whether the note's text names a model; one that cannot be read does not."""
+    try:
+        if not note.is_file():  # a pipe would hold the start
+            return False
+        with open(note, 'rb') as text:
+            return MODEL_NAME.search(text.read(NOTE_READ_BYTES)) is not None
+    except OSError:
+        return False
+
+
+def made_marker(path: Path) -> bool:
+    """Whether this start made the empty file; False when another did."""
+    try:
+        open(path, 'x').close()
+        return True
+    except FileExistsError:
+        return False
+
+
+def table_line(claude: Path, transcript: object) -> str | None:
+    """One line when a memory note that names a model is older than the installed model table
+    (rules/on-demand/agents.md): notes repeat its values and then steer sessions by the old ones. Markers, each made by
+    one start alone however many begin together: a folder per table, whose `since` file dates the first start that saw
+    it, and in it one file per project done (told, or no such note). Only notes beside the transcript are seen: a
+    session in a linked worktree or a subfolder has its memory elsewhere, and the project's own start tells. A table
+    that returns to earlier values stays silent."""
+    if os.environ.get('CLAUDE_CODE_ENTRYPOINT') == 'sdk-cli':  # `claude -p`: nobody there to propose a fix to
+        return None
+    try:
+        rows = [row for row in (claude / 'sinter' / 'rules' / 'agents.md').read_text(encoding='utf-8').splitlines()
+                if row.startswith('|')]
+        if not rows or not isinstance(transcript, str) or not os.path.isabs(transcript):
+            return None
+        table = hashlib.sha256('\n'.join(rows).encode('utf-8')).hexdigest()[:16]
+        place, project = claude / 'sinter' / 'model-table' / table, Path(transcript).parent
+        place.mkdir(parents=True, exist_ok=True)
+        made_marker(place / 'since')
+        since, done = (place / 'since').stat().st_mtime, place / f'{project.name}.done'
+        if done.exists():
+            return None
+        dated = [(note.stat().st_mtime, note) for note in (project / 'memory').glob('*.md') if note.name != 'MEMORY.md']
+        older = [note for written, note in sorted(dated, reverse=True) if written < since]
+        until = time.monotonic() + TABLE_SECONDS
+        for count, note in enumerate(older):
+            if count and time.monotonic() > until:
+                return None
+            if names_model(note):
+                return TABLE_CHANGED if made_marker(done) else None
+        if older:
+            made_marker(done)
+    except Exception:
+        pass
+    return None
+
+
 def budget_wanted(started: dict, cwd: Path, home: Path) -> bool:
     """Spawn gate (spec C3): stdin `source` startup (not resume, compact, clear) and a git top (`.git` folder or file:
     linked worktrees included) holding a marker. stat only; the child's own walk finds the top again."""
@@ -261,6 +353,12 @@ def main() -> int:
         # independent of the notice: its failure or timeout does not stop the nudge
         home = Path.home()
         line = project_nudge(Path(os.getcwd()), home, projects_root(claude, home, record) if record else None)
+        if line:
+            emit(line)
+        line = cache_line(claude, record) if record else None
+        if line:
+            emit(line)
+        line = table_line(claude, started.get('transcript_path'))
         if line:
             emit(line)
         line = guard_paths(claude)

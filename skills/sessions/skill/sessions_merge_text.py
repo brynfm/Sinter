@@ -51,7 +51,8 @@ NO_PLAN = 'plan id: none until {reason}'  # a refused dry run's last line, in pl
 CLOSE_REASON = 'sources close'
 REFUSED_REASON = 'the refusals above are resolved'
 OTHER_REASON = 'the other refusals are resolved'
-NEEDS_FROM = 'merge needs --from NAME (repeat for more), unless --check'
+UNDO_ALONE = 'merge --undo takes only --apply and --plan, no {flag}'
+NEEDS_FROM = 'merge needs --from NAME (repeat for more), unless --check or --undo N'
 NEEDS_PLAN = '--apply needs --plan ID, the id the dry run printed'
 PLAN_ALONE = '--plan goes with --apply'
 NONE = '  none'
@@ -79,7 +80,12 @@ class PlanFacts:
 
 def merge_usage(args: argparse.Namespace) -> str | None:
     """The argument rule argparse cannot say (spec M1): --apply with --plan, --plan only with it, --from unless
-    --check; --suggest alone. The parser's error, else None."""
+    --check or --undo; --suggest alone, --undo with --apply and --plan only. The parser's error, else None."""
+    if getattr(args, 'undo', None) is not None:
+        words = (('--from', args.sources), ('--name', args.name), ('--note', args.note), ('--space', args.space),
+                 ('--check', args.check or None), ('--suggest', getattr(args, 'suggest', None) or None))
+        if (word := next((flag for flag, value in words if value is not None), None)) is not None:
+            return UNDO_ALONE.format(flag=word)
     if getattr(args, 'suggest', False):
         given = (('--from', args.sources), ('--name', args.name), ('--note', args.note), ('--space', args.space),
                  ('--plan', args.plan))
@@ -89,7 +95,7 @@ def merge_usage(args: argparse.Namespace) -> str | None:
         return NEEDS_PLAN
     if args.plan and not args.apply:
         return PLAN_ALONE
-    if not args.check and not args.sources:
+    if not args.check and not args.sources and getattr(args, 'undo', None) is None:
         return NEEDS_FROM
     return None
 
@@ -283,8 +289,9 @@ def render_plan(plan: MergePlan, facts: PlanFacts) -> list[str]:
             *(f'{source.who.name}: {source.record.get("note") or "(no note)"}' for source in plan.sources),
             f'merged note: {plan.note or "(no note)"}'] if plan.target_name else []
     lines += block('role:', role)
+    lines += block('same name in another tool:', plan.same_names) if plan.same_names else []
     lines += block('files:', [*_diff(plan), *(EMPTIED.format(space=space) for space in plan.files.emptied),
-                              *plan.files.mentions,
+                              *plan.files.kept, *plan.files.mentions,
                               *not_tracked_lines(plan.caller.root, not_tracked(plan.files.changes))])
     lines += block('prompts:', plan.files.prompts)
     window = [ADVICE.format(new=plan.new_name or plan.target_name), CONTINUE,
@@ -324,5 +331,7 @@ def run_merge(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
     caller = _session_caller(root, env, writes=False)
     directory = build_directory(config_root(env), env, now, state_of=process_state, caller=caller)
     plan = plan_merge(caller, env, now, list(args.sources), args.name, args.note, args.space, directory)
+    from sessions_merge_apply import snapshot_refusals  # call time: it imports this file
+    plan.refusals += snapshot_refusals(plan)
     print('\n'.join(render_plan(plan, read_facts(plan, env, directory))))
     return 1 if plan.refusals else 0

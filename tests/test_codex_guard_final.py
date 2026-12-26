@@ -67,6 +67,9 @@ AGENTS_DENY = [  # F-9
     ('mv ~/.agents/skills/a /tmp/a', 'Move-Item ~/.agents/skills/a C:/t/a'),
     ('sed -i s/a/b/ .agents/skills/a/SKILL.md', 'ni .agents/skills/a/SKILL.md'),
     ('rm -r ~/.agent?/skills', 'ri -r ~/.agent*/skills'),
+    ('echo x > ~/.agents/sinter/rules/testing.md', "Set-Content ~/.agents/sinter/rules/testing.md 'x'"),
+    ('cp x.json $HOME/.agents/sinter/installed.json', 'Copy-Item x.json $env:USERPROFILE\\.agents\\sinter\\installed.json'),
+    ('cp x.json ~/.agents/sinter/root.json', "Set-Content ~/.agents/sinter/run.py 'x'"),
     ('cd ~/.agents/skills && rm -r a', 'Set-Location ~/.agents/skills; Remove-Item -Recurse a'),
 ]
 COMMIT_MESSAGE_PUSH_DENY = [  # R2-1: only the message value is data
@@ -158,6 +161,7 @@ ALLOWED = [  # (command, windows)
     ('echo {a,b}', False), ('ls src/{a,b}.py', False), ('gci | % { $_.Name }', True),
     ('npx prettier x', False), ('npm test', True),
     ('cat ~/.agents/skills/sinter-roles/SKILL.md', False), ('Get-Content ~/.agents/skills/sinter-roles/SKILL.md', True),
+    ('cat ~/.agents/sinter/rules/testing.md', False), ('Get-Content ~/.agents/sinter/rules/testing.md', True),
     ('ls ~/.agents/skills', False), ('Get-ChildItem ~/.agents/skills', True), ('rm ~/.agents-old/x', False),
     ('ls | xargs cat', False), (f'xargs echo <<EOF{NL}push{NL}EOF', False), ("'a' | xargs echo", True),
 ]

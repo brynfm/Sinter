@@ -136,42 +136,53 @@ def project_of(started: object, home: Path | None) -> Path | None:
     real path; None when no agreement there (sessions.py refuses such a project: NOT_SET_UP)."""
     if not isinstance(started, str) or not started.strip() or not Path(started).is_absolute():
         return None
-    found = Path(os.path.realpath(project_walk(main_tree_place(Path(started)), home)))
-    return found if (found / AGREEMENT).is_file() else None
+    found = Path(os.path.realpath(project_walk(main_tree_place(Path(started)), home, started)))
+    if not _has_agreement(found, started) or path_rules.database_leads_to_network(found / core.DATABASE, started):
+        return None
+    return found
+
+
+def _has_agreement(folder: Path, opened: str | Path) -> bool:
+    return not path_rules.leads_to_network(folder / AGREEMENT, opened) and (folder / AGREEMENT).is_file()
 
 
 def main_tree_place(folder: Path) -> Path:
     """sessions_pi_caller.project_main_tree without git: a linked tree's `.git` file (gitdir: <main>/.git/worktrees/<n>,
     its commondir) gives the main tree; `folder`'s place below its own tree joined there. Not a folder, no repository,
-    a main tree, a bare or unusual layout -> `folder` itself (absolute)."""
+    a main tree, a bare or unusual layout, a link or a name that leads to another host -> `folder` itself (absolute)."""
     place = Path(os.path.abspath(folder))
-    top = next((each for each in (place, *place.parents) if (each / '.git').exists()), None) if place.is_dir() else None
-    if top is None or not (top / '.git').is_file():
+    top = next((each for each in (place, *place.parents) if os.path.lexists(each / '.git')), None) if place.is_dir() else None
+    if top is None or path_rules.leads_to_network(top / '.git', folder) or not (top / '.git').is_file():
         return place
     try:
         text = (top / '.git').read_text(encoding='utf-8', errors='replace').strip()
         gitdir = top / text[len('gitdir:'):].strip() if text.startswith('gitdir:') else None
         common_file = gitdir / 'commondir' if gitdir is not None else None
-        if common_file is None or not common_file.is_file():
+        if gitdir is None or common_file is None or path_rules.leads_to_network(common_file, folder) or (
+                not common_file.is_file()):
             return place
-        common = Path(os.path.realpath(gitdir / common_file.read_text(encoding='utf-8').strip()))
+        named = gitdir / common_file.read_text(encoding='utf-8').strip()
+        if path_rules.leads_to_network(named, folder):
+            return place
+        common = Path(os.path.realpath(named))
         below = os.path.relpath(os.path.realpath(place), os.path.realpath(top))
     except (OSError, ValueError):
         return place
     if common.name != '.git' or below == os.pardir or below.startswith(os.pardir + os.sep):
         return place
-    return Path(os.path.realpath(common.parent / below))
+    there = common.parent / below
+    return place if path_rules.leads_to_network(there, folder) else Path(os.path.realpath(there))
 
 
-def project_walk(folder: Path, home: Path | None) -> Path:
+def project_walk(folder: Path, home: Path | None, opened: str | Path) -> Path:
     """sessions_files.project_root: the first folder at or above `folder` holding the agreement or a .git; else the
-    folder itself. Stops below home."""
+    folder itself. Stops below home. `opened`: where the chat started."""
     folder = Path(os.path.abspath(folder))
     homes = {os.path.normcase(os.path.abspath(home)), os.path.normcase(os.path.realpath(home))} if home else set()
     for candidate in (folder, *folder.parents):
         if os.path.normcase(os.path.abspath(candidate)) in homes:
             break
-        if (candidate / AGREEMENT).is_file() or (candidate / '.git').exists():
+        if _has_agreement(candidate, opened) or os.path.lexists(candidate / '.git'):
             return candidate
     return folder
 
@@ -321,14 +332,15 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     answer: dict[str, Any] = {'bound': False, 'rowId': row, 'wakePath': str(core.wake_file(row, folder)),
                               'pending': False, 'lines': []}
     header = header_of(session_file)
-    project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
+    started = header.get('cwd') if header is not None else cwd
+    project = project_of(started, _home())  # no file yet: ctx.cwd (T7-d)
     budget = budget_start.begin(event, project, Path(cwd), env, state, read_state, END_LOCK_WAIT_S)  # j550 C3
     emit = budget.emitting(emit)
     if project is not None:
         try:
             with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event in ('start', 'end', 'compact') else None):
                 answer = _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
-                                 env)
+                                 env, started)
             return budget.marked(answer)  # after the state lock: a second locked write of its own
         except core.LockBusy:
             pass
@@ -345,7 +357,7 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
             value: str | None, now: datetime, prefix_files: Iterable[Path],
-            emit: Callable[[dict], None] | None, env: Mapping[str, str]) -> dict:
+            emit: Callable[[dict], None] | None, env: Mapping[str, str], started: str) -> dict:
     """reply's work under the state lock. Binding unknown (ruling T7-c: damaged, malformed, a placeholder; A-I1: no
     `bound` while the database binds the row): replied bound; the database settles the rewrite: the row bound there ->
     a placeholder `bound` without a tree (path refuses: join again), unbound -> none, the database unreadable ->
@@ -378,7 +390,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         if name is not None and isinstance(tree, str) and tree and prefix is not None:
             answer['lines'] = [COMPACT_BRIEF.format(name=name, tree=tree, prefix=prefix,
                                                     branch=core.PI_BRANCH.format(role=name[len(core.PI_HARNESS):]))]
-        answer['lines'] += _unread(found, prefix) + _privacy_line(project)  # a compacted chat forgets the start's
+        answer['lines'] += _unread(found, prefix) + _privacy_line(project, started)  # a compacted chat forgets the start's
         spend = _spend(folder, data, now)
         if spend is not None and spend.level in WIND_DOWN_LEVELS:  # bound or not: a compacted job must still stop
             answer['lines'].append(spend.line)
@@ -392,7 +404,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             notices = [(key, line) for key, line in _start_notices(found, answer['bound'], env.get(core.PI_VERSION_ENV))
                        if key not in notified]
             notified += [key for key, _ in notices]
-            answer['lines'] = (_privacy_line(project) + [line for _, line in notices]
+            answer['lines'] = (_privacy_line(project, started) + [line for _, line in notices]
                                + _start_scan(folder, row, project, prefix) + answer['lines'])
             answer['lines'] += _unread(found, prefix)
         answer['lines'] = _seat_moved(data) + answer['lines']
@@ -610,11 +622,13 @@ class Spend(NamedTuple):
     line: str  # the level's line, built under _spend's try; '' at ok
 
 
-def _privacy_line(project: Path) -> list[str]:
+def _privacy_line(project: Path, started: str | Path) -> list[str]:
     """j750: every start and compaction (no notify key), bound or not: the chat's reads are not checked against the
     project's private marks (outside_hook_privacy.advisory_line). Loaded here only: the other events never need it.
     Any failure with a config present -> the strict line, never silence that reads as nothing marked."""
     try:
+        if path_rules.leads_to_network(project / PRIVACY_CONFIG, started):
+            return [PRIVACY_UNCHECKED]
         import outside_hook_privacy as privacy
         line = privacy.advisory_line(project)
     except Exception:  # noqa: BLE001 - advisory: never stops the start

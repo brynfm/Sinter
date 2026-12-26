@@ -23,8 +23,9 @@ from typing import Literal
 
 import outside_hook_core as core
 import sessions_outside_rows as outside_rows
-from sessions_base import AGREEMENT, NO_WINDOW, NOT_SET_UP, Refusal, _stamp
-from sessions_coordination import project_coordinator
+import sessions_pi_git as pi_git
+from sessions_base import AGREEMENT, NOT_SET_UP, Refusal, _stamp
+from sessions_seat import project_seat
 from sessions_files import project_root
 
 PI_AGENT_ENV = 'PI_CODING_AGENT'  # Pi sets it in the shells it starts; any value marks
@@ -162,7 +163,7 @@ def pi_project(env: Mapping[str, str], cwd: Path) -> Path:
         raise Refusal(PI_OTHER_PROJECT.format(project=project.as_posix(), here=here.as_posix()))
     if not (project / AGREEMENT).is_file():
         raise Refusal(NOT_SET_UP)
-    if project_coordinator(project) is None:
+    if project_seat(project) is None:
         raise Refusal(PI_NO_COORDINATOR)
     return project
 
@@ -232,10 +233,8 @@ def project_main_tree(folder: Path) -> Path:
 
 
 def _pi_git(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """A git read in `folder`; stdin closed (Git for Windows asks y/n only when it can read an answer)."""
+    """A git read in `folder`."""
     try:
-        return subprocess.run(['git', *args], cwd=folder, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL, timeout=PI_GIT_SECONDS,
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        return pi_git.run(folder, *args, seconds=PI_GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Refusal(PI_GIT_FAILED.format(folder=folder.as_posix(), error=error)) from None

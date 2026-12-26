@@ -180,6 +180,10 @@ def package_digest(folder, replaced=None) -> str:
     return digest.hexdigest()
 
 
+# This file stands alone, so not by sinterlib/git_start.py: reading the index starts what core.fsmonitor names.
+GIT_OFF = ('-c', 'core.fsmonitor=false', '-c', f'core.hooksPath={os.path.abspath(__file__)}/none')
+
+
 class ReleaseRefused(Exception):
     """One plain line; nothing was written."""
 
@@ -193,7 +197,8 @@ def untracked(folder) -> list:
     if git is None:
         raise ReleaseRefused('Not released: git was not found, and it says which files belong to Sinter.')
     try:
-        listed = subprocess.run([git, '--literal-pathspecs', '-C', str(folder), 'ls-files', '-z', '--', *names],
+        listed = subprocess.run([git, *GIT_OFF, '--literal-pathspecs', '-C', str(folder), 'ls-files', '-z', '--',
+                                 *names],
                                 capture_output=True, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired):

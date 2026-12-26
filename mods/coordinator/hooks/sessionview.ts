@@ -6,6 +6,7 @@ import type { Here } from './board.ts'
 import { changedFor, listStamps, pidsOf } from './changes.ts'
 import { live, note } from './live.ts'
 import { PANE, PANE_TITLE, paneReadError, parseHere, TERMINAL_ASK } from './pane.ts'
+import { writeOwn } from './ownfolder.ts'
 import { configFolder, projectRoot, type Ran, readPid, runSessions, STATUS_LINE_TIMEOUT_MS } from './run.ts'
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 
@@ -17,6 +18,8 @@ export const SCREEN_SHARE_HIDDEN = 'Screen share on: details hidden'
 const TERMINAL_ASK_WAIT_MS = 10_000 // the extension looks every 3 s: an ask still there 10 s on was taken by none
 const PANE_OPENED_KEY = 'paneOpened' // the conversations whose pane opened by itself: never again, a reload included
 const PANE_OPENED_KEPT = 100
+const TICK_LINE_FRESH_MS = 60_000 // the coordinator's line drawn from a tick this recently: a trigger reads none itself
+const TICK_LINE_DUE_MS = 35_000 // nor with the next tick this near (register.ts CHANGE_GAP_MS, plus a beat's delay)
 
 async function paneIsPlaced($: EngineInterface) {
   return (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
@@ -31,12 +34,25 @@ export async function paneWanted($: EngineInterface) {
 // read. `number`: live.lineReads as the tick's run returned.
 export type LineReading = { number: number; here?: Ran; pane?: Ran }
 
+// The last tick whose reading the line drew: its number (live.tick), when, the conversation, whether the pane drew from it.
+let tickLine: { tick: number; at: number; session: string; pane: boolean } | null = null
+
+// Whether a tick draws the coordinator's line, so a trigger needs no run. Not when the last one drew none (it acted,
+// or failed), in a new conversation, for a pane it did not read, nor with no line up (screen share just off).
+async function tickDraws($: EngineInterface, pane: boolean): Promise<boolean> {
+  if (live.dashboard === null || !live.lineShown || tickLine === null || (pane && !tickLine.pane)) return false
+  if (tickLine.tick !== (live.tickRunning ? live.tick - 1 : live.tick) || tickLine.session !== await $.session.id()) return false
+  const now = await $.clock.now()
+  return now - tickLine.at < TICK_LINE_FRESH_MS || (live.dueAt !== null && Math.abs(live.dueAt - now) <= TICK_LINE_DUE_MS)
+}
+
 // The session's own line above its chat box (user 2026-10-15): `sessions.py here` prints it (job, clearance, next;
 // the coordinator's day), nothing outside a /sessions project. Off the hook's path, one run at a time; asked for
 // during a run, once more after it. An empty answer or a failed run clears the line. `given`: a tick's reading, drawn
 // in place of a run when it holds what the pane's state needs; dropped when a run is under way (the run after it
-// reads anew) or a reading begun after it was drawn already.
+// reads anew) or a reading begun after it was drawn already. None given: no run while a tick draws the line (tickDraws).
 export function refreshStatusLine($: EngineInterface, given?: LineReading) {
+  const ended = live.tick // with `given`: the tick that read it, ending now
   if (live.statusLineRunning) {
     live.statusLineAgain = true
     return
@@ -64,6 +80,7 @@ export function refreshStatusLine($: EngineInterface, given?: LineReading) {
         const pane = await paneIsPlaced($)
         live.paneShown = pane
         const tick = taken?.here?.exitCode === 0 && (!pane || taken.pane) ? taken : undefined
+        if (!taken && (await tickDraws($, pane))) continue
         const number = tick ? tick.number : ++live.lineReads
         if (pane && !tick) await stampPaneRead($)
         const ran = tick ? (pane ? tick.pane : tick.here) : await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
@@ -72,6 +89,7 @@ export function refreshStatusLine($: EngineInterface, given?: LineReading) {
         const plain = !pane ? ran : here !== undefined ? undefined : tick ? tick.here : await runSessions($, ['here'], STATUS_LINE_TIMEOUT_MS)
         live.lineDrawn = number
         await drawLine($, pane, here, plain)
+        if (tick) tickLine = { tick: ended, at: await $.clock.now(), session: await $.session.id(), pane: here !== undefined }
       } while (live.statusLineAgain)
     } catch (error) {
       await note($, `status line failed: ${String(error).slice(0, 160)}`).catch(() => {})
@@ -142,6 +160,9 @@ async function lookAtScreenShare($: EngineInterface, chain: number) {
       } else {
         refreshStatusLine($) // its line read starts the looks again
       }
+    } else if (tickLine !== null && live.dashboard === null) { // the seat is gone: no tick draws its line any more
+      tickLine = null
+      refreshStatusLine($)
     }
   } finally {
     // j88 N3: the kit gives no close event; a look asks whether the pane is still placed, so a closed one lets the looks rest.
@@ -157,7 +178,7 @@ async function lookAtScreenShare($: EngineInterface, chain: number) {
 export async function askTerminal($: EngineInterface, id: string) {
   const file = `${await projectRoot($)}/.claude/session-roles/dashboard/${TERMINAL_ASK}`
   const ask = JSON.stringify({ id, at: new Date(await $.clock.now()).toISOString() })
-  await $.fs.write(file, ask)
+  await writeOwn($, file, ask)
   if (live.terminalNote !== null) {
     live.terminalNote = null
     $.ui.invalidate('ui.render')

@@ -1,6 +1,7 @@
 """j508 Task 4 fix round 1: the entry fence of grant, day, a due day roll and the coordinator queue forms (spec D7).
 git silent -> the command's own database decides (T4-I1). Task 5: the push fence (role_fence: spec D7 push, spec
 test six rule parity, T8), no git push here (test_role_fence_git.py pushes)."""
+import hashlib
 import json
 import os
 import shutil
@@ -26,7 +27,7 @@ import sessions_role_store as roles
 import sessions_store as store
 import sessions_work
 import test_role_commands as commands
-from helpers import NOW, SID_A, SID_B, SID_C, alive, me, project
+from helpers import old_token_hash, CODEX_SEAT, NOW, SID_A, SID_B, SID_C, alive, me, project, seat_codex
 from sessions_base import DATABASE, Refusal
 from sessions_files import _writing
 from test_day_roll import PLUS_TWO, ROLL, setting as day_setting
@@ -240,7 +241,6 @@ def test_role_table_and_refusal_text_live_in_role_fence():
     """One source (ruling): sessions_role reads the role table, the refusal text and the token's env name from
     role_fence; no refusal names the hook bypass, the token variable or a terminal."""
     assert role.ROLE_POWERS is role_fence.ROLE_POWERS and role.POWER_REFUSED is role_fence.POWER_REFUSED
-    assert role.FENCE_ENV is role_fence.FENCE_ENV
     assert identity.PROJECT_DB == DATABASE  # the role db's place, as the hook and sessions.py name it
     for line in (role_fence.HOT_JOURNAL_LINE, role_fence.UNREADABLE_LINE, role_fence.POWER_REFUSED,
                  role_fence.NESTED_REFUSED, role_fence.STORE_NEWER, role_fence.SCHEMA_UNKNOWN):
@@ -298,15 +298,15 @@ def test_prepush_vacant_refuses(pushed):
 def test_prepush_holder_token_owner_allow_others_refused(pushed):
     seat(pushed, fence='tok-new', member_rows=((1, 'claude'), (2, 'claude')))
     assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) is None  # the holder
-    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-new'}, CODEX_WALK) is None  # the current token
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': 'tok-new'}, CODEX_WALK) == held_by('1')  # a stored token opens nothing
     assert push_as(pushed, {}, SHELL_WALK, lambda: Console()) is None  # the owner types the code
     assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1')  # a member not holding
-    assert push_as(pushed, {role_fence.FENCE_ENV: '1@1'}, CODEX_WALK) == held_by('1')  # display form: no proof
-    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-old'}, CODEX_WALK) == held_by('1')
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': '1@1'}, CODEX_WALK) == held_by('1')  # display form: no proof
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': 'tok-old'}, CODEX_WALK) == held_by('1')
     assert push_as(pushed, {}, SHELL_WALK, lambda: Console(right=False)) == held_by('1')
     move(pushed, '2')  # 1 -> 2: row 1 a former holder, the old token cleared with the move
     assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == held_by('2', MOVED)
-    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-new'}, CODEX_WALK) == held_by('2', MOVED)
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': 'tok-new'}, CODEX_WALK) == held_by('2', MOVED)
 
 
 def test_prepush_hot_journal_message(pushed, tmp_path, monkeypatch):
@@ -388,7 +388,7 @@ PARITY_RULES = [*commands.RULE_TABLE,  # Task 3's table, plus fence_rule's land 
                 ('nested Claude with the token', identity.Caller('claude', 'worker', (), True), 'tok-new', 'push', False,
                  None, False),
                 ('Codex holder under its launcher', identity.Caller('codex', 'worker', (), True), 'tok-new', 'push', False,
-                 None, True)]
+                 None, False)]
 
 
 @pytest.mark.parametrize(commands.RULE_COLUMNS, PARITY_RULES)
@@ -398,9 +398,9 @@ def test_fence_rule_matches_role_check(pushed, name, caller, fence, power, owner
     if moved_to:
         move(pushed, None if moved_to == VACANT else moved_to)
     with _writing(pushed) as conn:
-        expected = role.role_check(power, caller, fence, conn, lambda: owner)
+        expected = role.role_check(power, caller, conn, lambda: owner)
     with closing(sqlite3.connect(f'{(pushed / DATABASE).as_uri()}?mode=ro', uri=True)) as conn:
-        assert role_fence.fence_rule(power, caller, fence, conn, lambda: owner) == expected, name
+        assert role_fence.fence_rule(power, caller, conn, lambda: owner) == expected, name
     assert (expected is None) == allowed, name
 
 
@@ -433,7 +433,7 @@ def gate_spy(monkeypatch, answer):
 
 def scan_spy(monkeypatch):
     scans = []
-    monkeypatch.setattr(prepush_scan, 'run_today', lambda root, remote, url, lines: scans.append(root) or 0)
+    monkeypatch.setattr(prepush_scan, 'run_today', lambda root, remote, url, lines, held=None: scans.append(root) or 0)
     return scans
 
 
@@ -482,7 +482,7 @@ def test_prepush_console_opened_only_for_owner_proof(pushed):
         opened.append(True)
         return Console()
     assert push_as(pushed, CLAUDE_A, CLAUDE_WALK, console) is None  # holder
-    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-new'}, CODEX_WALK, console) is None  # token
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': 'tok-new'}, CODEX_WALK, console) is not None  # a stored token
     assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, console) == held_by('1')  # a chat: no owner proof to ask
     assert opened == []
     assert push_as(pushed, {}, SHELL_WALK, console) is None
@@ -518,13 +518,12 @@ ELSEWHERE = 'b' * 40
 ORIGIN_AT = 'c' * 40  # origin main's sha before the push
 ZERO = role_fence.ZERO_SHA
 MAIN_REF = role_fence.GRANT_REF
-CODEX_DEV = {role_fence.FENCE_ENV: 'tok-dev'}  # the Codex holder of the dev seat, by its token
 
 
 def seat_role(folder, name, holder, fence=None):
     with _writing(folder) as conn:
         roles.move_seat(conn, name, None, holder=holder, reserved_for=None,
-                        fence_hash=role.fence_hash(fence) if fence else None, claim_tip=None, since=SEATED)
+                        fence_hash=old_token_hash(fence) if fence else None, claim_tip=None, since=SEATED)
 
 
 def set_rights(folder, listed=(), grants=()):
@@ -551,15 +550,14 @@ def line(local=GRANTED, ref=MAIN_REF, remote_sha=ZERO):
 def test_a_push_roles_holder_pushes_any_harness_and_a_role_switched_off_does_not(pushed):
     seat(pushed)  # the coordinator seat: row 1
     seat_role(pushed, 'qa', '2')  # a Claude holder: row 2
-    seat_role(pushed, 'dev', 'codex-x1', fence='tok-dev')
+    seat_role(pushed, 'dev', 'codex-x1')
     set_rights(pushed, listed=['qa', 'dev'])
     assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) is None
-    assert push_as(pushed, CODEX_DEV, CODEX_WALK) is None
-    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-old'}, CODEX_WALK) == held_by('1')  # holds no seat
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': 'tok-old'}, CODEX_WALK) == held_by('1')  # holds no seat
     set_rights(pushed, listed=['dev'])  # qa off
     assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1')
     set_rights(pushed)  # dev off too
-    assert push_as(pushed, CODEX_DEV, CODEX_WALK) == held_by('1')
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1')
 
 
 def test_a_push_roles_holder_gets_no_other_power(pushed):
@@ -569,25 +567,24 @@ def test_a_push_roles_holder_gets_no_other_power(pushed):
     set_rights(pushed, listed=['qa'], grants=[grant_row('2')])
     caller = identity.Caller(harness='claude', how='env', session_rows=(2,), walk_readable=True)
     with _writing(pushed) as conn:
-        assert role_fence.fence_rule('push', caller, None, conn, lambda: False) is None
+        assert role_fence.fence_rule('push', caller, conn, lambda: False) is None
         for power in ('grant', 'publish', 'queue'):
-            assert role_fence.fence_rule(power, caller, None, conn, lambda: False, pushing(GRANTED)) is not None, power
+            assert role_fence.fence_rule(power, caller, conn, lambda: False, pushing(GRANTED)) is not None, power
 
 
 def test_a_grant_lets_its_session_or_role_holder_push_its_one_sha_while_live_and_unused(pushed):
     seat(pushed)
-    seat_role(pushed, 'dev', 'codex-x1', fence='tok-dev')
+    seat_role(pushed, 'dev', '2')
     set_rights(pushed, grants=[grant_row('2')])
     assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) is None
     for push in (pushing(ELSEWHERE), pushing(GRANTED, ELSEWHERE), pushing(), None):  # other, one more, none, unknown
         assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=push) == held_by('1'), push
-    assert push_as(pushed, CODEX_DEV, CODEX_WALK, push=pushing(GRANTED)) == held_by('1')  # not the grantee
     for spent in (grant_row('2', minutes=-1), grant_row('2', used=role_fence.utc_stamp(datetime.now(timezone.utc)))):
         set_rights(pushed, grants=[spent])  # expired; used (push-main's mark or a revoke)
         assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) == held_by('1'), spent
     set_rights(pushed, grants=[grant_row('dev', kind='role')])
-    assert push_as(pushed, CODEX_DEV, CODEX_WALK, push=pushing(GRANTED)) is None
-    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) == held_by('1')
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) is None
+    assert push_as(pushed, {'SINTER_ROLE_FENCE': 'tok-dev'}, CODEX_WALK, push=pushing(GRANTED)) == held_by('1')
 
 
 ORIGIN_URL = 'https://example.invalid/acme.git'  # origin_push_url faked: no git here
@@ -605,20 +602,20 @@ HOOK_LINES = {'delete only': ('origin', ORIGIN_URL, [line(ZERO, remote_sha=GRANT
 def test_the_hook_applies_a_grant_only_to_its_sha_fast_forward_onto_origin_main(pushed, monkeypatch, case):
     """Test 5: the hook's own lines; ancestry asked of a fake (no git here): ORIGIN_AT is no ancestor."""
     seat(pushed)
-    seat_role(pushed, 'dev', 'codex-x1', fence='tok-dev')
+    seat_role(pushed, 'dev', '2')
     set_rights(pushed, grants=[grant_row('dev', kind='role')])
-    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
     asked = []
     monkeypatch.setattr(role_fence, 'is_ancestor', lambda root, older, newer: asked.append(older) or older != ORIGIN_AT)
     monkeypatch.setattr(role_fence, 'origin_push_url', lambda root: ORIGIN_URL)
-    assert role_fence.push_gate(pushed, CODEX_DEV, [line()], 'origin', ORIGIN_URL) == 0  # a new ref
-    assert role_fence.push_gate(pushed, CODEX_DEV, [line(remote_sha=ELSEWHERE)], 'origin', ORIGIN_URL) == 0  # ff
+    assert role_fence.push_gate(pushed, CLAUDE_B, [line()], 'origin', ORIGIN_URL) == 0  # a new ref
+    assert role_fence.push_gate(pushed, CLAUDE_B, [line(remote_sha=ELSEWHERE)], 'origin', ORIGIN_URL) == 0  # ff
     assert asked == [ELSEWHERE]
     remote, url, lines = HOOK_LINES[case]
-    assert role_fence.push_gate(pushed, CODEX_DEV, lines, remote, url) == 1
-    assert role_fence.push_gate(pushed, CODEX_DEV, [line()]) == 1  # no remote named: grants never apply
+    assert role_fence.push_gate(pushed, CLAUDE_B, lines, remote, url) == 1
+    assert role_fence.push_gate(pushed, CLAUDE_B, [line()]) == 1  # no remote named: grants never apply
     asked.clear()
-    assert role_fence.push_gate(pushed, CODEX_DEV, [line(ELSEWHERE, remote_sha=ORIGIN_AT)], 'origin', ORIGIN_URL) == 1
+    assert role_fence.push_gate(pushed, CLAUDE_B, [line(ELSEWHERE, remote_sha=ORIGIN_AT)], 'origin', ORIGIN_URL) == 1
     assert asked == []  # TR-F2: git asked only for an update that could match a grant
 
 
@@ -687,7 +684,7 @@ def test_fence_off_allows_every_push_with_its_basis_and_a_bad_value_keeps_it_on(
     assert push_as(pushed, {}, CODEX_WALK) is None
     said: list[str] = []
     with _writing(pushed) as conn:
-        assert role.role_check('push', commands.OTHER, None, conn, lambda: False, None, said) is None
+        assert role.role_check('push', commands.OTHER, conn, lambda: False, None, said) is None
     assert said == [role_fence.fence_off_basis('coordinator')]
     for value, raw in ((None, '{not json'), ('coordinator', None), ({'coordinator': True}, None), ([], None),
                        (['coordinator', 5], None), (['coordinator', ''], None)):
@@ -708,7 +705,7 @@ def test_fence_off_never_lifts_the_store_newer_refusal(pushed):
     newer = role_fence.STORE_NEWER.format(found=known + 1, known=known)
     assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == newer
     with closing(sqlite3.connect(pushed / DATABASE)) as conn:
-        assert role_fence.fence_rule('push', commands.OTHER, None, conn, lambda: False) == newer
+        assert role_fence.fence_rule('push', commands.OTHER, conn, lambda: False) == newer
 
 
 def test_git_under_vs_code_refused_at_once_with_the_powershell_line(pushed):
@@ -724,3 +721,98 @@ def test_git_under_vs_code_refused_at_once_with_the_powershell_line(pushed):
         conn.commit()
     newer = role_fence.STORE_NEWER.format(found=known + 1, known=known)
     assert push_as(pushed, {}, EDITOR_WALK) == f'{newer}\n{role_fence.EDITOR_GIT_LINE}'
+
+
+# -- the push of the Codex chat that holds the seat ----------------------------------------------------------------------
+
+THREAD = 'thread-1'
+CHAT = {'CODEX_THREAD_ID': THREAD}
+OLD, NEW = 'a' * 40, 'b' * 40
+MAIN_LINE = f'refs/heads/main {NEW} refs/heads/main {OLD}'
+
+
+@pytest.fixture
+def chat_seat(pushed, monkeypatch):
+    """The seat held by thread-1's chat; git answers origin's URL and that NEW follows OLD, nothing else."""
+    seat_codex(pushed, thread_hash=hashlib.sha256(THREAD.encode()).hexdigest())
+    monkeypatch.setattr(role_fence, 'origin_push_url', lambda root: 'url-of-origin')
+    monkeypatch.setattr(role_fence, 'is_ancestor', lambda root, older, newer: (older, newer) == (OLD, NEW))
+    return pushed
+
+
+def chat_push(folder, env=CHAT, walk=CODEX_WALK, lines=(MAIN_LINE,), remote='origin', url='url-of-origin'):
+    push = role_fence.push_of(list(lines) if lines is not None else None, remote, folder, url)
+    return push_as(folder, env, walk, push=push)
+
+
+def test_a_seated_codex_chat_pushes_in_one_shape_alone(chat_seat):
+    """Fault: the seat's proof opens any push, not the one push-main makes."""
+    good = f'refs/heads/good {NEW} refs/heads/good {OLD}'
+    assert chat_push(chat_seat) is None and chat_push(chat_seat, lines=(good, MAIN_LINE)) is None
+    other = f'refs/heads/x {NEW} refs/heads/x {OLD}'
+    for refused in ({'lines': (other,)}, {'lines': (MAIN_LINE, other)}, {'lines': ()}, {'lines': None}, {'lines': ('x y',)},
+                    {'lines': (f'refs/tags/v1 {NEW} refs/tags/v1 {OLD}',)},
+                    {'lines': (f'(delete) {role_fence.ZERO_SHA} refs/heads/main {OLD}',)},
+                    {'lines': (f'refs/heads/main {OLD} refs/heads/main {NEW}',)},  # forced, or a sha not here
+                    {'lines': (f'refs/heads/good {NEW} refs/heads/good {role_fence.ZERO_SHA}',)},
+                    {'remote': 'fork'}, {'url': 'another-url'}):
+        said = chat_push(chat_seat, **refused)  # never told that it may only read: the seat is its own
+        assert said and said.endswith(role_fence.MAYBE_YOURS.format(role='coordinator')), refused
+
+
+def test_no_other_codex_caller_pushes_by_the_seat(chat_seat, monkeypatch):
+    """Fault: a weaker proof, another chat, a former one or an old token pushes main."""
+    old_token = {'SINTER_ROLE_FENCE': 'tok'}
+    callers = {'other chat': ({'CODEX_THREAD_ID': 'thread-2', **old_token}, CODEX_WALK), 'no thread': (old_token, CODEX_WALK),
+               'by env alone': (CHAT, SHELL_WALK), 'unreadable walk': (CHAT, None),
+               'sub-agent': ({**CHAT, 'CODEX_SESSION_ID': 'its-own'}, CODEX_WALK), 'under claude': (CHAT, UNDER_CLAUDE),
+               'claude under codex': (CHAT, [*CLAUDE_WALK, *CODEX_WALK]),
+               'worker': ({**CHAT, identity.SESSION_ENV: SID_A}, CODEX_WALK)}
+    for who, (env, walk) in callers.items():
+        assert chat_push(chat_seat, env, walk), who
+    with _writing(chat_seat) as conn:  # a stored token of an older version opens nothing
+        conn.execute('UPDATE role_bindings SET fence_hash = ?', (hashlib.sha256(b'tok').hexdigest(),))
+    assert chat_push(chat_seat, callers['other chat'][0])
+    changes = {'left': "UPDATE chat_members SET state = 'left'", 'revoked': "UPDATE chat_members SET state = 'revoked'",
+               'left the role': "UPDATE role_members SET left_at = 'x'", 'seat moved': "UPDATE role_bindings SET holder = '1'",
+               'vacant': 'UPDATE role_bindings SET holder = NULL', 'no table': 'ALTER TABLE chat_members RENAME TO away'}
+    db = chat_seat / DATABASE
+    whole = db.read_bytes()
+    for what, change in changes.items():
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute(change)
+            conn.commit()
+        assert chat_push(chat_seat), what
+        db.write_bytes(whole)
+    assert chat_push(chat_seat) is None
+    with _writing(chat_seat) as conn:  # a push role and a grant, and no seat: neither opens to a Codex chat
+        conn.execute("UPDATE role_bindings SET holder = '1'")
+        conn.execute("INSERT INTO role_members SELECT 'dev', member_id, session_row, harness, pid, proc_start, label, joined_at, "
+                     "joined_how, left_at, chat_member FROM role_members WHERE harness = 'codex'")
+        roles.move_seat(conn, 'dev', None, holder=CODEX_SEAT, reserved_for=None, fence_hash=None, claim_tip=None, since=SEATED)
+        store.set_setting(conn, role_fence.PUSH_ROLES_KEY, ['dev'])
+        ends = role_fence.utc_stamp(datetime.now(timezone.utc) + timedelta(minutes=9))
+        store.set_setting(conn, role_fence.PUSH_GRANTS_KEY, [
+            {'id': 'g1', 'to_kind': 'role', 'to': 'dev', 'sha': NEW, 'ref': role_fence.GRANT_REF, 'at': ends, 'expires': ends}])
+    assert chat_push(chat_seat)
+
+
+def test_the_hooks_modules_load_without_sinters_own():
+    """Fault: a push hook that needs a module an old or half install lacks."""
+    code = ('import sys\n'
+            'class Closed:\n'
+            '    def find_spec(self, name, path=None, target=None):\n'
+            '        if name.startswith("sessions") or name == "harness_table": raise ImportError(name)\n'
+            'sys.meta_path.insert(0, Closed())\n'
+            'import prepush_scan, privacy_hooks, role_fence, sqlite3\n'
+            'conn = sqlite3.connect(":memory:")\n'
+            'conn.executescript("CREATE TABLE chat_members (member_id, harness, thread_hash, state);"\n'
+            '    "CREATE TABLE role_members (role, member_id, harness, left_at, chat_member);"\n'
+            '    "CREATE TABLE role_bindings (role, holder);"\n'
+            f'    "INSERT INTO chat_members VALUES (1, \'codex\', \'{hashlib.sha256(b"x").hexdigest()}\', \'member\');"\n'
+            '    "INSERT INTO role_members VALUES (\'coordinator\', 2, \'codex\', NULL, 1);"\n'
+            '    "INSERT INTO role_bindings VALUES (\'coordinator\', 2)")\n'
+            'print(role_fence.chat_proof(conn, {"CODEX_THREAD_ID": "x"}, '
+            '[role_fence.identity.Proc(1, 0, "codex.exe", 1, "")], "coordinator"))\n')
+    ran = subprocess.run([sys.executable, '-c', code], cwd=Path(role_fence.__file__).parent, capture_output=True, text=True)
+    assert (ran.returncode, ran.stdout.strip()) == (0, 'True'), ran.stderr

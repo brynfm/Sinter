@@ -4,6 +4,7 @@ the trusted branch's trust, rules and floors, the fail-closed table.
 The conftest refuses every honour seam and GIT unless a test sets it: no real ACL, registry, token, sudo or git."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -412,6 +413,15 @@ def test_several_floor_files_for_one_project_fail_closed(monkeypatch, tmp_path):
     assert level_of(data_file(project), view, 'win32') == 'restricted'
     assert view.floor_by_identity(PROJECT) is None
     assert view.floor_for_root(other) == Floor({'data/': 'own'})  # a project with one file keeps its floor
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='only Windows looks for a program in the folder it runs in')
+def test_a_git_program_in_the_project_is_not_the_one_that_runs(monkeypatch, tmp_path):
+    shutil.copyfile(Path(os.environ['SYSTEMROOT'], 'System32', 'whoami.exe'), tmp_path / 'git.exe')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('NoDefaultCurrentDirectoryInExePath', '')  # taken back after the test
+    monkeypatch.delenv('NoDefaultCurrentDirectoryInExePath')
+    assert store_reader._git(['--version']).startswith('git version')
 
 
 def test_forged_gitdir_borrows_nothing(monkeypatch, tmp_path):

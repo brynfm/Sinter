@@ -19,6 +19,7 @@ _PALETTES = {
     "darkside": "f2f5ff bfc5d1 ff7067 ffd496 95e0bf 40191e 090a0c",
 }
 _SECTIONS = {"sessions": "Roles", "needs": "Needs you", "jobs": "Jobs"}
+_RECORDED = "Recorded requests"  # a database read lists what is stored: not the published count of what waits
 _COLUMNS = {"sessions": ("Role", "Harness"), "needs": ("Question", "From"), "jobs": ("Job", "Owner")}
 _RESET = "\x1b[0m"
 _SGR = re.compile(r"\x1b\[[0-9;]+m")
@@ -303,9 +304,15 @@ def render(data, *, section, selected, width, height, theme, query, detail, bann
     open_count = data["open"]
     if type(open_count) is not int or not 0 <= open_count <= 999_999_999:
         open_count = len(data["needs"])
+    recorded = data.get("local") is True
+    if recorded:
+        open_count = len(data["needs"])
+    hidden = 0 if filtering or section != "needs" else max(0, open_count - count)
+    more = f"{hidden} more: see the board page" if hidden else ""
     counts = [len(data["sessions"]), open_count, len(data["jobs"])]
     labels = []
     for i, ((key, label), number) in enumerate(zip(_SECTIONS.items(), counts), 1):
+        label = _RECORDED if recorded and key == "needs" else label
         text = f"{i} {label}" if interactive else label
         suffix = " open" if filtering and key == "needs" else ""
         labels.append((key, f" {text} {number}{suffix} "))
@@ -326,7 +333,7 @@ def render(data, *, section, selected, width, height, theme, query, detail, bann
         label = labels[index][1].strip()
         pos = _clip(pos, width // 2)
         if filtering and section == "needs":
-            for compact in (f"Needs {open_count} open", f"{open_count} open"):
+            for compact in (f"{'Requests' if recorded else 'Needs'} {open_count} open", f"{open_count} open"):
                 if len(label) + len(pos) + 1 <= width:
                     break
                 label = compact
@@ -358,11 +365,12 @@ def render(data, *, section, selected, width, height, theme, query, detail, bann
     if not rows:
         if filtering:
             message = "No matches."
-        elif section == "needs" and open_count:
-            message = f"{open_count} open. No question details in this snapshot."
+        elif more:
+            message = more
         else:
             message = {
-                "sessions": "No published roles.", "needs": "Nothing needs you.", "jobs": "No jobs."
+                "sessions": "No published roles.", "jobs": "No jobs.",
+                "needs": "No recorded requests." if recorded else "Nothing needs you.",
             }[section]
         output.extend(paint("dim", s) for s in _wrap(message, width, room))
     else:
@@ -371,6 +379,9 @@ def render(data, *, section, selected, width, height, theme, query, detail, bann
         list_width = width - inspector_width - 3 if side else width
         headers = list_width >= 36 and room >= 4
         capacity = room - int(headers)
+        if more and capacity < 4:
+            more = ""  # a pane this small keeps its rows: the count above still says there are more
+        capacity -= bool(more)
         if side:
             inspect_height = capacity
         else:
@@ -385,6 +396,8 @@ def render(data, *, section, selected, width, height, theme, query, detail, bann
                 line += paint("dim", " | " + ("Details" if detail else "Selected"))
             output.append(line)
         left = [_row(_fields(rows[i], section), list_width, paint, selected == i) for i in range(start, stop)]
+        if more:
+            left.append(paint("dim", _pad(more, list_width)))
         right = _inspector(data, rows[selected], section, inspector_width, inspect_height,
                            detail, paint) if inspect_height else []
         if side:

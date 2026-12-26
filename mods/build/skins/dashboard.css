@@ -41,7 +41,7 @@
 .w-needs .question { font-size: 16px; line-height: 1.38; }
 .w-needs .question > .muted:first-child { color: var(--amber); }
 .w-needs .row.needs.link:hover .name { color: var(--red); }
-.group + .group { margin-top: var(--space-3); }
+:is(.group + .group, .group + .no-role) { margin-top: var(--space-3); }
 :is(.w-sessions, .w-jobs) .row {
   background: var(--raised);
   border: 1px solid var(--line);

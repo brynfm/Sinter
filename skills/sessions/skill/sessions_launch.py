@@ -29,18 +29,25 @@ import sessions_opened_store as opened
 import sessions_store as store
 import sessions_usage_probe
 from sessions_opened_store import brief_copy  # open imports it from here too
-from sessions_base import config_root, process_state, Refusal, State, unwritable_line, WriteFailed
+from sessions_base import account_folders, config_root, process_state, Refusal, State, unwritable_line, WriteFailed
 from sessions_transcript import find_transcript
 from sessions_here import run_state
 from sessions_fable import is_fable
 from sessions_files import _reading, project_root
 
 OPEN_DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-                    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER')  # the opener's markers
+                    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER',
+                    'PI_CODING_AGENT', 'PI_SESSION_ID', 'SINTER_PI_MARK', 'SINTER_PI_PID', 'AI_AGENT',
+                    'CODEX_THREAD_ID', 'CODEX_SESSION_ID')  # the opener's markers, whichever tool it runs in
 MAIN_MODEL_ENV = 'ANTHROPIC_MODEL'  # dropped whatever it holds: --model names the child's model
 _ALIAS_MODEL_ENV = re.compile(r'ANTHROPIC_DEFAULT_\w+_MODEL', re.IGNORECASE)  # dropped when it names Fable
 SUBAGENT_MODEL_ENV = 'CLAUDE_CODE_SUBAGENT_MODEL'  # dropped when it names Fable (guard G8's list; review I2)
 KEPT_ENV = 'CLAUDE_CONFIG_DIR'  # the opener's account: the child runs on it
+OTHER_WAY = ' The user offers it from their own terminal, or moves the seat to a Claude chat, which then offers it.'
+NOT_AN_ACCOUNT = ("Nothing is offered: this chat's Claude folder is {folder}, and from here Sinter cannot tell that it is one of "
+                  "this computer's Claude account folders (Codex's sandbox can be the reason)." + OTHER_WAY)
+NO_ACCOUNT_LIST = ("Nothing is offered: this computer's Claude account folders could not be read ({problem})."
+                   + OTHER_WAY)
 MODELS_ALLOWED = ('opus', 'sonnet', 'haiku', 'opusplan')  # G8's aliases provably not Fable; ids: _MODEL_ID
 _ALIAS = re.compile(r'(?:opus|sonnet|haiku|opusplan)(?:\[[a-z0-9]+\])?')
 _MODEL_ID = re.compile(r'claude-(?:opus|sonnet|haiku)-[a-z0-9.-]+(?:\[[a-z0-9]+\])?')
@@ -63,7 +70,7 @@ def model_allowed(model: str) -> bool:
 
 def _dropped(key: str, value: str) -> bool:
     upper = key.upper()  # Windows names are case-insensitive
-    return upper in OPEN_DROPPED_ENV or upper == MAIN_MODEL_ENV or (
+    return upper in (*OPEN_DROPPED_ENV, MAIN_MODEL_ENV, opened.OFFER_ENV) or (
         (_ALIAS_MODEL_ENV.fullmatch(upper) is not None or upper == SUBAGENT_MODEL_ENV) and 'fable' in value.lower())
 
 
@@ -79,6 +86,37 @@ def env_delta(env: Mapping[str, str], home: Path | None = None) -> dict[str, str
     return delta
 
 
+def offered_config(root: Path, env: Mapping[str, str], *, is_outside: bool) -> str:
+    """The account folder a chat offered from here starts on, '' for the default. `is_outside`: a caller outside Claude,
+    whose environment proves nothing: a folder it names could hold settings and hooks of its own, so only the folders
+    of the operating system's account the command runs under count (in a sandbox, the sandbox's), whatever the
+    environment says is home. One that names none gives the
+    default unasked: a sandbox may run it under another account, whose home tells nothing. `root`: the caller's."""
+    if not is_outside:
+        return env_delta(env).get(KEPT_ENV) or ''
+    if not _names_folder(env):
+        return ''
+    from sessions_seat_backup import account_home  # call time: it loads the seat's parts
+    try:
+        home = account_home()
+        if any(_same_folder(root, home / name) for name in ('.claude', '.sinter')):
+            return ''
+        found = next((folder for folder in account_folders(home) if _same_folder(root, folder)), None)
+    except OSError as error:
+        raise Refusal(NO_ACCOUNT_LIST.format(problem=type(error).__name__)) from None
+    if found is None:
+        raise Refusal(NOT_AN_ACCOUNT.format(folder=root))
+    return str(found)
+
+
+def _names_folder(env: Mapping[str, str]) -> bool:
+    """Whether KEPT_ENV names a folder, read as config_root reads it."""
+    value = env.get(KEPT_ENV)
+    if value is None and os.name == 'nt':
+        value = next((found for name, found in env.items() if name.upper() == KEPT_ENV), None)
+    return bool(value)
+
+
 def drive_case_only(written: str, own: str) -> bool:
     """`written` and `own` are one Windows path, at most the drive letter's case apart: VS Code's terminal
     upper-cases its cwd's (c:\\ -> C:\\), Claude Code keys folder trust by the path as written (final review I1).
@@ -91,7 +129,8 @@ def _same_folder(first: str | Path, second: str | Path) -> bool:
 
 
 def child_env(env: Mapping[str, str]) -> dict[str, str]:
-    """`env` without what env_delta drops: a console window's and Claude Code's own environment."""
+    """`env` without what env_delta drops, the model variables and another chat's offer: a console window's and Claude
+    Code's own environment."""
     return {key: value for key, value in env.items() if not _dropped(key, value)}
 
 
@@ -158,6 +197,9 @@ def launch(project: Path, uuid: str, run: Callable[[list[str], Path, dict], int]
         print(f'manual: {name} never started within {opened.OPEN_START_MINUTES} minutes and another opened session '
               f'now holds the name {name}, so nothing started (two sessions would share it). Forget this one '
               f'(`sessions.py forget {uuid[:opened.ID_START]}`) and open it again under another name.')
+        return 1
+    if transcript is None and not brief_copy(project, uuid).is_file():
+        print(f'launch: the brief of {name} is not there, so its first run would have nothing to do: nothing started.')
         return 1
     program = find_program(env)
     if program is None or program.suffix.lower() in CMD_SCRIPTS:
@@ -241,7 +283,7 @@ def run_here(argv: list[str], cwd: Path, env: dict, popen: Callable[..., Any] = 
 
 
 CLOSE_PROMPT = 'Press Enter to close this window.'
-NOT_A_TERMINAL = ('launch: stdin is not a terminal, so nothing started (Claude Code needs one). Run it in your own '
+NOT_A_TERMINAL = ('launch: stdin is not a terminal, so nothing started (the chat needs one). Run it in your own '
                   'terminal; a session hands it over with sessions.py ask --run "<command>".')
 
 
@@ -249,8 +291,36 @@ def _stdin_is_terminal() -> bool:
     return sys.stdin is not None and sys.stdin.isatty()
 
 
-def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable[[], int] | None = None,
-               ask: Callable[[str], str] = input, interactive: bool | None = None) -> int:
+def _start_here(root: Path, env: Mapping[str, str], uuid: str, pressed: bool, lets_in: bool = False, proved: bool = False
+                ) -> int:
+    from sessions_offer_start import _found as _offer_found, outside_offer, refuse_old_question, start_offer  # lazy: that module imports this one
+    from sessions_seat_start import NO_PRESS, PRESS_ON_BOARD, start_seat
+    project, now = project_root(Path(os.getcwd())), datetime.now(timezone.utc)
+    if (code := start_seat(root, env, project, uuid, now, pressed, subprocess.Popen,
+                           proved=proved and pressed)) is not None:
+        return code
+    if (offer := outside_offer(env, project, uuid, pressed)) is not None:
+        from sessions_offer_outside import start_outside  # lazy: heavy, and only an outside offer needs it
+        return start_outside(project, env, offer, now, subprocess.Popen, lets_in=lets_in, proved=proved)
+    if pressed:
+        refuse_old_question(project, uuid)
+    if proved and _offer_found(project, uuid)[0] is not None:  # VS Code writes the word for no such offer
+        raise Refusal(NO_PRESS.format(again=PRESS_ON_BOARD))
+    undo, started = start_offer(root, env, project, uuid, now, pressed), []
+
+    def popen(*args: Any, **options: Any) -> Any:
+        started.append(subprocess.Popen(*args, **options))
+        return started[0]
+
+    code = launch(project, uuid, functools.partial(run_here, popen=popen),
+                  functools.partial(conversation_state, root, env), env=env)
+    if code != 0 and not started:
+        undo()  # no program came up: the user can press again at once
+    return code
+
+
+def run_launch(root: Path, env: Mapping[str, str], uuid: str, pressed: bool = False, lets_in: bool = False, proved: bool = False, *,
+               start: Callable[[], int] | None = None, ask: Callable[[str], str] = input, interactive: bool | None = None) -> int:
     """`launch <uuid>`: in the project its terminal started in (cwd). Stdin no terminal (an agent's shell running the
     manual line): NOT_A_TERMINAL, exit 1, nothing started: OPEN_LAUNCH and OPEN_RESUME may start a model for a real
     terminal only (final review M2). The window closes when this process ends: a failure (non-zero exit, an
@@ -260,8 +330,7 @@ def run_launch(root: Path, env: Mapping[str, str], uuid: str, *, start: Callable
     if not (_stdin_is_terminal() if interactive is None else interactive):
         print(NOT_A_TERMINAL)
         return 1
-    begin = start or (lambda: launch(project_root(Path(os.getcwd())), uuid, run_here,
-                                     functools.partial(conversation_state, root, env), env=env))
+    begin = start or functools.partial(_start_here, root, env, uuid, pressed, lets_in, proved)
     code = 1
     try:
         code = begin()

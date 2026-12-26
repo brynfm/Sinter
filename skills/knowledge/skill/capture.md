@@ -28,7 +28,7 @@ Steps:
    area rule ends with its guard. Look for the
    test or hook that would have caught it, add one when cheap, then end the entry with
    `Guard: <test or hook: path, name>`, or `Guard: none: <why no test or hook can>`. A lesson only a reader's memory
-   keeps happens again.
+   keeps happens again. Met twice (guide line, memory, repeated review finding) -> the guard, not another prose line.
    Saving into `.claude/rules/**`: file present at HEAD -> edit, then `knowledge.py fits <files>`; exit 1 -> undo your
    own hunks with Edit (never `git checkout`: the file may hold other sessions' hunks), then report: `refused: make
    room in the same file (history -> docs/evidence/, fold duplicates) or report the finding to the user`. File absent

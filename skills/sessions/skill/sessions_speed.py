@@ -11,16 +11,15 @@ import math
 import re
 import sqlite3
 import statistics
-import subprocess
-import sys
 import textwrap
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import git_start
 import sessions_store as store
-from sessions_base import DATABASE, MOVE_NOTE, NO_WINDOW, STAMP_FORMAT, _parse_moment
+from sessions_base import DATABASE, MOVE_NOTE, STAMP_FORMAT, _parse_moment
 from sessions_rename import testing_module
 from sessions_tokens import JOBS_LAYOUT, StoreTooNew, _monday, agent_jobs, read_store, week_of
 from sessions_tokens_jobs import project_key_of, working_project
@@ -258,17 +257,12 @@ def database_rows(project: Path) -> dict | None:
 
 def commit_rows(project: Path) -> list[dict] | None:
     """main's commits: subject, committer time, paths changed; None: no git or no main."""
-    try:
-        done = subprocess.run(['git', '-C', str(project), 'log', 'main', '--no-renames', '--format=%x1e%ct%x09%s',
-                               '--name-only', '--'], capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', timeout=GIT_SECONDS,
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode != 0:
+    told = git_start.text(project, 'log', 'main', '--no-renames', '--format=%x1e%ct%x09%s', '--name-only', '--',
+                          seconds=GIT_SECONDS)
+    if told is None:
         return None
     rows = []
-    for block in done.stdout.split('\x1e')[1:]:
+    for block in told.replace('\r\n', '\n').split('\x1e')[1:]:  # a message saved with CRLF: its subject ends in CR
         head, _, rest = block.partition('\n')
         stamp, _, subject = head.partition('\t')
         if stamp.isdigit():
@@ -310,9 +304,15 @@ def _span_rows(values: Iterable[dict]) -> list[dict]:
     return rows
 
 
+def run_lines(folder: Path, marker: str = '') -> list[dict] | None:
+    """runs.jsonl without the lines a Codex chat's sandbox wrote (testing_fold.MARK): their figures can be forged."""
+    values = _jsonl(folder / 'runs.jsonl', marker)
+    return None if values is None else [value for value in values if value.get('sandbox', False) is False]
+
+
 def run_rows(folder: Path) -> list[dict] | None:
     """runs.jsonl's run lines (time = the run's start), by session."""
-    values = _jsonl(folder / 'runs.jsonl', '"run"')
+    values = run_lines(folder, '"run"')
     return None if values is None else _span_rows(value for value in values if value.get('kind') == 'run')
 
 

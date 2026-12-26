@@ -1,6 +1,9 @@
 """The sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, prefixes included; its
 token check (landing) agrees with pack's pattern on the list's rules; its reply check (strict) holds all pack holds."""
 import importlib
+import re
+import string
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,3 +51,16 @@ def test_the_token_check_agrees_with_pack(tmp_path, sessions_external, entry, te
     (tmp_path / pack.PRIVATE_NAMES).write_text(entry + chr(10), encoding='utf-8')
     assert bool(pack.private_pattern(pack._names(tmp_path)).search(text)) is hit
     assert sessions_external.holds_private(sessions_external.private_names(tmp_path), text) is hit
+
+
+def test_the_plain_look_before_the_pattern_never_misses_what_the_pattern_finds():
+    """Every character there is against every letter: one the look misses lets a private name be published."""
+    a_letter = re.compile('(?i:[a-z])')
+    matched = [character for character in map(chr, range(sys.maxunicode + 1)) if a_letter.fullmatch(character)]
+    assert len(matched) > 52  # the few outside ASCII are what this guards
+    for letter in string.ascii_lowercase:
+        name = f'~{letter}x'  # a letter after it: a character that lowers to two would pass alone
+        pattern, may = pack.private_pattern([name]), pack.may_hold([name])
+        assert [c for c in matched if pattern.search(c + 'x') and not may(c + 'x')] == []
+    assert not pack.may_hold(['~name', '!Beta', 'Gamma'])('nothing here')
+    assert pack.may_hold(['~n\u00e4me'])('nothing here')  # a name outside ASCII: always the exact pattern

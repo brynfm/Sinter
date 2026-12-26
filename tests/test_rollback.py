@@ -3,7 +3,7 @@ import json
 import os
 from datetime import datetime
 
-from helpers import World
+from helpers import World, held
 
 NOW = datetime(2026, 10, 15, 9, 30, 0)
 LATER = datetime(2026, 10, 15, 9, 31, 0)
@@ -15,10 +15,12 @@ NOTHING = 'The last change here was {what}: nothing to roll back (sinter.py unin
 
 
 def state(world) -> dict:
-    """Every file and folder under the config dir but the backups: path -> bytes (a folder: None)."""
+    """Every file and folder under the config dir but the backups and the main tool's name (the user's choice, which a
+    rollback leaves): path -> bytes (a folder: None)."""
     root = world.claude / 'sinter' / 'backup'
+    choice = world.claude / 'sinter' / 'main-tool.txt'
     return {path.relative_to(world.claude).as_posix(): path.read_bytes() if path.is_file() else None
-            for path in world.claude.rglob('*') if path != root and root not in path.parents}
+            for path in world.claude.rglob('*') if path not in (root, choice) and root not in path.parents}
 
 
 def backups(world) -> list:
@@ -349,8 +351,7 @@ def test_an_antigravity_record_is_refused(tmp_path):
     record.parent.mkdir(parents=True)
     record.write_text(json.dumps({'machine': 'home', 'harness': 'antigravity'}), encoding='utf-8')
     code, out = world.run('rollback', '--apply', now=NOW)
-    assert (code, out) == (1, 'rollback is for Claude Code only; this install is for Antigravity. Nothing was '
-                              'written.\n')
+    assert (code, out) == (1, 'rollback does not work for Antigravity yet. Nothing was written.\n')
 
 
 def test_a_damaged_record_is_put_back_by_a_rollback(tmp_path):
@@ -413,6 +414,10 @@ def test_an_install_after_a_stopped_rollback_refuses_until_it_is_finished(tmp_pa
         code, out = world.run(*args, now=LAST)
         assert (code, out) == (1, refusal), args
         assert state(world) == stopped
+    with held(monkeypatch, folder(world, LATEST) / applying.MANIFEST):  # held: no sign that nothing was stopped
+        code, out = world.run('install', '--apply', now=LAST)
+    assert code == 1 and f'{applying.MANIFEST} is there but cannot be read' in out, out
+    assert state(world) == stopped
     code, out = world.run('rollback', '--apply', now=LAST)
     assert code == 0 and out.splitlines()[-1] == 'Check: pass', out
     code, out = world.run('install', now=LAST)

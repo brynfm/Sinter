@@ -33,6 +33,8 @@ const ROLES_VERSION = 1, ROLES_MAX = 64, ROLE_MEMBERS_MAX = 128, ROLE_LABEL_MAX 
 
 
 
+
+
 const ID = /^[0-9A-Za-z][0-9A-Za-z-]*$/
 const PRIVATE = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:^|[\W_])(?:[a-z]:|\.{1,2}|~)?[\\/]\S|:\/\//i
 const SCRIPT = /^[0-9A-Za-z _.:/~-]+$/
@@ -67,6 +69,13 @@ function label(v         , fallback        )         {
   return clean && !PRIVATE.test(clean) ? clean : fallback
 }
 
+// projection.py `_count`, `_words`: undefined for a wrong type, so that the field alone is dropped.
+const count = (v         )                     => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : undefined
+const words = (v         )                            =>
+  v === null ? null : typeof v === 'string' ? label(v, '') || undefined : undefined
+const present =                   (fields   )             =>
+  Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))
+
 // projection.py's rule: a bad id drops that member or role alone; any other fault throws and drops every role.
 function member(v         )         {
   check(object(v) && id(v.member) && object(v.chat))
@@ -75,7 +84,8 @@ function member(v         )         {
   const harness = code(chat.harness)
   return { member: v.member, harness: code(v.harness), label: label(v.label, v.member), joinedAt: time(v.joinedAt),
     leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode },
-    tag: optional(v.tag, code), continue: how, ...(among(CHAT_STATES, v.state) ? { state: v.state } : {}) }
+    tag: optional(v.tag, code), continue: how, ...(among(CHAT_STATES, v.state) ? { state: v.state } : {}),
+    ...present({ chatName: words(v.chatName), standby: typeof v.standby === 'boolean' ? v.standby : undefined, ownJobs: count(v.ownJobs) }) }
 }
 
 function role(v         )           {
@@ -95,9 +105,11 @@ function role(v         )           {
     return { member: who, harness, harnessLabel: optional(h.harnessLabel, x => label(x, harness || '')),
       label: label(h.label, who || name), legacy: h.legacy }
   })()
+  const shared = Array.isArray(v.sharedWith) && v.sharedWith.length <= ROLES_MAX && v.sharedWith.every(id) ? v.sharedWith : undefined
   // a reservedFor id off the rule is dropped alone (spec D2), as projection.py
   return { role: name, revision: Number(v.revision), since: optional(v.since, time), reservedFor: reserved,
-    state: v.state, holder, members }
+    state: v.state, holder, members,
+    ...present({ openJobs: v.openJobs === null ? null : count(v.openJobs), sharedWith: shared, shownAs: words(v.shownAs) }) }
 }
 
 // Validated copy of board.roles, else undefined (the board stands). Unknown keys never survive.
@@ -145,13 +157,19 @@ const blocked = ()                     => usable(installed().script) ? undefined
 const display = (s        )         => s.replace(/\$\(/g, '＄(')
 const when = (at        )         => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 
+// The board page's words (roles.ts there): the chat's name now, else its label; the role's open jobs, '' for none or no count.
+const nameOf = (m        )         => m.chatName || m.label
+const jobsText = (r          )         => !r.openJobs ? ''
+  : r.openJobs + ' open job' + (r.openJobs === 1 ? '' : 's') + (r.sharedWith?.length ? ', shared with ' + r.sharedWith.join(' and ') : '')
+
 function summary(r          )         {
+  if (!r.holder && r.shownAs) return [r.shownAs, jobsText(r)].filter(Boolean).join(', ')
   if (r.state === 'vacant') return 'vacant'
   if (r.state === 'reserved') return r.reservedFor
     ? 'reserved for ' + (r.members.find(m => m.member === r.reservedFor)?.label || r.reservedFor) : 'reserved'
   const h = r.holder, held = h?.member ? r.members.find(m => m.member === h.member) : undefined
-  return [h && h.label + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), held && 'chat ' + held.chat.mode,
-    held?.state, r.since && 'since ' + when(r.since), r.state].filter(Boolean).join(', ')
+  return [h && (held?.chatName || h.label) + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), held && 'chat ' + held.chat.mode,
+    held?.state, r.since && 'since ' + when(r.since), r.state, jobsText(r)].filter(Boolean).join(', ')
 }
 
 // A role's state group (T3, as projection.py `_role_rank`): its holder's chat state; vacant -> its best current
@@ -171,9 +189,10 @@ function roleTree(roles                        , prompts          , reason = blo
   return [{ id: 'roles', label: 'Roles', icon: 'organization', expanded: true, description: String(roles.length),
     children: byRank(roles).map(r => ({ id: 'role-' + r.role, label: r.role, description: display(summary(r)), icon: 'person',
       children: r.members.filter(m => m.continue).flatMap(m => {
-        const at = 'role-' + r.role + ':' + m.member, chat = m.label + ' (' + m.chat.label + ')'
+        const at = 'role-' + r.role + ':' + m.member, chat = nameOf(m) + ' (' + m.chat.label + ')'
         const command           = m.continue === 'none' ? { id: at, label: display(chat), icon: 'circle-slash', description: CANNOT }
-          : { id: at, label: display('Continue in ' + chat), icon: reason ? 'circle-slash' : 'terminal', description: reason || m.chat.mode,
+          : { id: at, label: display('Continue in ' + chat), icon: reason ? 'circle-slash' : 'terminal',
+            description: (m.standby ? 'standby, ' : '') + (reason || m.chat.mode),
             ...(reason ? {} : { copy: { role: r.role, member: m.member, action: 'command' } }) }
         return prompts.includes(r.role) ? [command, { id: at + ':prompt', label: display('Prompt for ' + chat), icon: 'comment',
           description: 'paste in the chat', copy: { role: r.role, member: m.member, action: 'prompt' } }] : [command]

@@ -251,6 +251,24 @@ def test_unmark_never_removes_a_created_entry_outside_the_repo(tmp_path, monkeyp
     assert not (app / '.claude' / 'privacy.json').exists()  # the entry inside the repo still goes
 
 
+@pytest.mark.parametrize('entry', ['l/../../x/.gitignore', 'l/.gitignore'])
+def test_unmark_acts_on_the_path_it_judged(repo, tmp_path, capsys, entry):
+    # Fault: judged through the link, inside; removed as text, outside. Behind a link nothing is one mark made.
+    (repo / 'a' / 'b').mkdir(parents=True)
+    theirs = repo.parent / 'x'
+    theirs.mkdir()
+    (theirs / '.gitignore').write_bytes(b'')
+    link_folder(repo / 'a' / 'b' if '..' in entry else theirs, repo / 'l')
+    (repo / 'data').mkdir()
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    place = repo / '.claude' / 'privacy.json'
+    config = json.loads(place.read_bytes().decode('utf-8'))
+    config['created'].append(entry)
+    place.write_bytes(json.dumps(config, indent=2).encode('utf-8'))
+    code, said = privacy(capsys, 'unmark', 'data', '--apply')
+    assert code == 0 and (theirs / '.gitignore').exists() and 'outside the repo' in said, said
+
+
 def test_unmark_keeps_a_rule_another_mark_needs(repo, capsys):
     (repo / 'data').mkdir()
     assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0

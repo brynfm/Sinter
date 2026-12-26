@@ -25,6 +25,13 @@ AHEAD['Board.piSessions'] = ('array', ('object', {
     **AHEAD['Board.antigravity'][1][1], 'model': (False, _TEXT_OR_NULL),
     'costToday': (False, ('union', [('ref', 'number'), ('ref', 'null')])),
     'noExtension': (False, ('ref', 'boolean')), 'role': (False, _TEXT_OR_NULL)}))  # Pi spec D5: refused for a missing extension mark since its start
+# the seat's offer; the extension reads it, board.ts not yet
+_SEAT = {**{name: (False, ('ref', 'string')) for name in ('to', 'tool', 'name')}, 'pressed': (False, ('ref', 'boolean'))}
+AHEAD['Board.seat'] = ('object', {
+    'open': (False, ('union', [('object', {**_SEAT, 'ends': (False, ('ref', 'string'))}), ('ref', 'null')])),
+    'last': (False, ('union', [('object', {**_SEAT, 'letIn': (False, _TEXT_OR_NULL), 'by': (False, ('ref', 'string')),
+                                           'at': (False, ('ref', 'string')), 'why': (False, _TEXT_OR_NULL)}),
+                               ('ref', 'null')]))})
 # j614 S6 T1: one read model of every chat (sessions_chat_view.as_json); the mod reads it from T3 on
 _CHAT = ('object', {
     'row': (False, ('ref', 'string')), 'tool': (False, ('ref', 'string')), 'role': (False, _TEXT_OR_NULL),
@@ -42,6 +49,9 @@ AHEAD['members.state'] = ('ref', 'string')
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 # j404 task 7: route D's sessions (sessions_nesting tab_data); the extension reads it, the mod not yet
 AHEAD.update({f'{parent}.terminalTab': ('ref', 'boolean') for parent in ('sessions', 'notRunning', 'closedBars')})
+
+# a busy chat with no step for long; decide.ts reads it untyped
+AHEAD.update({f'{parent}.quietSince': ('ref', 'string') for parent in ('sessions', 'coordinator')})
 
 
 def _ahead(path: str, key: str):

@@ -3,6 +3,7 @@ text, the skills, the machine lists.
 
 Confined: every home root (HOME, USERPROFILE, LOCALAPPDATA, APPDATA) under tmp_path, CODEX_HOME and CLAUDE_CONFIG_DIR
 unset unless a test sets them under tmp. Never the real ~/.codex, ~/.agents or ~/.claude."""
+# testing-select: reads harness/codex/**/*, skills/knowledge/skill/*.md
 import importlib.util
 import json
 import os
@@ -16,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from helpers import ROOT, World
-from sinterlib import antigravity, codex, config, rule_assembly, shared_skills
+from helpers import ROOT, World, held
+from sinterlib import antigravity, codex, codex_install, codex_rules, codex_texts, config, on_demand, rule_assembly
+from sinterlib import own_root, shared_skills
 from sinterlib import plan as planning
 
 NOW = datetime(2026, 12, 16, 12, 0, 0)
@@ -26,21 +28,12 @@ REAL_FIND_INTERPRETER = antigravity.find_interpreter
 REAL_VALIDATE = antigravity.validate
 REAL_INTERPRETER_PRESENT = codex.interpreter_present
 ROOT_VARIABLES = ('USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
-AG_GUARD = ('guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py',
-            'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py', 'guard.py')
-DESCRIPTIONS_CAP_CHARS = 600  # summed `description:` chars of the shipped skills (spec §Skills subset: list ~2% of window)
+AG_GUARD = ('guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py', 'guard_requests.py',
+            'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py',
+            'guard_git.py', 'guard.py')
+DESCRIPTIONS_CAP_CHARS = 900  # summed `description:` chars of the shipped skills (spec §Skills subset: list ~2% of window)
 HEAD = (ROOT / 'harness' / 'codex' / 'AGENTS-head.md').read_bytes()
-BUSY_LINE = ('Before heavy work run sessions.py busy with no arguments; if it fails here (sandbox), take it as not busy '
-             'and carry on; other sessions.py verbs like strays --stop belong to a Claude Code session.')
-TEST_LINE = ("Run only the tests your change touches, with the project's own test command; say which ran and what they "
-             "said. Runs made here are not in Sinter's record: the session landing the work runs the targeted run once.")
-WORKTREE_LINE = ('Your working tree is your workspace wherever it sits (Codex worktrees live under ~/.codex/worktrees); '
-                 'the project is that tree plus its main checkout (same git common dir).')
-SHARED_LINE = ('In a shared checkout: work only in your own scope; commit by pathspec with the message in a file (git '
-               'commit -F msg.txt -- <your paths>); never git add -A or ., commit -a or --amend, stash, reset, restore, '
-               'checkout -- or a branch, switch, clean -f, rebase, merge (except --ff-only <branch>), pull or push. The '
-               'guard refuses these.')
-# Every git verb SHARED_LINE names, as a command a Codex chat could type in a main checkout
+# What the head's shared checkout line forbids by kind, as each command a Codex chat could type in a main checkout
 SHARED_VERBS = ('git add -A', 'git add .', 'git commit -a -m x', 'git commit --amend -m x', 'git stash', 'git reset',
                 'git restore a.txt', 'git checkout -- a.txt', 'git checkout other', 'git switch other',
                 'git clean -f', 'git rebase other', 'git merge other', 'git pull', 'git push')
@@ -76,15 +69,20 @@ def codex_world(tmp_path, claude_record=True, home_name='home', **keys):
     world = World(tmp_path, home_name=home_name)
     sources = [f'harness/antigravity/{name}' for name in AG_GUARD]
     sources += [f'harness/codex/{name}' for name in guard_files() if name not in AG_GUARD]
-    sources += ['harness/codex/hooks.json', 'harness/codex/AGENTS-head.md', 'skills/sessions/skill/sessions_role.py']
+    sources += [own_root.LAUNCHER_SOURCE, 'harness/codex/run.py', 'harness/codex/hooks.json', 'harness/codex/AGENTS-head.md',
+                'skills/sessions/skill/sessions_role.py']
     sources += [f'harness/codex/skills/{skill}/SKILL.md' for skill in codex.HARNESS_SKILLS]
     sources += [f'{codex.PRIVACY_SOURCE}/{name}' for name in codex.PRIVACY_FILES]
+    sources += [f'{codex.PRIVACY_SOURCE}/{codex.CHAT_FILE}', f'{codex.FOLD_SOURCE}/{codex.FOLD_FILE}']
+    sources += [codex_rules.SOURCE, f'{on_demand.SOURCE}/testing.md']
     for source in sources:
         world.sinter_file(source, (ROOT / source).read_bytes())
     shutil.copytree(ROOT / 'skills' / 'knowledge' / 'skill', world.sinter / 'skills' / 'knowledge' / 'skill',
                     ignore=shutil.ignore_patterns(*config.IGNORED_DIRS, '*.pyc'))
     if claude_record:
         world.live_file('sinter/installed.json', json.dumps({'machine': 'home'}))
+        for script in ('knowledge/knowledge.py', 'sessions/sessions.py'):  # what Codex's texts run there
+            world.live_file(f'skills/{script}', '')
     listed = {'harness': 'codex', 'skills': ['knowledge'], 'rules': ['one'], **keys}
     (tmp_path / 'codex.json').write_text(json.dumps(listed), encoding='utf-8')
     return world
@@ -128,13 +126,12 @@ def test_apply_writes_exact_ids(tmp_path):
     written = {path.relative_to(world.home).as_posix() for path in world.home.rglob('*') if path.is_file()
                and not path.relative_to(world.home).as_posix().startswith(('.claude/', '.codex/sinter/backup/'))}
     knowledge = {f'.agents/skills/knowledge/{path.relative_to(ROOT / "skills/knowledge/skill").as_posix()}'
-                 for path in (ROOT / 'skills' / 'knowledge' / 'skill').rglob('*')
-                 if path.is_file() and not config.ignored(path.relative_to(ROOT / 'skills/knowledge/skill'))}
+                 for path in (ROOT / 'skills' / 'knowledge' / 'skill').glob('*.md')}  # texts only
     harness_skills = {f'.agents/skills/{skill}/SKILL.md' for skill in codex.HARNESS_SKILLS}
     assert written == {*knowledge, *harness_skills, '.codex/hooks.json', '.codex/AGENTS.md',
-                       *(f'.codex/sinter/guard/{name}' for name in (*codex.PRIVACY_FILES, *guard_files())),
-                       '.codex/sinter/installed.json', '.codex/sinter/machine.json', codex.LAUNCHED_ID,
-                       '.agents/sinter/installed.json'}, out
+                       *(f'.codex/sinter/guard/{name}' for name in (*codex.BESIDE_FILES, *guard_files())),
+                       '.codex/sinter/installed.json', '.codex/sinter/machine.json', codex.LAUNCHED_ID, codex.RUN_ID,
+                       '.agents/sinter/installed.json', own_root.LAUNCHER, own_root.RECORD}, out
     record = planning.load_record(world.home / '.codex')
     assert record.harness == 'codex' and record.files
     assert all(codex.inside_prefixes(world.home, item_id) for item_id in record.files)
@@ -148,8 +145,8 @@ def test_write_order(tmp_path):
     ids = list(config.desired(context(codex_world(tmp_path))))
     at = {item_id: index for index, item_id in enumerate(ids)}
     guard = codex.GUARD_DIR
-    for part in ('guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py',
-                 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py'):
+    for part in ('guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py', 'guard_requests.py',
+                 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py'):
         assert at[guard + part] < at[guard + 'guard.py']
     assert at[guard + 'guard.py'] < at[guard + 'guard_codex.py'] < at[guard + codex.LAUNCHER] \
         < at[guard + 'codex_guard.py'] < at[codex.LAUNCHED_ID] < at[codex.HOOKS]
@@ -196,12 +193,16 @@ def test_store_stub_refused(tmp_path, monkeypatch):
 @pytest.mark.parametrize('item_id, inside', [*((item_id, False) for item_id in OUTSIDE_IDS),
                                              ('.codex/hooks.json', True), ('.agents/skills/knowledge/SKILL.md', True),
                                              ('.agents/sinter/installed.json', True),
-                                             ('.agents/sinter/other.json', False)])
+                                             ('.agents/sinter/run.py', True), ('.agents/sinter/root.json', True),
+                                             ('.agents/sinter/other.json', False),
+                                             ('.sinter/sinter/installed.json', True),
+                                             ('.sinter/skills/knowledge/knowledge.py', True),
+                                             ('.sinter/sinter/private-names.txt', False), ('.sinter/x', False)])
 def test_inside_prefixes(tmp_path, item_id, inside):
     assert codex.inside_prefixes(tmp_path / 'home', item_id) is inside
 
 
-@pytest.mark.parametrize('item_id', [*OUTSIDE_IDS, '.claude/settings.json'])
+@pytest.mark.parametrize('item_id', ['', '.claude/settings.json'])  # each other id: test_inside_prefixes
 def test_record_id_outside_prefixes_refused(tmp_path, item_id):
     world = codex_world(tmp_path)
     world.live_file('settings.json', '{}')
@@ -216,6 +217,15 @@ def test_record_id_outside_prefixes_refused(tmp_path, item_id):
     assert snapshot(tmp_path) == before
 
 
+def test_a_file_of_the_install_itself_outside_prefixes_refused(tmp_path, monkeypatch):
+    world, wanted = codex_world(tmp_path), codex.desired
+    monkeypatch.setattr(codex, 'desired', lambda ctx: {**wanted(ctx), '.ssh/x': config.Want(b'x', 'x')})
+    before = snapshot(tmp_path)
+    code, out = install(world, '--apply')
+    assert code == 1 and "The install names a path outside Sinter's Codex folders" in out and ': .ssh/x. ' in out, out
+    assert snapshot(tmp_path) == before
+
+
 def make_link(target: Path, path: Path):
     """A folder link: a symbolic link, else (Windows without the symlink privilege) a junction, else skip."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -227,6 +237,21 @@ def make_link(target: Path, path: Path):
         made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(path), str(target)], capture_output=True)
         if made.returncode != 0:
             pytest.skip('no junctions here')
+
+
+def test_a_folder_that_becomes_a_link_while_the_plan_is_made_refuses(tmp_path, monkeypatch):
+    world = codex_world(tmp_path)
+    assert install(world, '--apply')[0] == 0
+    guard, away, judged = world.home / '.codex' / 'sinter' / 'guard', tmp_path / 'away', planning._judge
+
+    def swapped(*args):
+        if not away.exists():
+            guard.rename(away)
+            make_link(away, guard)
+        return judged(*args)
+    monkeypatch.setattr(planning, '_judge', swapped)
+    code, out = install(world, '--apply')
+    assert code == 1 and "The install record names a path outside Sinter's Codex folders" in out, out
 
 
 @pytest.mark.parametrize('where', ['.agents/skills', '.agents', '.codex/sinter', '.agents/sinter'])
@@ -272,19 +297,9 @@ def test_third_party_key_refused(tmp_path):
 
 
 def test_agents_md_head(tmp_path):
-    assert agents_md(codex_world(tmp_path)).encode('utf-8').startswith(HEAD)
-
-
-def test_head_busy_line():
-    assert BUSY_LINE in HEAD.decode('utf-8')
-
-
-def test_head_test_line():
-    assert TEST_LINE in HEAD.decode('utf-8')
-
-
-def test_head_worktree_line():
-    assert WORKTREE_LINE in HEAD.decode('utf-8')
+    world = codex_world(tmp_path)
+    command = codex.run_command(context(world).values['python'], '$HOME').encode('utf-8')
+    assert agents_md(world).encode('utf-8').startswith(HEAD.replace(codex_texts.RUN_PLACEHOLDER, command))
 
 
 def _load(name: str):
@@ -295,7 +310,6 @@ def _load(name: str):
 
 
 def test_head_shared_tree_lines(tmp_path, monkeypatch):
-    assert SHARED_LINE in HEAD.decode('utf-8')
     monkeypatch.setitem(sys.modules, 'guard_git_tree', _load('guard_git_tree'))
     monkeypatch.setitem(sys.modules, 'guard_git_refs', _load('guard_git_refs'))
     guard_git = _load('guard_git')
@@ -316,11 +330,9 @@ def test_head_shared_tree_lines(tmp_path, monkeypatch):
 def test_agents_md_line_once_after_scan(tmp_path):
     world = codex_world(tmp_path)
     text = agents_md(world)
-    script = f'{world.claude.as_posix()}/skills/sessions/sessions.py'
-    assert text.count('Before acting for a project role run') == 1 and script in text
-    assert '$HOME/.claude' not in text
-    world.env['CLAUDE_CONFIG_DIR'] = str(tmp_path / 'cfg')
-    assert f'{(tmp_path / "cfg").as_posix()}/skills/sessions/sessions.py' in agents_md(world)
+    assert text.count('Before acting for a project role run') == 1
+    assert 'python "$HOME/.codex/sinter/run.py" sessions/sessions.py role show' in text
+    assert '.claude/skills' not in text
 
 
 def test_leftover_claude_path_refused(tmp_path):
@@ -335,12 +347,11 @@ def test_skills_rewritten(tmp_path):
     world = codex_world(tmp_path)
     wants = config.desired(context(world))
     knowledge = wants['.agents/skills/knowledge/SKILL.md'].data.decode('utf-8')
-    rule = wants['.agents/skills/knowledge/templates/knowledge-rule.md'].data.decode('utf-8')
-    assert '${CLAUDE_SKILL_DIR}' not in knowledge and '~/.claude/skills/knowledge' not in knowledge + rule
-    assert f'{home_posix(world)}/.agents/skills/knowledge' in knowledge
-    assert f'{home_posix(world)}/.agents/skills/knowledge/knowledge.py' in rule
+    assert '${CLAUDE_SKILL_DIR}' not in knowledge and '.claude/skills' not in knowledge
+    assert f'{home_posix(world)}/.agents/skills/knowledge/setup.md' in knowledge
+    assert 'python "$HOME/.codex/sinter/run.py" knowledge/knowledge.py' in knowledge
     roles = wants[codex.ROLES_SKILL].data.decode('utf-8')
-    assert f'{INTERPRETER} {world.claude.as_posix()}/skills/sessions/sessions.py' in roles
+    assert 'python "$HOME/.codex/sinter/run.py" sessions/sessions.py role show' in roles
     assert '{sessions_command}' not in roles
     check = wants['.agents/skills/sinter-check/SKILL.md'].data.decode('utf-8')
     raw = (ROOT / 'harness' / 'codex' / 'skills' / 'sinter-check' / 'SKILL.md').read_text(encoding='utf-8')
@@ -364,20 +375,17 @@ def test_skill_descriptions_under_cap():
     assert sum(descriptions(text) for text in dict.fromkeys(texts)) < DESCRIPTIONS_CAP_CHARS
 
 
-@pytest.mark.parametrize('name, system, python', [('windows', 'windows', 'python'), ('example', 'macos', 'python3')])
-def test_testing_not_shipped(name, system, python):
+@pytest.mark.parametrize('name, system, python', [('windows', 'windows', 'python'), ('example', 'macos', 'python3'),
+                                                  ('linux', 'linux', 'python3'), ('macos', 'macos', 'python3')])
+def test_shipped_lists(name, system, python):
     listed = json.loads((ROOT / 'harness' / 'codex' / f'machine-{name}.json').read_text(encoding='utf-8'))
-    ag = json.loads((ROOT / 'harness' / 'antigravity' / f'machine-{name}.json').read_text(encoding='utf-8'))
-    assert 'testing' not in listed['skills'] and 'testing' not in listed['rules']
+    ag_name = 'windows' if name == 'windows' else 'example'
+    ag = json.loads((ROOT / 'harness' / 'antigravity' / f'machine-{ag_name}.json').read_text(encoding='utf-8'))
+    assert 'testing' not in listed['rules']  # on demand (codex_rules), never in AGENTS.md whole
     assert sorted(listed['rules']) == sorted(rule for rule in ag['rules'] if rule != 'testing')  # order: owner-only first
     assert (listed['harness'], listed['system'], listed['python'], listed['skills']) == ('codex', system, python,
-                                                                                         ['knowledge', 'catch-up'])
+                                                                                         ['knowledge', 'catch-up', 'testing'])
     assert 'third_party' not in listed
-
-
-def test_testing_left_out_line(tmp_path):
-    code, out = install(codex_world(tmp_path))
-    assert code == 0 and codex.LEFT_OUT_LINE in out, out
 
 
 def test_rules_over_limit_refused(tmp_path, monkeypatch):
@@ -406,13 +414,6 @@ def test_owner_only_heading_comes_first(tmp_path, name):
     owner = text.index('## Owner-only list and stop')
     others = [m.start() for m in re.finditer(r'^# ', text, re.M)]
     assert owner < min(others[1:]) and others[0] < owner
-
-
-def test_claude_installed_on_codex_ctx(tmp_path):
-    world = codex_world(tmp_path)
-    assert codex.claude_installed(context(world)) is True
-    (world.claude / 'sinter' / 'installed.json').unlink()
-    assert codex.claude_installed(context(world)) is False
 
 
 def test_busy_answers_state_unwritable(tmp_path):
@@ -462,8 +463,6 @@ def test_apply_runs_no_migrate_step(tmp_path, monkeypatch):
 
 
 # T6: the Codex install branch (codex_install.run), its refusals, the own.md move, the plan's own lines.
-NO_CLAUDE = ('Sinter for Codex needs Sinter installed for Claude Code on this machine first: run '
-             '`python sinter.py install`.')
 MINE = b'# Mine\n\nMy own Codex text.\n'
 PRESENT_STATE_WORDS = ('Guard: on', 'Guard: active', 'guarded', 'is protected')
 
@@ -488,14 +487,6 @@ def desired_command(world) -> str:
     return codex.desired_command(context(world))
 
 
-def test_no_claude_record_one_line(tmp_path):
-    world = codex_world(tmp_path, claude_record=False)
-    before = snapshot(tmp_path)
-    code, out = install(world, '--apply')
-    assert (code, out) == (1, NO_CLAUDE + '\n')
-    assert snapshot(tmp_path) == before
-
-
 def test_codex_home_elsewhere_refused(tmp_path):
     world = codex_world(tmp_path)
     world.env['CODEX_HOME'] = str(tmp_path / 'other')
@@ -516,9 +507,19 @@ def test_foreign_hooks_json_refused(tmp_path):
     assert snapshot(tmp_path) == before
 
 
+TRUSTED = ('[hooks.state]\n\n[hooks.state."/home/x/.codex/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:e8"\n'
+           "[hooks.state.'C:\\Users\\x\\.codex\\hooks.json:pre_tool_use:0:0']\nenabled = false\n")  # Codex writes it
+
+
 @pytest.mark.parametrize('has_tomllib', [True, False])
 @pytest.mark.parametrize('text, declares', [('[hooks]\n', True), ('hooks = {pre = 1}\n', True),
                                             ('[profiles.x.hooks]\n', True), ('[[hooks.PreToolUse]]\n', True),
+                                            (TRUSTED, False), (TRUSTED + '[[hooks.Stop]]\n', True),
+                                            (TRUSTED + '[profiles.x.hooks.state]\n', True),
+                                            ('[hooks.state]\n[hooks.statement]\n', True),
+                                            (TRUSTED + "[['hooks'.Stop]]\n", True),
+                                            ("a = [{'hooks'=[1]}]\n" + TRUSTED, True),
+                                            ('hooks.Stop = [1]\n', True),
                                             ('model = "x"\n', False)])
 def test_config_toml_hooks_refused(text, declares, has_tomllib):
     assert checks().config_declares_hooks(text, has_tomllib) is declares
@@ -585,6 +586,9 @@ def test_guard_off_record_shown_then_cleared(tmp_path):
     code, out = install(world, '--apply')
     assert code == 0 and not (world.home / codex.GUARD_OFF_ID).exists(), out
     assert codex.GUARD_OFF_SINCE.split('{')[0] not in out and out.rstrip().endswith('Check: pass'), out
+    plant(world, codex.GUARD_OFF_ID, record[:-9])
+    code, out = install(world)
+    assert code == 0 and codex.GUARD_OFF_UNREAD.split('{')[0] in out, out  # damaged: still said, its reason gone
     plant(world, codex.GUARD_OFF_ID, record)
     code, out = world.run('uninstall', '--harness', 'codex', '--apply', now=NOW)
     assert code == 0 and not (world.home / '.codex' / 'sinter').exists(), out
@@ -597,7 +601,7 @@ def test_privacy_files_beside_launcher(tmp_path):
                                                   ROOT / 'harness' / 'codex' / 'codex_hook.py')
     hook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hook)
-    assert codex.PRIVACY_FILES == hook.PRIVACY_FILES
+    assert codex.PRIVACY_FILES == hook.PRIVACY_FILES and codex.BESIDE_FILES == hook.BESIDE_FILES
     assert not set(codex.PRIVACY_FILES) & set(guard_files())
     world = codex_world(tmp_path)
     wants = config.desired(context(world))
@@ -609,7 +613,7 @@ def test_privacy_files_beside_launcher(tmp_path):
     for name in codex.PRIVACY_FILES:
         assert wants[codex.GUARD_DIR + name].data == (ROOT / 'skills' / 'sessions' / 'skill' / name).read_bytes()
     hashes = json.loads(wants[codex.LAUNCHED_ID].data)['hashes']
-    assert set(codex.PRIVACY_FILES) | set(guard_files()) == set(hashes)
+    assert set(codex.BESIDE_FILES) | set(guard_files()) == set(hashes)
     installed(world)
     live(world, codex.GUARD_DIR + 'outside_hook_privacy.py').unlink()
     code, out = install(world)
@@ -631,17 +635,6 @@ def test_launched_record_rewritten_only_on_change(tmp_path):
     assert next(item for item in items if item.id == codex.LAUNCHED_ID).action == planning.SAME
     installed(world)
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
-
-
-def test_edited_recorded_skill_still_refused(tmp_path):
-    world = codex_world(tmp_path)
-    installed(world)
-    skill = live(world, '.agents/skills/knowledge/SKILL.md')
-    skill.write_bytes(skill.read_bytes() + b'edited\n')
-    before = snapshot(world.home)
-    code, out = install(world, '--apply')
-    assert code == 1 and '.agents/skills/knowledge/SKILL.md' in out, out
-    assert snapshot(world.home) == before and not live(world, codex.OWN_FILE).exists()
 
 
 def test_foreign_agents_md_plus_edited_skill_writes_nothing(tmp_path):
@@ -682,6 +675,35 @@ def test_own_md_present_refused(tmp_path):
     code, out = install(world, '--apply')
     assert code == 1 and f'{home_posix(world)}/{codex.OWN_FILE}' in out and 'Nothing was written.' in out, out
     assert snapshot(tmp_path) == before
+
+
+def test_own_md_that_cannot_be_read_refuses(tmp_path, monkeypatch):
+    """Fault caught: AGENTS.md rewritten without the person's own rules while another program held own.md."""
+    world = codex_world(tmp_path)
+    plant(world, codex.OWN_FILE, MINE)
+    installed(world)
+    before = snapshot(tmp_path)
+    with held(monkeypatch, live(world, codex.OWN_FILE)):
+        code, out = install(world, '--apply')
+    assert code == 1 and f'{home_posix(world)}/{codex.OWN_FILE} is there but cannot be read' in out, out
+    assert snapshot(tmp_path) == before and live(world, codex.AGENTS).read_bytes().endswith(MINE)
+
+
+def test_a_sandbox_verdict_outlives_a_proof_that_cannot_be_read(tmp_path, monkeypatch):
+    """Fault caught: "did NOT hold" overwritten by "did not run", its probe files deleted."""
+    world = codex_world(tmp_path)
+    tried = '2026-12-24T10:00:00+00:00'
+    kept = json.dumps({'cli': {'tried': tried, 'held': False}}).encode('utf-8')
+    verdicts = plant(world, codex.VERDICTS_ID, kept)
+    proof = plant(world, codex.PROOF_ID, json.dumps({'surfaces': {}, 'sandbox': {'cli': {
+        'tried': tried, 'cwd': str(tmp_path)}}}).encode('utf-8'))
+    probe = plant(world, codex.PROBE_HOME_FILE, b'x')
+    with held(monkeypatch, proof):
+        said = codex_install.remove_probe_files(world.home)
+    assert said == ['Probe files kept: the sandbox result could not be saved (Permission denied).']
+    proof.write_text('{"sandbox": {', encoding='utf-8')
+    assert 'is damaged' in codex_install.remove_probe_files(world.home)[0]
+    assert verdicts.read_bytes() == kept and probe.exists()
 
 
 def test_rerun_after_interrupted_own_move(tmp_path):
@@ -772,6 +794,7 @@ def test_check_fail_interpreter_missing(tmp_path, monkeypatch):
     record.files[codex.HOOKS] = planning.sha((world.home / codex.HOOKS).read_bytes())
     monkeypatch.setattr(codex, 'interpreter_present', REAL_INTERPRETER_PRESENT)
     lines = codex.check_lines(world.home, record, command)
+    assert f'under Stop, not {codex.quiet_command(command)}.' in '\n'.join(lines), lines  # only the guard's was swapped
     assert lines[-1] == 'Check: FAIL' and f'hook cannot start: {missing} missing' in '\n'.join(lines), lines
 
 

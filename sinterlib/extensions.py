@@ -58,6 +58,7 @@ TMP_CODE_SERVER = TMP_CODE_SERVER_ROOT + '/bin/code-server'
 LOOK_ELSEWHERE = ("This is a remote host (VS Code Remote): JetBrains Mono, the chat's font, goes on the computer whose "
                   'VS Code window you look at. There, in its Sinter clone: python mods/sinter-extension/install.py, then '
                   'Developer: Reload Window.')
+SKIP_NEEDS_FULL = '--skip-editor-extensions requires a full Claude Code installation.'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 _OWN_UID = object()  # safe_tmp_binary's default: this process's uid, None where there is none (Windows)
 

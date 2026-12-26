@@ -5,6 +5,7 @@
 import type { FSWatcher, Stats } from 'node:fs'
 import type { DashboardData } from '../coordinator/hooks/board'
 import type { BoardApi } from './board'
+import type { OffersApi } from './offers'
 import type { OpenRequestsApi } from './openrequests'
 import type { AtomicApi } from './atomic'
 import type { RouteApi } from './route'
@@ -17,11 +18,12 @@ const crypto: typeof import('node:crypto') = require('node:crypto')
 const path: typeof import('node:path') = require('node:path')
 const {
   parseData, freshNotices, noticeMessage, notifies, sessionOf, tabNames, closeAllowed, terminalAsk, droppedAsk,
-  sameFolder, focusAsk,
+  sameFolder, focusAsk, REOPEN_LOCKS,
 }: BoardApi = require('./board.js')
 const { writeAtomic }: AtomicApi = require('./atomic.js')
 const { SESSION_ID, claudeTabs }: RouteApi = require('./route.js')
 const { REOPEN_CLAIMED }: ReopenApi = require('./reopen.js')
+const { isOwnFolder }: import('./ownfolder.ts').OwnFolderApi = require('./ownfolder.js')
 type OpenedTerminals = InstanceType<OpenRequestsApi['OpenRequests']>
 
 type Listener = (now: Stats, before: Stats) => void
@@ -34,10 +36,13 @@ const REOPEN_ASK = 'reopen.json' // beside board-data.js: the coordinator asks a
 // j169: names from sessions_base (CLOSE_FILE, CLOSE_CLAIMED_FILE), beside board-data.js.
 const CLOSE_ASK = 'close.json' // {id, at}: sessions.py close-ask asks a coordinator-opened idle session's tab closed
 const CLOSE_CLAIMED = 'close.claimed.json' // the close ask, renamed by the window that took it
+const OFFERS_NUDGE = 'offers.stamp' // sessions.py offer rewrites it (NUDGE_FILE): a session waits for the user's Start
 const FOCUS_ASK = 'focus.json' // {id, folder, at} (j348): Open on a session another window holds; FocusAsks takes it
 const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the window that took it, read back, removed
 const FOCUS_CLAIM_DEFER_MS = 1000 // j348 F3: a window without the session's tab waits this long, so one with it wins
 const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner; not gone) is tried once more after this
+const TAKEN = /^taken-[0-9a-f]{32}$/ // in REOPEN_LOCKS: one reopen ask as one window took it
+const TAKEN_KEEP_MS = 10 * 60_000 // far past an ask's 30 s: no window can still hold that ask
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
 // A close claim holds its `.close-<uuid>.tmp` for milliseconds; one older was left by a window stopped mid-claim.
 const CLOSE_TEMP_HOLD_MS = 10_000
@@ -141,6 +146,20 @@ class Notices extends BoardFile {
   }
 }
 
+// Offered sessions (offers.ts): the nudge only says look; what it holds is never read. No nudge file: none ever offered.
+class OfferNudge extends BoardFile {
+  declare offers: InstanceType<OffersApi['Offers']>
+
+  constructor(locate: () => string | null, offers: InstanceType<OffersApi['Offers']>) {
+    super(locate, OFFERS_NUDGE, true)
+    this.offers = offers
+  }
+
+  check(): void {
+    if (this.file && fs.existsSync(this.file)) void this.offers.look(path.dirname(this.file))
+  }
+}
+
 // An ask the mod writes beside the board's data, {id, at}: of two windows on one board only the one whose claim
 // succeeds acts on it. A stale ask is claimed and dropped; one caught mid-write is left for its next change.
 abstract class BoardAsk extends BoardFile {
@@ -221,22 +240,61 @@ class TerminalAsks extends BoardAsk {
 }
 
 // The coordinator's reopen (j161): the window that renames reopen.json to reopen.claimed.json reopens the session as
-// the Reopen click does, same checks. The rename replaces an earlier claimed file; it fails only when the ask is gone,
-// taken by another window. The claimed file stays, opened or refused: Python counts it as the session's held place
+// the Reopen click does, same checks. The rename replaces an earlier claimed file. On Windows it can succeed in two
+// windows at the same moment (each holds the file open before either moves it), so a mark made by exclusive create
+// decides first. The claimed file stays, opened or refused: Python counts it as the session's held place
 // until it registers or the wait lapses, and the mod counts a refused one as a failed attempt.
 class ReopenAsks extends BoardAsk {
   constructor(locate: () => string | null, board: BoardView) {
     super(locate, REOPEN_ASK, board)
   }
 
-  claim(file: string): boolean {
+  claim(file: string, text: string): boolean {
     if (this.locate() !== path.dirname(file)) return false
+    const mark = this.mark(file, text)
+    if (mark === null) return false
     try {
       fs.renameSync(file, path.join(path.dirname(file), REOPEN_CLAIMED))
       return true
     } catch {
+      if (mark) fs.rmSync(mark, { force: true })
       return false
     }
+  }
+
+  // The mark of this ask, by its text and the file's time: its path once made here, null when another window made it or
+  // the ask is gone, '' when none can be made (the rename alone decides then).
+  mark(file: string, text: string): string | null {
+    const marks = path.join(path.dirname(file), REOPEN_LOCKS)
+    let written: number
+    try {
+      written = fs.statSync(file).mtimeMs
+    } catch {
+      return null
+    }
+    if (!isOwnFolder(marks)) return ''
+    const mark = path.join(marks, `taken-${crypto.createHash('sha256').update(`${written} ${text}`).digest('hex').slice(0, 32)}`)
+    try {
+      fs.mkdirSync(marks, { recursive: true })
+    } catch {
+      // The create below says: a file in the folder's place answers EEXIST here, which is no other window's mark.
+    }
+    try {
+      fs.writeFileSync(mark, '', { flag: 'wx' })
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EEXIST' ? null : ''
+    }
+    this.sweep(marks)
+    return mark
+  }
+
+  sweep(marks: string): void {
+    try {
+      for (const name of fs.readdirSync(marks)) {
+        const old = path.join(marks, name)
+        if (TAKEN.test(name) && Date.now() - fs.lstatSync(old).mtimeMs > TAKEN_KEEP_MS) fs.unlinkSync(old)
+      }
+    } catch { /* another window swept it first: the next ask looks again */ }
   }
 
   act(id: string, data: DashboardData, folder: string, text: string): void {
@@ -540,7 +598,7 @@ class FocusAsks extends BoardAsk {
   }
 }
 
-const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, CLOSE_TEMP_HOLD_MS, CLOSE_TEMP_MAX_BYTES, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
+const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, CLOSE_TEMP_HOLD_MS, CLOSE_TEMP_MAX_BYTES, Notices, OfferNudge, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
 module.exports = api
 export type AsksApi = typeof api
 export type { Listener }

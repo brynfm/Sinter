@@ -29,6 +29,7 @@ from pathlib import Path, PurePosixPath
 
 import knowledge_budget as budget
 from knowledge_budget import Item, Limits, Verdict, read_group
+from knowledge_links import leads_to_network
 from knowledge_budget_place import Location, antigravity_data_dir, config_root, has_control, locate, project_key, \
     read_small, record_key, state_dir
 
@@ -223,8 +224,9 @@ def read_entry(top: Path, now: datetime, env: Mapping[str, str], *, max_days: in
         days = budget.CACHE_MAX_DAYS if max_days is None else max_days
         if age < timedelta(0) or age >= timedelta(days=days):
             return None
-        kept = tuple(item for item in items
-                     if all(os.path.lexists(top.joinpath(*path.split('/'))) for path in item.rule_files))
+        named = {path: top.joinpath(*path.split('/')) for item in items for path in item.rule_files}
+        gone = {path for path, place in named.items() if leads_to_network(place, top) or not os.path.lexists(place)}
+        kept = tuple(item for item in items if gone.isdisjoint(item.rule_files))
         return CacheEntry(written.astimezone(timezone.utc), kept)
     except Exception:  # an entry is a convenience: any surprise reads as none
         return None

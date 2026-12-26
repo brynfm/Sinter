@@ -17,11 +17,11 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from sessions_base import config_root, NO_WINDOW
+from program_lookup import find_program, windows_system
+from sessions_base import config_root, NO_WINDOW, read_settings
 from sessions_busy_top import Table, snapshot, top, top_line
 from sessions_own_load import own_limit, OwnLoad
-from sessions_setup import read_settings
-from sessions_strays import Stray, machine_lines, machine_state, stray_json, stray_lines
+from sessions_strays import Stray, machine_lines, machine_state, stray_lines
 
 MACHINE_BUSY = 75  # EX_TEMPFAIL: try again later, as a project's own gate pause answers
 # Percent in use at which the machine counts as loaded. Memory: ~90% is usual with many sessions open (measured
@@ -36,6 +36,7 @@ LOW_DISK_SHARE = 0.10
 LOAD_NAMES = {'cpu': 'CPU', 'memory': 'memory', 'gpu': 'GPU'}
 SAMPLE_SECONDS = 0.5  # CPU use is measured over this long
 NAMES_CUT = sys.platform.startswith('linux')  # `ps -o comm=` there cuts a name at COMM_CHARS (review C-F19)
+LATE_LIST = 'an unknown program (the process list did not come in time)'  # in `running`, which the test runner holds on
 COMM_CHARS = 15  # Linux TASK_COMM_LEN 16, less the closing NUL
 
 
@@ -52,12 +53,17 @@ def heavy_programs(env: Mapping[str, str]) -> list[tuple[str, bool]]:
 
 
 def running_programs() -> list[str] | None:
-    """Every running process's name, without `.exe`; None when the list cannot be read."""
+    """Every running process's name, without `.exe`; None when the list cannot be read; subprocess.TimeoutExpired when it
+    came too late. Windows: tasklist (seconds on a loaded machine) only when the system call fails."""
     windows = sys.platform == 'win32'
-    command = ['tasklist', '/FO', 'CSV', '/NH'] if windows else ['ps', '-A', '-o', 'comm=']
+    if windows and (table := snapshot()):
+        return [each.name for each in table.values()]
+    command = [os.path.join(windows_system(), 'tasklist.exe'), '/FO', 'CSV', '/NH'] if windows else ['ps', '-A', '-o', 'comm=']
     try:
         ran = subprocess.run(command, capture_output=True, text=True, timeout=15,
                              creationflags=NO_WINDOW if windows else 0)
+    except subprocess.TimeoutExpired:
+        raise
     except (OSError, subprocess.SubprocessError):
         return None
     if ran.returncode != 0:
@@ -157,7 +163,7 @@ def darwin_load(run: Callable[..., subprocess.CompletedProcess] = subprocess.run
 
 def _gpu_load() -> float | None:
     """The busiest NVIDIA GPU's use in percent, from nvidia-smi; None without one."""
-    tool = shutil.which('nvidia-smi')
+    tool = find_program('nvidia-smi')
     if tool is None:
         return None
     try:
@@ -201,7 +207,7 @@ def _memory_rows(run: Callable[..., Any] | None,
 
 
 def free_vram_gb(run: Callable[..., Any] | None = subprocess.run,
-                 which: Callable[[str], str | None] = shutil.which) -> float | None:
+                 which: Callable[[str], str | None] = find_program) -> float | None:
     """Free video memory in GiB of the NVIDIA GPU with most free (nvidia-smi memory.total - memory.used, MiB); None
     without nvidia-smi or when it answers nothing readable. `run` and `which` are test seams."""
     rows = _memory_rows(run, which)
@@ -210,7 +216,7 @@ def free_vram_gb(run: Callable[..., Any] | None = subprocess.run,
 
 
 def gpu_cards(run: Callable[..., Any] | None = subprocess.run,
-              which: Callable[[str], str | None] = shutil.which) -> list[tuple[float, float]] | None:
+              which: Callable[[str], str | None] = find_program) -> list[tuple[float, float]] | None:
     """(total GiB, used GiB) of each NVIDIA card, from free_vram_gb's query (j374 fit); [] when it lists none. None
     without nvidia-smi, when it fails, or when any card's row cannot be read: a fit must see every card."""
     rows = _memory_rows(run, which)
@@ -303,11 +309,11 @@ def memory_headroom(platform: str | None = None,
     return None, None
 
 
-def machine_load() -> dict[str, float | None]:
-    """CPU, memory and GPU percent in use; None for one this platform cannot read."""
+def machine_load(gpu: bool = True) -> dict[str, float | None]:
+    """CPU, memory and GPU percent in use; None: unreadable here, or not asked for."""
     cpu, memory = _windows_load() if sys.platform == 'win32' else darwin_load() if sys.platform == 'darwin' else (
         _linux_load() if Path('/proc/stat').exists() else (None, None))
-    return {'cpu': cpu, 'memory': memory, 'gpu': _gpu_load()}
+    return {'cpu': cpu, 'memory': memory, 'gpu': _gpu_load() if gpu else None}
 
 
 def _temp_folder() -> Path:
@@ -348,9 +354,12 @@ def _measure(env: Mapping[str, str], processes: Callable[[], list[str] | None],
              load: Callable[[], dict[str, float | None]]) -> tuple[list[str], dict[str, float | None], list[str]]:
     """(heavy programs running, load measured, reasons busy). Reads no process list when no heavy program is named."""
     wanted = heavy_programs(env)
-    names = (processes() or []) if wanted else []
-    running = list(dict.fromkeys(name for name in names if any(_is_heavy(name.lower(), want, prefix)
-                                                                for want, prefix in wanted)))
+    try:
+        names = (processes() or []) if wanted else []
+        running = list(dict.fromkeys(name for name in names if any(_is_heavy(name.lower(), want, prefix)
+                                                                    for want, prefix in wanted)))
+    except subprocess.TimeoutExpired:
+        running = [LATE_LIST]
     measured = load()
     reasons = [f'{name} runs' for name in running] + [
         f'{LOAD_NAMES[key]} at {measured[key]:g}%' for key in BUSY_AT
@@ -366,7 +375,7 @@ def busy_reasons(env: Mapping[str, str], processes: Callable[[], list[str] | Non
 
 def run_busy(env: Mapping[str, str], as_json: bool = False, ignore_disk: bool = False,
              processes: Callable[[], list[str] | None] = running_programs,
-             load: Callable[[], dict[str, float | None]] = machine_load,
+             load: Callable[[], dict[str, float | None]] | None = None,
              machine: Callable[[], tuple[list[Stray], int | None]] = machine_state,
              processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic,
              headroom: Callable[[], tuple[float | None, float | None]] | None = None,
@@ -374,13 +383,14 @@ def run_busy(env: Mapping[str, str], as_json: bool = False, ignore_disk: bool = 
              own: Callable[[], OwnLoad | None] | None = None) -> int:
     """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
     program runs, memory is at its limit or a disk is low (disk_rows; CPU and GPU load never hold work). Names tool calls still running long (sessions_strays); those
-    never make it busy: a wrong guess there would hold every session's work until someone stopped it. --ignore-disk:
+    never make it busy: a wrong guess there would hold every session's work until someone stopped it; --json leaves
+    them out, and the GPU's load: no reader there, and each costs a program start. --ignore-disk:
     for a step that writes little (reopening a chat), low disk never holds it. --json adds
     free memory in GiB and the limits (`busy_at`): the test runner decides from them, never from `busy`.
     `own` (plain busy only, never --json): the calling session's own-tree verdict (sessions_own_load); over its limit
     -> MACHINE_BUSY and the held line after the machine's lines."""
     before, started = processes_top(), clock()
-    running, measured, reasons = _measure(env, processes, load)
+    running, measured, reasons = _measure(env, processes, load or (lambda: machine_load(gpu=not as_json)))
     reasons = [reason for reason in reasons if not reason.startswith(('CPU at', 'GPU at'))]  # load never holds work
     space = [] if ignore_disk else (disks or disk_rows)(env)  # read at call time: the tests' conftest stub applies
     low = [row for row in space if row['low']]
@@ -390,14 +400,14 @@ def run_busy(env: Mapping[str, str], as_json: bool = False, ignore_disk: bool = 
     using: list[dict[str, Any]] = []
     if full:  # before machine(): its own queries must not count
         using = top(before, processes_top(), clock() - started, os.cpu_count() or 1, full[0])
-    long_running, handles = machine()
     if as_json:
         avail, commit = (headroom or memory_headroom)()  # read at call time: the tests' conftest stub applies
         print(json.dumps({'busy': bool(reasons), 'running': running, **{key: measured.get(key) for key in BUSY_AT},
-                          'reasons': reasons, 'top': using, 'strays': stray_json(long_running), 'handles': handles,
+                          'reasons': reasons, 'top': using,
                           'avail_gib': avail, 'commit_avail_gib': commit, 'busy_at': BUSY_AT,
                           'disks': space}))
         return MACHINE_BUSY if reasons else 0
+    long_running, handles = machine()
     if reasons:
         print(f'Busy: {", ".join(reasons)}. Hold costly work (a full build, a whole test suite, a render, a large '
               'download): do lighter work, tell the user once.')

@@ -9,6 +9,7 @@ from sinterlib.config import Refusal
 
 SHOWN_NAME = 120  # characters of a name in a message: a name can be a whole sentence
 RESERVED = re.compile(r'(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3]) *(?:\..*)?', re.IGNORECASE)
+SHORT_NAME = re.compile(r'[^.]{1,7}~[0-9]+(?:\.[^.]{1,3})?')  # Windows' second name for a longer one: FRONTE~1 = frontend-design
 GIT_FOLDER = re.compile(r'\.git[ .]*|git~[0-9]+', re.IGNORECASE)  # unpacked, it would be a repository with hooks
 NOT_ON_WINDOWS = frozenset('\\:<>"|?*')
 LONGEST_PART = 255  # bytes, what Linux takes
@@ -58,6 +59,8 @@ def _fault(name: str) -> str:
             return 'a name Windows reserves'
         if GIT_FOLDER.fullmatch(part):
             return 'a git folder'
+        if SHORT_NAME.fullmatch(part):
+            return 'a short name Windows may hold for another'
         if len(part.encode('utf-8', 'surrogatepass')) > LONGEST_PART:
             return 'a name too long to unpack'
     return ''
@@ -67,8 +70,13 @@ def _unsafe(name: str, fault: str) -> Refusal:
     return Refusal(f'unsafe file name: {fault}: {shown(name)[:SHOWN_NAME]}')
 
 
+def _on_disk(name: str) -> str:
+    """The name as a disk that ignores case compares it."""
+    return unicodedata.normalize('NFC', name).casefold()
+
+
 def refuse_unsafe(files: Iterable[str], folders: Iterable[str] = ()) -> None:
-    """Refusal for a name that would leave its folder, break an install or land on another file's."""
+    """Refusal for a name that would leave its folder, break an install, or land on another file's or in another folder."""
     met: set[str] = set()
     parents: dict[str, str] = {}
     for name in folders:
@@ -77,14 +85,18 @@ def refuse_unsafe(files: Iterable[str], folders: Iterable[str] = ()) -> None:
     for name in files:
         if fault := _fault(name):
             raise _unsafe(name, fault)
-        same = unicodedata.normalize('NFC', name).casefold()
+        same = _on_disk(name)
         if same in met:
             raise _unsafe(name, 'two names equal but for case')
         met.add(same)
-        while '/' in same:
-            same = same.rpartition('/')[0]
-            if same in parents:
+        folder = name
+        while '/' in folder:
+            folder = folder.rpartition('/')[0]
+            met_as = parents.get(_on_disk(folder))
+            if met_as not in (None, folder):
+                raise _unsafe(name, 'two folders equal but for case')
+            if met_as:
                 break
-            parents[same] = name
+            parents[_on_disk(folder)] = folder
     for same in met & parents.keys():
         raise _unsafe(parents[same], 'a file and a folder of one name')

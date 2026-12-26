@@ -17,21 +17,32 @@ import sessions
 import sessions_coordination
 import sessions_files
 import sessions_publish
+import sessions_notes_store as notes_store
 import sessions_role as role
 import sessions_role_seat as seat_mod
 import sessions_role_lines as lines
 import sessions_role_store as roles
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file, \
-    use_home, write_record
+import sessions_role_work as work
+import sessions_store as store
+import sessions_workload as workload
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory, me, \
+    project, put_file, use_home, write_record
 from sessions_agreement import _script_path
+from sessions_agreement import Space
 from sessions_base import DATABASE, process_state
 from sessions_directory import find_caller
+from test_board_json import bar, board_json as board_of, closed_entry, own_job
+from test_go import folder_of, go, REPO_TAIL, workspace
+from test_plan_advance import _closed_ui_setting, advance
 from test_role_claim import folder  # noqa: F401 - the claim fixture: walk, console and holder_gone confined
 from test_role_commands import CLAUDE_WALK, run, seat
 from test_outside_rows import bind, env_of, moment, PI_ROW, state_file
+from test_role_codex import damaged_table
 from test_role_lines import _bare, _linked_tree, PROJECTION
+from test_role_standby import moved_on, ROLE
+from test_role_work import ask
 from write_roles_fixture import CLAIM_TIP, CLOSED, FENCE_HASH, JOINED, LOST, MEMBER_PID, _row, add, build_store
-from write_roles_fixture import seat as seat_role
+from write_roles_fixture import moved_on as work_moved, seat as seat_role
 
 MOD_FIELDS = {'error': None, 'usage': {'fiveHour': {'percent': 40}, 'sevenDay': None, 'readAt': '2026-12-14T09:00'},
               'mod': {'writtenAt': '2026-12-14T09:00', 'nextTickAt': '2026-12-14T09:02', 'lastWake': 'x',
@@ -83,13 +94,21 @@ def board_json(tmp_path, capsys, state_of=alive):
 # -- T8: board data -------------------------------------------------------------------------------------------------
 
 def test_board_json_roles_equal_role_show(tmp_path, capsys):
-    build_store(tmp_path)
+    folder = build_store(tmp_path)
+    work_moved(folder)
+    with sessions_files._writing(folder) as conn:
+        first, second = work.open_ids(conn, work.work_row(conn, 'reviewer'))
+        notes_store.add_link(conn, first, second, 'folds', JOINED, store.key_of(conn, SID_A))
     board = board_json(tmp_path, capsys, process_state)  # role show judges processes by process_state too
     args = sessions.build_parser().parse_args(['role', 'show', '--json'])
     assert role.run_role(tmp_path, args, me(tmp_path), NOW) == 0
     shown = json.loads(capsys.readouterr().out)
     assert board['rolesVersion'] == lines.ROLE_LINES_VERSION
-    assert _bare(board)['roles'] == [{k: v for k, v in entry.items() if k != 'note'} for entry in shown['roles']]
+    assert _bare(board)['roles'] == [{k: v for k, v in entry.items() if k not in ('note', 'work')}
+                                     for entry in shown['roles']]
+    # Neither counts a folded job; the full list, which a move takes along, stands beside
+    reviewer = next(entry for entry in shown['roles'] if entry['role'] == 'reviewer')
+    assert reviewer['openJobs'] == 1 and reviewer['work']['openJobs'] == [first, second]
 
 
 def test_role_lines_failure_leaves_the_board_without_roles(tmp_path, capsys, monkeypatch):
@@ -181,6 +200,11 @@ def test_patch_from_a_worktree_targets_the_main_tree(tmp_path, privacy_git, monk
     monkeypatch.setattr(identity, 'open_console', lambda: None)
     monkeypatch.setattr(seat_mod, 'holder_gone', lambda conn, held, records, state_of: False)
     main = build_store(tmp_path)
+    other = str(_row(main, SID_B))
+    add(main, 'reviewer', other, 'claude', int(other))
+    with sessions_files._writing(main) as conn:  # the caller holds no role yet: one chat, one building role
+        roles.move_seat(conn, 'reviewer', roles.binding(conn, 'reviewer').revision, holder=other, reserved_for=None,
+                        fence_hash=None, claim_tip=None, since=JOINED)
     tree = _linked_tree(tmp_path, main)
     main_file = publish(tmp_path, main, {'board': BOARD, **MOD_FIELDS})
     tree_file = publish(tmp_path, tree, {'board': BOARD, **MOD_FIELDS})
@@ -423,3 +447,120 @@ def test_vacant_role_orders_by_its_best_member(acme, tmp_path):
     ranked = [item['role'] for item in sorted(got['roles'], key=_projection()._role_rank)]
     assert ranked.index('planner') < ranked.index('reviewer') < ranked.index('coordinator')
 
+
+# -- a role whose work moves with its seat ---------------------------------------------------------------------------
+
+def _entry_of(got, role_name=ROLE):
+    return next(item for item in got['roles'] if item['role'] == role_name)
+
+
+def test_a_role_says_its_jobs_and_its_chats_by_name_and_never_an_id(acme, tmp_path, monkeypatch):
+    """Faults: a chat without a name shown by the start of its conversation id; the coordinator's own jobs counted as a
+    role's; a damaged harness table empties the whole role list."""
+    guns, ships = _crew_rows(tmp_path, acme)
+    moved_on(acme)  # guns handed the role to ships
+    with sessions_files._writing(acme) as conn:
+        pi, chief = store.key_of(conn, PI_ROW), store.party(conn, SID_C, 'terrain')
+    add(acme, ROLE, PI_ROW, 'pi', pi, label='mapper')
+    add(acme, 'coordinator', str(chief), 'claude', chief)
+    for sid in (SID_A, SID_B, SID_B, SID_C):
+        own_job(tmp_path, sid, 'Moss')
+    folded, under = own_job(tmp_path, SID_A, 'Reeds'), own_job(tmp_path, SID_A, 'Reeds again')
+    with sessions_files._writing(acme) as conn:  # one standby chat's job in another of its own
+        notes_store.add_link(conn, folded, under, 'folds', JOINED, int(guns))
+    got = _board_of(tmp_path)
+    entry, seat_alone = _entry_of(got), _entry_of(got, 'coordinator')
+    assert (entry['openJobs'], entry['sharedWith'], entry['shownAs']) == (2, [], None)
+    marks = {member['member']: (member['chatName'], member['standby'], member['ownJobs']) for member in entry['members']}
+    assert marks == {guns: ('guns', True, 2), ships: ('ships', False, 0), PI_ROW: ('pi:builder', True, 0)}
+    assert (seat_alone['openJobs'], seat_alone['sharedWith'], seat_alone['shownAs']) == (None, [], None)
+    assert {(member['chatName'], member['standby'], member['ownJobs']) for member in seat_alone['members']} == {
+        (None, False, 0)}
+
+    seat_role(acme, 'reviewer', holder=ships)  # one list for two roles
+    add(acme, 'reviewer', ships, 'claude', int(ships))
+    got = _board_of(tmp_path)
+    assert [(_entry_of(got, name)['openJobs'], _entry_of(got, name)['sharedWith']) for name in (ROLE, 'reviewer')] == [
+        (2, ['reviewer']), (2, [ROLE])]
+
+    with sessions_files._writing(acme) as conn:
+        conn.execute('UPDATE sessions SET name = NULL WHERE id = ?', (guns,))
+        roles.move_seat(conn, ROLE, roles.binding(conn, ROLE).revision, holder=None, reserved_for=guns, fence_hash=None,
+                        claim_tip=None, since=JOINED)
+    entry = _entry_of(_board_of(tmp_path))
+    assert entry['shownAs'] == 'waiting for x'  # the name it joined with
+    assert next(member for member in entry['members'] if member['member'] == guns)['chatName'] is None
+    assert SID_A[:8] not in json.dumps(entry) and SID_B[:8] not in json.dumps(entry)
+
+    before = [item['role'] for item in got['roles']]
+    monkeypatch.setattr(harness_table, 'names', damaged_table)
+    monkeypatch.setattr(harness_table, 'get', damaged_table)
+    with sessions_files._reading(acme) as conn:
+        entries = lines.role_lines(tmp_path, me(tmp_path), NOW, conn, None, alive, project=acme)
+    held = _entry_of({'roles': entries}, 'reviewer')
+    assert [item['role'] for item in entries] == before and held['state'] == 'held'
+    assert (held['openJobs'], held['members'][0]['chatName'], held['members'][0]['standby']) == (None, None, False)
+
+
+def test_a_closed_standby_chat_with_its_own_job_is_nowhere_to_be_opened(tmp_path, capsys):
+    """Faults: the board, its text or advance says `open me` of a chat whose role moved on, so the mod reopens it; a
+    pending plan reopens it for a question; the coordinator's full board leaves out a role that waits."""
+    def said():
+        got = board_of(tmp_path, SID_C, 102)
+        capsys.readouterr()
+        texts = []
+        for brief in (False, True):
+            assert sessions.run_board(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, alive, brief=brief) == 0
+            texts.append(capsys.readouterr().out)
+        needs = [need['text'] for need in advance(tmp_path, capsys, as_json=True)['needs']]
+        return got, texts, needs
+
+    _closed_ui_setting(tmp_path)
+    folder = project(tmp_path)
+    got, texts, needs = said()
+    assert bar(got, SID_D)['openMe'] and closed_entry(got, SID_D)['openMe']
+    assert all('open me: UI' in text for text in texts) and any('open me: UI' in need for need in needs)
+
+    moved_on(folder, holder=None, old=SID_D)
+    with sessions_files._writing(folder) as conn:
+        store.new_job(conn, work.shelf_row(conn, ROLE), 'Reeds', 'build', JOINED, 'command', False)
+    got, texts, needs = said()
+    for item in (bar(got, SID_D), closed_entry(got, SID_D)):
+        assert (item['openMe'], item['ready']) == (False, 1)  # its own job stays in sight
+    assert not any('open me: UI' in text for text in texts) and not any('open me' in need for need in needs)
+    assert 'UI: closed, on standby, 1 job of its own' in texts[0]
+    assert all(f'{ROLE} (nobody holds it), 1 open job: choose a chat to claim it' in text for text in texts)
+
+    with sessions_files._writing(folder) as conn:
+        row = store.key_of(conn, SID_D)
+        ask(conn, row, 1, 'Which colour?')
+    found = workload.session_work(folder, directory(tmp_path), None, NOW)[SID_D]
+    assert found.standby and found.user_wait_jobs == ()
+
+
+def test_a_space_that_names_the_role_keeps_its_new_holder(tmp_path, capsys):
+    """Fault: after a switch the holder, called otherwise than the list says, is in no space, and `go` names it no
+    repository. A chat the lists name itself stays where they put it."""
+    crew(tmp_path)
+    folder = project(tmp_path)
+    for sid, name in ((SID_A, 'guns'), (SID_B, 'ships')):
+        put_file(tmp_path, sid, 'Mine.', name=name)
+    moved_on(folder, holder=SID_A, old=SID_B)
+    world, sea = Space('World', 'the land.', (ROLE,), ('alpha',)), Space('Sea', 'the water.', ('ships',), ())
+    workspace(tmp_path, world)
+    assert {item['name']: item['space'] for item in board_of(tmp_path)['sessions']} == {
+        'guns': 'World', 'ships': 'World', 'terrain': None}
+    capsys.readouterr()
+    assert sessions.run_board(tmp_path, me(tmp_path), NOW, alive) == 0
+    assert '[World] 2 running' in capsys.readouterr().out
+    assert sessions.run_space(tmp_path, me(tmp_path), NOW, None, state_of=alive) == 0
+    assert f'sessions: {ROLE} (role, held by guns)' in capsys.readouterr().out
+    assert go(tmp_path, 'attachments task 5') == 0
+    assert capsys.readouterr().out.endswith('\nRepository: ' + folder_of(tmp_path, 'alpha') + REPO_TAIL + '\n')
+    workspace(tmp_path, world, sea)
+    moved_on(folder, holder=None)
+    assert sessions.run_space(tmp_path, me(tmp_path), NOW, None, state_of=alive) == 0
+    assert f'sessions: {ROLE} (role)\n' in capsys.readouterr().out
+    moved_on(folder, holder=SID_A, old=SID_B)
+    assert {item['name']: item['space'] for item in board_of(tmp_path)['sessions']} == {
+        'guns': 'World', 'ships': 'Sea', 'terrain': None}

@@ -12,12 +12,14 @@ import sessions_role as role
 import sessions_role_seat as seat_mod
 import sessions_role_store as roles
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, \
-    write_record
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, \
+    project, write_record
 from sessions_base import Refusal, State
 from sessions_files import _writing
+from sessions_seat import outside_seat
 from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, env, log_rows, run, seat
 
+CODEX_MEMBER = 'codex-1a2b3c4d'
 CODEX_WALK = [identity.Proc(10, 1, 'codex.exe', 5, '')]
 REAL_GONE = seat_mod.holder_gone  # the fixture fakes it for claim tests
 
@@ -158,25 +160,6 @@ def test_holder_gone_never_for_codex_or_unreadable_records(folder):
         assert REAL_GONE(conn, roles.Binding('coordinator', '1', None, held.since, 1, None, None), [], alive) is True
 
 
-def test_owner_takeover_wins_and_codex_token_printed_once(folder, tmp_path, monkeypatch, capsys):
-    seat(folder, holder='1', member_rows=((1, 'claude'), ('codex-1a2b3c4d', 'codex')))
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d') == 1
-    assert capsys.readouterr().out.strip() == role.OWNER_ONLY and holder(folder).holder == '1'
-    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
-    monkeypatch.setattr(identity, 'open_console', lambda: Console())
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
-    first = capsys.readouterr().out.strip().splitlines()[-2]  # the token, then j637's TOKEN_LINE
-    assert holder(folder).fence_hash == role.fence_hash(first) and holder(folder).holder == 'codex-1a2b3c4d'
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
-    second = capsys.readouterr().out.strip().splitlines()[-2]
-    assert second != first and holder(folder).revision == 3
-    with _writing(folder) as conn:
-        assert role.role_check('push', identity.Caller('codex', 'anonymous', (), True), first, conn, lambda: False)
-        assert role.role_check('push', identity.Caller('codex', 'anonymous', (), True), second, conn,
-                               lambda: False) is None
-        assert store.read_coordinator(conn).get('holder') is None  # Codex holder: no coordinator for readers
-
-
 def test_register_both_forms_refused_once_bound(folder, tmp_path, capsys):
     coordinator_file(tmp_path, SID_B, 5, 6, day={'id': 'd1'})
     seat(folder, holder=None)
@@ -226,7 +209,7 @@ def test_stale_codex_chat_cannot_join_take_over_or_claim(folder, tmp_path, monke
     assert said(1, 'join', 'coordinator', '--harness', 'codex', '--label', 'c') == role.OWNER_ONLY  # owner proof
     assert said(1, 'claim', 'coordinator', '--takeover', '--to', '1') == role.OWNER_ONLY  # owner proof
     refused = role.POWER_REFUSED.format(role='coordinator', member='1', harness='claude', time=held.since)
-    assert said(1, 'check', 'push', extra={role.FENCE_ENV: '1@1'}) == refused  # display form, no token: role check
+    assert said(1, 'check', 'push', extra={'SINTER_ROLE_FENCE': '1@1'}) == refused  # display form, no token: role check
     assert said(1, 'claim', 'coordinator', '--because', 'x') == seat_mod.NOT_CLAUDE_MEMBER.format(role='coordinator')
     shown = said(0, 'show', 'coordinator').splitlines()
     assert shown[0] == f'coordinator: held by 1 (claude) since {held.since}, revision 1'
@@ -307,7 +290,6 @@ def test_day_roll_checks_the_role_only_when_a_roll_writes(tmp_path, monkeypatch,
 # T4-I2: a plain terminal at grant, day and a due day roll: test_role_fence.py (POWER_REFUSED, no console).
 
 
-CODEX_MEMBER = 'codex-1a2b3c4d'
 BOUND_STATES = {'claude holder': ('claude', None), 'codex holder': (CODEX_MEMBER, None), 'vacant': (None, None),
                 'reserved': (None, CODEX_MEMBER)}
 
@@ -341,8 +323,8 @@ def mirror_readers(tmp_path, found):
 def test_mirror_per_binding_state(tmp_path, monkeypatch, state):
     """T12 (spec D6): a claim by terrain over ships' stale legacy record, the binding then moved to `state`, then a
     writer holding the record it read before the claim writes it back (write_coordinator): every reader sees the
-    binding's holder (a Claude holder: terrain; Codex, vacant, reserved: no coordinator); day and grants kept. No
-    binding: the legacy holder stands."""
+    binding's holder (a Claude holder: terrain; Codex: no Claude coordinator, the seat its own; vacant, reserved: no
+    coordinator); day and grants kept. No binding: the legacy holder stands."""
     from sessions_coordination import write_coordinator
     crew(tmp_path)
     coordinated(tmp_path)
@@ -370,7 +352,10 @@ def test_mirror_per_binding_state(tmp_path, monkeypatch, state):
         data = store.read_coordinator(conn)
     assert data['day'] == {'id': 'd1'} and SID_A in data['grants']
     seen = SID_C if state in ('claude holder', 'no binding') else None
-    assert mirror_readers(tmp_path, found) == (seen, *(4 * [seen is not None]))
+    outside = outside_seat(found)
+    assert (outside.seat.member if outside else None) == (CODEX_MEMBER if state == 'codex holder' else None)
+    # an Antigravity chat works in a project a chat of any tool coordinates
+    assert mirror_readers(tmp_path, found) == (seen, *(3 * [seen is not None]), seen is not None or bool(outside))
 
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}

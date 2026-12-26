@@ -79,6 +79,7 @@ export const parseVerdict = (stdout: string): FableGuard | null => {
     ...('cause' in v ? { cause: CAUSES.find(cause => cause === v.cause) ?? null } : {}),
     ...('key' in v ? { key: v.key === true } : {}),
     ...('mainLoop' in v ? { mainLoop: v.mainLoop === 'fable' ? 'fable' as const : 'opus' as const } : {}),
+    ...('keyMainLoop' in v ? { keyMainLoop: v.keyMainLoop !== false } : {}),
     reason: text(v.reason) ?? '',
   }
 }

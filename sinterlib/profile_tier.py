@@ -12,8 +12,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sinterlib import config, update_check
-from sinterlib.apply import stopped_install, undo_command, write_bytes
+from sinterlib import config, main_tool, on_demand, update_check
+from sinterlib.apply import stopped_install, take_over_lists, undo_command, write_bytes
 from sinterlib.harness import SWEPT_HARNESSES, HarnessChoice
 from sinterlib.plan import EDITED, build, load_record, record_path
 
@@ -87,9 +87,9 @@ def show(ctx, record) -> list[str]:
         lines.append(f'Read from {config.posix(ctx.sinter)}; the install uses {uses}.')
     if config.PROFILE_RULE not in rules:
         lines += [f'- {name}: {shown[name]} (unused: no profile rule)' for name in values]
-    else:  # the rendered rule: '# Profile', then one '- ' item per field (reviews_code, [tier], languages)
+    else:  # the rendered rule: '# Profile', then one '- ' item per field (reviews_code, languages)
         items = [_flat(item) for item in config.render_profile(ctx).decode('utf-8').split('\n- ')[1:]]
-        tier = (f'- tier: {shown["tier"]} -> {items[1]}' if config.AGENTS_RULE in rules
+        tier = (f'- tier: {shown["tier"]} -> {on_demand.tier_line(values["tier"])}' if config.AGENTS_RULE in rules
                 else f'- tier: {shown["tier"]} (unused: no agents rule)')
         if values['tier'] is None and config.AGENTS_RULE in rules:
             tier += ' Both row sets stay in the agents rule until a tier is set.'
@@ -152,11 +152,11 @@ def _with_tier(raw: dict, tier: str) -> bytes:
 
 
 def _session_line(ctx, level: str | None) -> tuple[str, str] | None:
-    """(session model alias, effort) of a level's heading in the agents rule as this machine renders it, never a copied
-    value; no level: `standard`, which the rendered profile names then."""
+    """(session model alias, effort) of a level's heading in the agents rule's full text as this machine renders it, never a
+    copied value; no level: `standard`, which that text names then."""
     profile = {key: value for key, value in ctx.machine.get('profile', {}).items() if key != 'tier'}
     machine = {**ctx.machine, 'profile': {**profile, 'tier': level} if level else profile}
-    text = dict(config.rule_parts(dataclasses.replace(ctx, machine=machine)))[config.AGENTS_RULE].decode('utf-8')
+    text = on_demand.text(dataclasses.replace(ctx, machine=machine), on_demand.AGENTS).decode('utf-8')
     marker = f'`{level or "standard"}` tier'
     heading = next((line for line in text.splitlines() if line.startswith(marker)), '')
     found = SESSIONS_EFFORT.search(heading)
@@ -306,11 +306,12 @@ def _list_file(ctx) -> Path | None:
 def run(tier: str, env, harness: str, applying: bool, load, install) -> int:
     """`profile --tier`: the tier into the list, then `install(argv)`; its exit code. `load(record)` gives the
     machine's context: read under the lock, so a change that ended just before is seen."""
-    lock = update_check.take_apply_lock(env, datetime.now(timezone.utc))
+    try:
+        lock = update_check.take_apply_lock(env, datetime.now(timezone.utc))
+    except OSError:
+        raise config.Refusal(NO_LOCK.format(path=config.posix(update_check.apply_lock_path(env)))) from None
     if lock is None:
-        path = update_check.apply_lock_path(env)
-        raise config.Refusal(LOCKED.format(minutes=update_check.STALE_APPLY_SECONDS // 60) if path.exists() else
-                             NO_LOCK.format(path=config.posix(path)))
+        raise config.Refusal(LOCKED.format(minutes=update_check.STALE_APPLY_SECONDS // 60))
     try:
         return _run_locked(tier, env, harness, applying, load, install)
     finally:
@@ -327,18 +328,20 @@ def _run_locked(tier: str, env, harness: str, applying: bool, load, install) -> 
     change, code = Change(), None
     try:  # from before the first write: Ctrl+C at any point after it puts the list back too
         _change(change, ctx, record, tier, env, applying)
-        print('\n'.join(change.lines))
+        print('\n'.join(main_tool.addressed(env, harness, change.lines)))
         if not change.installs:
             code = 0
             return code
         change.started = True
-        again = ['install', *(['--harness', harness] if harness != config.CLAUDE else [])]
+        bare = harness == config.CLAUDE and config.select_harness(None, env).name == config.CLAUDE
+        again = ['install', *([] if bare else ['--harness', harness])]
         code = install([*again, '--apply']) if applying else install(again, tier)
         return code
     finally:
         if applying and code != 0 and (change.started or change.written):  # neither: a refusal, which says all itself
             edited = code is not None and _edited(load, data)  # before the list goes back
-            print('\n'.join(_after_failure(ctx, change, tier, record, load_record(data).level, edited)))
+            after = _after_failure(ctx, change, tier, record, load_record(data).level, edited)
+            print('\n'.join(main_tool.addressed(env, harness, after)))
 
 
 def _stopped_folder(ctx) -> Path | None:
@@ -350,7 +353,9 @@ def _edited(load, data: Path) -> bool:
     """Items edited on this machine stand in the way of the install that just ended."""
     try:
         record = load_record(data)
-        return any(item.action == EDITED for item in build(load(record), record))
+        ctx = load(record)
+        take_over_lists(ctx, record)
+        return any(item.action == EDITED for item in build(ctx, record))
     except (config.Refusal, OSError):  # the install said so itself
         return False
 

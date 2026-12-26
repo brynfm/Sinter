@@ -250,6 +250,7 @@ def _verdict(root: Path, env: Mapping[str, str], now: datetime, flag: bool,
     result['key'] = key  # j108 R1: added here, never in decide()'s dict
     on_fable = KEY_MAIN_LOOP_ON_FABLE and key and not gone and result['unattended'] and result['verdict'] == 'fable'
     result['mainLoop'] = 'fable' if on_fable else 'opus'
+    result['keyMainLoop'] = KEY_MAIN_LOOP_ON_FABLE  # false: the mod's main loop stops asking for a while
     return result, reading, autonomous
 
 

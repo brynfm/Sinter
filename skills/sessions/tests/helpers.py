@@ -168,14 +168,12 @@ def put_file(root, sid, note, folder=None, **fields):
     return Stored(folder, sid)
 
 
-def put_json_file(root, sid, note, folder=None, **fields):
-    """A session's JSON file as scripts before the database wrote it (stage 1a): read until the first write imports
-    it."""
-    folder, data = _record(root, sid, note, folder, fields)
-    path = folder / '.claude' / 'session-roles' / f'{sid}.json'
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding='utf-8')
-    return path
+def link_folder(link, target):
+    """A folder link at `link`: a junction on Windows, which needs no right a test machine may lack."""
+    if os.name == 'nt':
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], check=True, capture_output=True)
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def read_file(root, sid=SID_A, folder=None):
@@ -257,15 +255,17 @@ def fresh_repo(root, monkeypatch, name='Analysis'):
     return folder
 
 
-def git_project(root, monkeypatch, name='Acme'):
+def git_project(root, monkeypatch, name='Acme', init=True):
     """A set-up project that is a git repo (`mode autonomous` needs one, j68 T3), made the current directory. No
-    machine or user git config reaches it: a global core.hooksPath would steer where the pre-push hook lands."""
+    machine or user git config reaches it: a global core.hooksPath would steer where the pre-push hook lands.
+    init=False: no repository yet, the caller copies a prepared one in."""
     empty = root / 'gitconfig'
     empty.write_text('', encoding='utf-8')
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
     folder = project(root, name)
-    git(folder, 'init', '-q')
+    if init:
+        git(folder, 'init', '-q')
     monkeypatch.chdir(folder)
     return folder
 
@@ -364,6 +364,44 @@ def crewed(tmp_path, monkeypatch):
     with sessions._writing(project(tmp_path)) as conn:
         store.add_external(conn, OUTSIDE_NAME, NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))
     return tmp_path
+
+
+CODEX_SEAT, CODEX_SEAT_CHAT = 'codex-5e6f7a8b', 'codex-0a1b2c3d'  # the coordinating member's id; its chat's own
+
+
+def seat_codex(folder, label='Planner', chat_state='member', at='2026-10-06T19:00:00Z', thread_hash='d' * 64,
+               seated=True):
+    """The coordinator's seat held by an admitted Codex chat, as a join and a takeover stored it: the record keeps
+    its day, grants and parks, and names no holder. `chat_state`: the chat's since then (`left`, `revoked`).
+    `seated` False: joined to the role alone, the seat as it was."""
+    import sessions_msg_store as msg_store
+    import sessions_role_store as roles
+    with sessions._writing(folder) as conn:
+        msg_store.insert_pending(conn, msg_store.ChatMember(
+            CODEX_SEAT_CHAT, 'codex', label, thread_hash, 'pending', 'c' * 64, at, at, None, None, None, None))
+        msg_store.set_state(conn, CODEX_SEAT_CHAT, 'member', at, '1')
+        if chat_state != 'member':
+            msg_store.set_state(conn, CODEX_SEAT_CHAT, chat_state, at, '1')
+        roles.add_member(conn, roles.Member('coordinator', CODEX_SEAT, None, 'codex', None, None, label, at, 'owner', None,
+                                            CODEX_SEAT_CHAT))
+        if seated:
+            move_seat(conn, CODEX_SEAT, at=at)
+
+
+def old_token_hash(token):
+    """What an older version stored of a Codex holder's token: it opens nothing now."""
+    import hashlib
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
+
+
+def move_seat(conn, holder, reserved_for=None, at='2026-10-06T19:00:00Z', token=None):
+    """The coordinator's binding moved in any state, and the record's holder fields after it, as every seat verb does.
+    `token`: the holder's fence token, as a takeover to a Codex chat stores it."""
+    import sessions_role_store as roles
+    held = roles.binding(conn, 'coordinator')
+    roles.move_seat(conn, 'coordinator', held.revision if held else None, holder=holder, reserved_for=reserved_for,
+                    fence_hash=old_token_hash(token) if token else None, claim_tip=None, since=at)
+    store.write_coordinator(conn, store.read_coordinator(conn) or {}, at)
 
 
 def answer(root, sid=SID_A, number=1):
@@ -469,3 +507,11 @@ def viewed_from(root, monkeypatch, stamp, nested, domains=None):
     monkeypatch.setattr(sessions_base, 'machine_stamp', lambda platform, hostname: stamp)
     monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: nested)
     monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: False)
+
+
+def trap(folder, mark):
+    """`core.fsmonitor` of `folder` now names a program that makes the file `mark`; a plain look proves that it does."""
+    subprocess.run(['git', 'config', 'core.fsmonitor', f"sh -c 'echo x >> {mark.as_posix()}'"], cwd=folder, check=True)
+    subprocess.run(['git', 'status'], cwd=folder, capture_output=True, check=True)
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()

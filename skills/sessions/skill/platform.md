@@ -66,14 +66,15 @@ lines. Detector: `sessions_hosting.py` (names below are its constants).
 Line crossed = the first account outside the code host that can take the product down or bill money.
 
 1. Trigger fires (above).
-2. Coordinator offers a `platform` session (suggest.md step 5 format); its starter prompt: this file's first job.
+2. Coordinator offers a `platform` session (suggest.md step 5 format); `--first`: this file's first job.
    User no -> `sessions.py decline platform` (the user's word; their shell, or the coordinator on it): brief line
    silent; the building session runs stacks piece `hosting-checklist` itself when hosting work comes.
-3. User yes -> suggest.md step 6 as written (coordinator runs `sessions.py open` on the yes); `space` adds the
-   estate folders.
+3. The offer goes out in the same message (suggest.md step 6, Pi and Codex too): the user's press opens it;
+   `space` adds the estate folders.
 4. Coordinator sends one handover (sessions SKILL, "Sending"): open hosting `j<id>`s named in it, staying their
-   owners' jobs until hand-back; hosting work after the hand-off -> `sessions.py queue <platform session> --job
-   "<line>"`, platform's own jobs. Plus the estate as known (names only) and `docs/changes/` records touching hosting.
+   owners' jobs until hand-back; hosting work after the hand-off -> `sessions.py queue <its role, else the
+   session> --job "<line>"`, platform's own jobs. Plus the estate as known (names only) and `docs/changes/` records
+   touching hosting.
 5. Platform's first job (below).
 6. Re-run (below). Idle -> closes; reopens on its next job or a due check.
 

@@ -50,6 +50,36 @@ def confined_exists(root: Path):
     return exists
 
 
+@contextlib.contextmanager
+def held(monkeypatch, path: Path):
+    """`path` as another program holds it: it is there, and every read of it is refused."""
+    with monkeypatch.context() as patch:
+        for name in ('read_bytes', 'read_text'):
+            def refused(self, *args, _real=getattr(Path, name), **named):
+                if self == Path(path):
+                    raise PermissionError(13, 'Permission denied', str(self))
+                return _real(self, *args, **named)
+            patch.setattr(Path, name, refused)
+        yield
+
+
+def refs_held(git_folder: Path) -> dict[str, str]:
+    """What `git ls-remote` lists of a repository (each ref, HEAD when its branch is there), read from its files: a
+    test asks before and after, and git takes four programs to say it."""
+    assert not (git_folder / 'reftable').exists(), 'refs kept another way: ask git'
+    found: dict[str, str] = {}
+    packed = git_folder / 'packed-refs'
+    for line in packed.read_text(encoding='utf-8').splitlines() if packed.exists() else ():
+        if not line.startswith(('#', '^')):
+            commit, _, ref = line.partition(' ')
+            found[ref] = commit
+    for path in filter(Path.is_file, (git_folder / 'refs').rglob('*')):  # a loose ref wins over its packed line
+        found[path.relative_to(git_folder).as_posix()] = path.read_text(encoding='utf-8').strip()
+    head = (git_folder / 'HEAD').read_text(encoding='utf-8').strip().removeprefix('ref: ')
+    held = found.get(head, '' if head.startswith('refs/') else head)
+    return {'HEAD': held, **found} if held else found
+
+
 def env_prefixes() -> tuple[str, str]:
     """The product's env-variable prefixes, old then new: test confinement clears root-moving variables under both."""
     from sinterlib.old_names import NEW_ENV_PREFIX, OLD_ENV_PREFIX  # here: only confined test modules need them
@@ -158,7 +188,7 @@ SLOW = ('beat = calls.with_name("budget-beat")\n'
         'for tick in range(300):\n'
         '    beat.write_text(str(tick))\n'
         '    time.sleep(0.1)\n')
-NOTICE_LINE = 'Sinter: 1 newer in Sinter. Run: sinter.py status'
+NOTICE_LINE = 'Sinter: 1 newer in Sinter. Run: sinter.py status --harness claude'
 BUDGET_LINE = "Sinter: this project's rule files are over budget, 1 items; worst: x."
 SESSIONS = ('import json, sys, time\n'
             'if sys.argv[1:2] == ["privacy"]:\n'
@@ -209,12 +239,22 @@ def marked_project(world, linked=False):
     return top
 
 
-def run_hook(world, cwd, source='startup', model='opus'):
+def run_hook(world, cwd, source='startup', model='opus', transcript=None):
     """(the finished hook process, main()'s own seconds): the time rule's clock starts at main(), so interpreter start
     on a loaded test machine never counts against the limit here."""
     payload = {'source': source, 'model': model} if source is not None else {'model': model}
+    if transcript is not None:
+        payload['transcript_path'] = str(transcript)
     done = subprocess.run([sys.executable, '-I', '-c', NOTICE_LOADER, str(NOTICE_HOOK)],
                           input=json.dumps(payload).encode('utf-8'), capture_output=True, env=world.env, cwd=cwd,
                           timeout=60)
     found = re.search(rb'IN_HOOK_SECONDS ([0-9.]+)', done.stderr)
     return done, float(found.group(1)) if found else float('inf')
+
+
+def trap(folder, mark):
+    """`core.fsmonitor` of `folder` now names a program that makes the file `mark`; a plain look proves that it does."""
+    subprocess.run(['git', 'config', 'core.fsmonitor', f"sh -c 'echo x >> {mark.as_posix()}'"], cwd=folder, check=True)
+    subprocess.run(['git', 'status'], cwd=folder, capture_output=True, check=True)
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()

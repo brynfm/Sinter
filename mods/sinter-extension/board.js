@@ -5,9 +5,12 @@
 
 
 
+
 const crypto                               = require('node:crypto')
 const path                             = require('node:path')
+const { isOwnFolder }                                        = require('./ownfolder.js')
 const os                           = require('node:os')
+const { withoutFolderPrograms }                 = require('./terminalEnv.js')
 
 // A session as a terminal names it.
 
@@ -266,25 +269,38 @@ const contributesCommand = (packageJSON         , command        )          => {
 
 // A session's tmux session (Linux, user 2026-10-15): project and session name, so `tmux ls` reads plainly; keyed on the
 // name, which a /clear keeps and the id does not. Letters, digits, _ and - only: tmux turns . and : into _, and a space
-// makes `tmux attach -t` awkward.
+// makes `tmux attach -t` awkward. The one text of the board's data that reaches tmux: it expands
+// `-s` and `-c` as formats, and a `#(command)` in one runs.
 const tmuxPart = (text                           )         =>
   String(text || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
 const tmuxName = (project               , session            )         =>
-  `${tmuxPart(project) || 'claude'}-${tmuxPart(session.name) || session.shortId}`
+  `${tmuxPart(project) || 'claude'}-${tmuxPart(session.name) || tmuxPart(session.shortId)}`
+
+// tmux's `-c` for a folder whose name it takes as it stands. A `#` starts a format there and a `;` at the end the next
+// command: without `-c` tmux uses the terminal's own `cwd` (while its server is still starting: the first terminal's).
+const tmuxFolder = (cwd        )           => cwd && !/[#;]/.test(cwd) ? ['-c', cwd] : []
 
 // What a session's terminal is made with. With tmux: attached to its tmux session (`-A`), made in the project folder the
 // first time, so the shell, its variables and logins outlive the terminal, the window and VS Code. Else a plain shell.
 const terminalOptions = (session            , project               , cwd        , tmux         )                  => {
   const options = { name: terminalName(session), cwd }
-  if (!tmux) return options
-  return { ...options, shellPath: 'tmux', shellArgs: ['new-session', '-A', '-s', tmuxName(project, session), ...(cwd ? ['-c', cwd] : [])] }
+  if (!tmux) return withoutFolderPrograms(options)
+  return { ...options, shellPath: 'tmux', shellArgs: ['new-session', '-A', '-s', tmuxName(project, session), ...tmuxFolder(cwd)] }
+}
+
+// The board's coordinator while it is a Claude session; null for one outside Claude (`harness`), whose id is a role
+// member's: it has no tab, terminal, reopen or close here.
+const claudeLead = (board       )                          => {
+  const lead = board.coordinator
+  return lead && (!lead.harness || lead.harness === 'claude') ? lead : null
 }
 
 // A running session or the coordinator on the board's data, as a terminal names it; null when absent.
 const sessionOf = (data                                  , id         )                    => {
   const board = data && data.board
   if (!board || typeof id !== 'string') return null
-  const found = (board.sessions || []).find(s => s.id === id) || (board.coordinator && board.coordinator.id === id ? board.coordinator : null)
+  const lead = claudeLead(board)
+  const found = (board.sessions || []).find(s => s.id === id) || (lead && lead.id === id ? lead : null)
   return found
     ? { id: found.id, name: found.name || null, shortId: ('shortId' in found && found.shortId) || found.id.slice(0, 8) }
     : null
@@ -304,7 +320,7 @@ const chatTarget = (data                                  , title         , sour
   const board = data && data.board
   if (!board || source !== 'Claude Code' || typeof title !== 'string' || !title) return null
   const found               = (board.sessions || []).filter(s => Boolean(s) && s.name === title)
-  const lead = board.coordinator
+  const lead = claudeLead(board)
   if (lead && typeof lead.id === 'string' && title === leadTitle(lead)) found.push(lead)
   return found.length === 1 ? { id: found[0].id, name: found[0].name || null } : null
 }
@@ -324,7 +340,7 @@ const askMatches = (data                                  , id         , ask    
   const session = sessionOf(data, id)
   const board = data && data.board
   if (!session || !ask || !board) return null
-  const holder = (board.sessions || []).find(s => s.id === id) || board.coordinator
+  const holder = (board.sessions || []).find(s => s.id === id) || claudeLead(board)
   const same = (a          )          => a && a.id === ask.id && a.at === ask.at && a.run === ask.run
   return holder && Array.isArray(holder.asks) && holder.asks.some(same) ? session : null
 }
@@ -432,16 +448,18 @@ const reopenAllowed = (data                                  , id        , label
   if (terminal && mine.length > 0) return { ok: false, why: `${name} is open in this window already.` }
   if (mine.length > 1) return { ok: false, why: `More than one Claude tab here could be ${name}: bring its tab to the front by hand.` }
   if (name && mine.length === 1) {
-    const others = [board ? board.coordinator : null, ...running, ...closed, ...bars]
+    const others = [board ? claudeLead(board) : null, ...running, ...closed, ...bars]
       .map(other => (other && other.id !== id ? other.name : null)).filter((other)                  => typeof other === 'string' && other !== '')
     if (others.some(other => tabNames(mine[0], other)))
-      return { ok: false, why: `${name}'s tab could be another session's: bring it to the front by hand.` }
+      return { ok: false, why: `${name}${ANOTHERS_TAB}` }
     return { ok: true, name, restored: mine[0] }
   }
   if (terminal) return { ok: true, name: entry.name || id.slice(0, 8), terminal: true }
   return { ok: true, name: entry.name || id.slice(0, 8) }
 }
 
+const BY_HAND = 'open it by hand: it takes the seat by itself.' // a chat the coordinator's seat is offered to
+const ANOTHERS_TAB = "'s tab could be another session's: bring it to the front by hand."
 // A reopen's status line when `sessions.py state` said other than not running; `terminal`: route D's session;
 // `restored`: its Claude tab is here (j433), so a running one runs in it.
 const reopenRefused = (name        , terminal         , said        , restored = false)         =>
@@ -468,6 +486,7 @@ const lockName = (at        , pid        )         => `${at}-${pid}.lock`
 const takeReopenLock = (fs        , folder        , id        , now        , pid        )                   => {
   const locks = path.join(folder, REOPEN_LOCKS, id)
   const own = lockName(now, pid)
+  if (!isOwnFolder(locks)) return 'taken' // no lock can be written, and nothing there is Sinter's to delete
   try {
     fs.mkdirSync(locks, { recursive: true })
   } catch {
@@ -570,7 +589,7 @@ const closeAllowed = (data                                            , id      
   if (mine.length === 0) return { ok: false, why: `${name} is not open in this window.` }
   if (mine.length > 1) return { ok: false, why: `More than one Claude tab here could be ${name}: close it by hand.` }
   const label = mine[0]
-  const co = board.coordinator
+  const co = claudeLead(board)
   if (co && co.name && tabNames(label, co.name)) return { ok: false, why: `${name}'s tab could be the coordinator's: close it by hand.` }
   const others = [...(board.sessions || []), ...(board.notRunning || []), ...(board.closedBars || [])]
     .map(o => (o && o.id !== id ? o.name : null)).filter((n)              => typeof n === 'string' && n !== '')
@@ -618,7 +637,8 @@ const droppedAsk = (text        , now        )                                  
 // The board's named sessions, coordinator first, then running, then (`closed`) closed ones, each id once.
 const namedSessions = (board       , closed = true)          => {
   const seen = new Set        ()
-  return [...(board.coordinator ? [board.coordinator] : []), ...(board.sessions || []),
+  const lead = claudeLead(board)
+  return [...(lead ? [lead] : []), ...(board.sessions || []),
     ...(closed ? board.notRunning || [] : [])]
     .filter((s)             =>
       Boolean(s && typeof s.id === 'string' && typeof s.name === 'string' && s.name && !seen.has(s.id) && seen.add(s.id)))
@@ -670,11 +690,11 @@ const seenMerge = (text               , id        , now        )         => {
 }
 
 const api = {
-  knownTheme, editorTheme, parseData, pageHtml, themeScript, findFolder, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
-  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, closeAllowed, tmuxName, terminalOptions,
+  knownTheme, editorTheme, parseData, pageHtml, themeScript, findFolder, BY_HAND, ANOTHERS_TAB, freshNotices, noticeMessage, notifies, requestBody, requestName, terminalName, terminalFor, sessionOf,
+  askMatches, printable, projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, closeAllowed, tmuxName, tmuxFolder, terminalOptions,
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
-  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
+  freshBoard, autoCloseMarked, REOPEN_HOLD_MS, REOPEN_LOCKS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
   CAP_USD_MOST, CAP_TERMINAL, chatTarget, chatOpener,
 }
 module.exports = api

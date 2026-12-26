@@ -13,6 +13,8 @@ import pytest
 
 import sessions
 import sessions_worktrees
+import sessions_worktrees_holds
+from land_helpers import COPY_CONFIG, built_once
 
 NOW = datetime.now(timezone.utc)
 LATER = NOW + timedelta(hours=sessions.STALE_HOURS + 1)
@@ -25,16 +27,18 @@ def git(cwd: Path, *args: str) -> str:
 @pytest.fixture
 def repo(tmp_path):
     root = tmp_path / 'repo'
-    root.mkdir()
+    built_once(tmp_path, 'repo', root, lambda folder: build_repo(folder, 'target/\n.claude/\nnotes/\n'))
+    return root
+
+
+def build_repo(root: Path, ignored: str) -> None:
     git(root, 'init', '-q', '-b', 'main')
-    git(root, 'config', 'user.email', 'test@example.com')
-    git(root, 'config', 'user.name', 'test')
-    git(root, 'config', 'core.autocrlf', 'false')
-    (root / '.gitignore').write_text('target/\n.claude/\nnotes/\n',encoding='utf-8')
+    with open(root / '.git' / 'config', 'a', encoding='utf-8') as config:
+        config.write('[user]\nemail = test@example.com\nname = test\n[core]\nautocrlf = false\n' + COPY_CONFIG)
+    (root / '.gitignore').write_text(ignored, encoding='utf-8')
     (root / 'base.txt').write_text('base\n', encoding='utf-8')
     git(root, 'add', '.')
     git(root, 'commit', '-q', '-m', 'base')
-    return root
 
 
 def agent(repo: Path, name: str, *commits: str) -> Path:
@@ -55,6 +59,34 @@ def branches(repo: Path) -> set[str]:
 
 def run(repo: Path, now=NOW, clean=False, brief=False, into=None, names=()) -> int:
     return sessions.run_worktrees(repo, now, clean=clean, brief=brief, into=into, names=names)
+
+
+def test_a_history_line_is_never_an_option_to_git(repo, tmp_path, capsys):
+    """Fault: a chat that writes in `.git` has `worktrees`, run by another, empty any file of the user's."""
+    path, kept = agent(repo, 'agent-a1'), tmp_path / 'kept.txt'
+    kept.write_text('mine', encoding='utf-8')
+    commit = git(repo, 'rev-parse', 'HEAD').strip()
+    with open(repo / '.git' / 'logs' / 'refs' / 'heads' / 'worktree-agent-a1', 'ab') as log:
+        log.write(f'{commit} {commit} a <a@b> 1700000000 +0000\tx\r--output={kept.as_posix()}\n'.encode())
+    run(repo, clean=True, names=['agent-a1'])
+    assert kept.read_text(encoding='utf-8') == 'mine' and path.exists()
+    assert 'no branch history (reflog): look by hand' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('subject', ['one\u2028two', 'one'])
+def test_a_commit_on_no_branch_keeps_the_tree_whatever_its_log_line_holds(repo, capsys, subject):
+    """Fault: a log line the reader cannot take apart counts as no log, and the only copy of a commit goes."""
+    path = agent(repo, 'agent-a1')
+    git(path, 'checkout', '-q', '--detach')
+    git(path, 'commit', '-q', '--allow-empty', '-m', subject, '--')
+    git(path, 'checkout', '-q', 'worktree-agent-a1')
+    if subject == 'one':
+        commit = git(repo, 'rev-parse', 'HEAD').strip()
+        with open(repo / '.git' / 'worktrees' / 'agent-a1' / 'logs' / 'HEAD', 'ab') as log:
+            log.write(f'{commit} {commit} a <a@b> 1700000000 +0000\tx\rtwo\n'.encode())
+    run(repo, clean=True, names=['agent-a1'])
+    out = capsys.readouterr().out
+    assert path.exists() and ('no longer on its branch' in out or 'no HEAD history' in out)
 
 
 def test_clean_named_removes_a_cherry_picked_clean_worktree_and_its_branch_with_its_ignored_build_folder(repo, capsys):
@@ -278,7 +310,7 @@ def failing_git(monkeypatch, *failing: tuple) -> None:
     real = sessions_worktrees._git
 
     def fake(cwd, *args):
-        if args[:2] in failing:
+        if any(pair in zip(args, args[1:]) for pair in failing):  # options may stand before the verb
             return subprocess.CompletedProcess(['git', *args], 1, '', 'fatal: made to fail')
         return real(cwd, *args)
     monkeypatch.setattr(sessions_worktrees, '_git', fake)
@@ -468,6 +500,42 @@ def test_a_git_that_cannot_start_keeps_that_one_and_the_rest_still_run(repo, cap
     assert not merged.exists()
 
 
+def test_a_file_written_after_the_last_check_keeps_the_tree(repo, capsys, monkeypatch):
+    """Fault: the removal is forced, so git looks at nothing: without a status right before it the file is gone."""
+    path = agent(repo, 'agent-p7', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p7')
+    real, asked = sessions_worktrees_holds.loose_entries, []
+
+    def then_written(tree, ignored):
+        asked.append(tree)
+        if len(asked) == 2:  # the scan asks first, the second time is the last question before the removal
+            (path / 'late.txt').write_text('late\n', encoding='utf-8')
+        return real(tree, ignored)
+
+    monkeypatch.setattr(sessions_worktrees_holds, 'loose_entries', then_written)
+    assert run(repo, clean=True, names=['agent-p7']) == 0
+    assert (path / 'late.txt').is_file() and len(asked) == 2
+    out = capsys.readouterr().out
+    assert 'it contains modified or untracked files' in out and 'delete the folder' not in out, out
+
+
+def test_a_repository_with_worktree_settings_keeps_its_trees_and_says_why(repo, capsys):
+    """Fault: every tree stays for good, and nobody can tell what keeps it."""
+    path = agent(repo, 'agent-p8', 'done\n')
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-p8')
+    git(repo, 'config', 'extensions.worktreeConfig', 'true')
+    run(repo, clean=True, names=['agent-p8'])
+    assert path.is_dir() and 'extensions.worktreeConfig' in capsys.readouterr().out
+    git(repo, 'config', '--unset', 'extensions.worktreeConfig')
+    held = repo / '.git' / 'worktrees' / 'agent-p8' / 'config.worktree'
+    held.write_text('', encoding='utf-8')
+    run(repo, clean=True, names=['agent-p8'])
+    assert path.is_dir() and 'config.worktree' in capsys.readouterr().out
+    held.unlink()  # the way out the line names
+    run(repo, clean=True, names=['agent-p8'])
+    assert not path.exists()
+
+
 def test_a_commit_landing_after_the_scan_keeps_the_branch_when_the_tree_goes(repo, capsys, monkeypatch):
     # F6: the verdict comes from the scan; an agent still finishing commits before its tree's turn in the loop
     path = agent(repo, 'agent-p6', 'done\n')
@@ -475,7 +543,7 @@ def test_a_commit_landing_after_the_scan_keeps_the_branch_when_the_tree_goes(rep
     real = sessions_worktrees._git
 
     def late_commit(cwd, *args):
-        if args[:2] == ('worktree', 'remove') and Path(args[2]).name == path.name:
+        if 'remove' in args and Path(args[-1]).name == path.name:
             (path / 'late.txt').write_text('late\n', encoding='utf-8')
             git(path, 'add', '.')
             git(path, 'commit', '-q', '-m', 'late work')
@@ -615,6 +683,69 @@ def test_a_named_clean_removes_a_tree_with_such_files_and_lists_them_with_their_
     assert out.index('2 files, 14 bytes') < out.index('Agent worktrees in')
     assert 'ignored files deleted with agent-i3: 2 files, 14 bytes' in out and '    notes/' in out
     assert 'removed (ignored content deleted: notes/, target/)' in out
+
+
+def test_a_named_clean_keeps_an_edit_git_is_told_not_to_look_at(repo, capsys):
+    path = agent(repo, 'agent-h1')
+    git(path, 'update-index', '--skip-worktree', 'base.txt')
+    (path / 'base.txt').write_text('an edit status never shows\n', encoding='utf-8')
+    run(repo, clean=True, names=['agent-h1'])
+    assert (path / 'base.txt').is_file() and 'files git skips checking' in capsys.readouterr().out
+
+
+def own_ref(tree, name='refs/worktree/kept'):
+    """A commit that only a reference of the tree's own names: git deletes the reference with the tree."""
+    made = git(tree, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'kept aside').strip()
+    git(tree, 'update-ref', name, made)
+    return made
+
+
+@pytest.mark.parametrize('ref', ['refs/worktree/a\u2028b', 'refs/bisect/bad', 'refs/rewritten/onto'])
+def test_a_commit_only_the_trees_own_reference_names_keeps_the_tree_and_its_entry(repo, capsys, ref):
+    path, missing, spare = agent(repo, 'agent-w1'), agent(repo, 'agent-w2'), agent(repo, 'agent-w3')
+    for tree in (path, missing):
+        own_ref(tree, ref)
+    git(repo, 'tag', '-a', '-m', 'held', 'held', 'HEAD')
+    git(spare, 'update-ref', ref, 'refs/tags/held')  # the tag's own object: held there too
+    shutil.rmtree(missing)
+    run(repo, now=LATER, clean=True)
+    said = capsys.readouterr().out
+    listed = git(repo, 'worktree', 'list')
+    assert path.is_dir() and 'agent-w2' in listed and said.count(ref) == 2, said
+    assert not spare.exists(), said
+
+
+def test_the_entry_of_a_missing_tree_stays_for_a_commit_only_its_head_names(repo, capsys):
+    """Fault: `--clean` drops the entry, says "branch kept", and the commit is nowhere."""
+    apart, back, staged = agent(repo, 'agent-w4'), agent(repo, 'agent-w5'), agent(repo, 'agent-w6')
+    for tree in (apart, back):
+        git(tree, 'switch', '-q', '--detach')
+        git(tree, 'commit', '-q', '--allow-empty', '-m', 'on no branch')
+    lost = git(back, 'rev-parse', 'HEAD').strip()
+    git(back, 'switch', '-q', 'worktree-agent-w5')
+    for name, text in (('new.txt', 'never committed'), ('same.txt', (repo / 'base.txt').read_text(encoding='utf-8'))):
+        (staged / name).write_text(text, encoding='utf-8')
+    git(staged, 'add', 'new.txt', 'same.txt')
+    for tree in (apart, back, staged):
+        shutil.rmtree(tree)
+    run(repo, now=LATER, clean=True)
+    listed, said = git(repo, 'worktree', 'list'), capsys.readouterr().out
+    assert 'agent-w4' in listed and 'agent-w5' in listed and lost[:12] in said, said
+    assert 'agent-w6' in listed and 'new.txt, only staged' in said and 'same.txt' not in said, said
+    git(repo, 'tag', 'wanted', lost)
+    run(repo, now=LATER, clean=True)
+    assert 'agent-w5' not in git(repo, 'worktree', 'list')
+
+
+def test_a_repository_in_build_output_keeps_a_tree_from_a_bulk_clean_and_a_worktree_there_from_any(repo, capsys):
+    cloned, holder = agent(repo, 'agent-h2'), agent(repo, 'agent-h3')
+    git(repo, 'init', '-q', str(cloned / 'target' / 'inner'))
+    git(repo, 'worktree', 'add', '-q', '-b', 'pages', str(holder / 'target' / 'pages'), 'HEAD')
+    run(repo, now=LATER, clean=True)
+    assert (cloned / 'target' / 'inner' / '.git').is_dir()
+    run(repo, clean=True, names=['agent-h3'])
+    assert (holder / 'target' / 'pages' / 'base.txt').is_file()
+    assert 'another worktree lies in it' in capsys.readouterr().out
 
 
 def test_a_named_clean_still_keeps_unmerged_work_whatever_is_ignored_in_it(repo, capsys):
@@ -830,14 +961,7 @@ def test_the_command_line_reaches_it(repo, monkeypatch, capsys):
 # workspace`), `worktrees` covers every repository below it that holds `.claude/worktrees`, each against its own branch.
 def make_repo(root: Path) -> Path:
     root.mkdir(parents=True)
-    git(root, 'init', '-q', '-b', 'main')
-    git(root, 'config', 'user.email', 'test@example.com')
-    git(root, 'config', 'user.name', 'test')
-    git(root, 'config', 'core.autocrlf', 'false')
-    (root / '.gitignore').write_text('target/\n.claude/\n', encoding='utf-8')
-    (root / 'base.txt').write_text('base\n', encoding='utf-8')
-    git(root, 'add', '.')
-    git(root, 'commit', '-q', '-m', 'base')
+    build_repo(root, 'target/\n.claude/\n')
     return root
 
 
@@ -956,16 +1080,6 @@ def merged_agent(repo: Path, name: str) -> Path:
     return path
 
 
-def test_a_workspace_clean_by_path_names_only_the_repository_under_it(workspace, capsys):
-    # j232 review M1 (W22): a path names its own repository, never a same-named tree in another
-    first = merged_agent(workspace / 'repoA', 'agent-wo')
-    second = merged_agent(workspace / 'group' / 'repoB', 'agent-wo')
-    assert run(workspace, clean=True, names=[str(second)]) == 0
-    assert not second.exists() and 'worktree-agent-wo' not in branches(workspace / 'group' / 'repoB')
-    assert first.exists() and 'worktree-agent-wo' in branches(workspace / 'repoA')
-    assert 'repoA' not in capsys.readouterr().out
-
-
 def test_a_workspace_clean_by_a_relative_path_names_only_the_repository_under_it(workspace, monkeypatch):
     first = merged_agent(workspace / 'repoA', 'agent-ws')
     second = merged_agent(workspace / 'group' / 'repoB', 'agent-ws')
@@ -1011,3 +1125,21 @@ def test_trees_at_the_workspace_root_itself_are_labelled_as_the_root(workspace, 
     assert run(workspace) == 0
     out = capsys.readouterr().out
     assert out.startswith('(workspace root):\n') and '.:' not in out
+
+
+def test_reading_a_branchs_log_starts_no_signature_check(repo, tmp_path):
+    """Fault: a listing runs the program the config names for signatures, once a commit in the log carries one."""
+    mark, program = tmp_path / 'started', tmp_path / 'gpg.sh'
+    program.write_text(f'#!/bin/sh\necho x >> {mark.as_posix()}\n', newline='\n')
+    program.chmod(0o755)
+    head, _, body = git(repo, 'cat-file', 'commit', 'HEAD').partition('\n\n')
+    stored = f'{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n{body}'
+    signed = subprocess.run(['git', 'hash-object', '-t', 'commit', '-w', '--stdin'], cwd=repo, input=stored.encode(),
+                            capture_output=True, check=True).stdout.decode().strip()
+    git(repo, 'update-ref', '-m', 'signed', 'HEAD', signed)
+    git(repo, 'config', 'gpg.program', program.as_posix())
+    git(repo, 'config', 'log.showSignature', 'true')
+    git(repo, 'reflog', 'show', '--format=%gd', 'HEAD')  # git's own short form looks at no signature
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    assert sessions_worktrees._reflog(repo, 'HEAD')[0][0] == signed and not mark.exists()

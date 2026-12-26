@@ -9,6 +9,7 @@ import pytest
 
 import outside_hook_honour as honour
 import outside_hook_privacy as privacy
+from sessions_privacy_paths import _disk_case
 from outside_hook_privacy import Floor, NoTrustedStore, level_of, matches
 
 pytestmark = pytest.mark.usefixtures('privacy_git')
@@ -123,6 +124,19 @@ def _link(link, target):
         _winapi.CreateJunction(str(target), str(link))
     except (ImportError, AttributeError, OSError):
         pytest.skip('the OS refuses both a symlink and a junction here')
+
+
+def test_a_mark_covers_a_name_in_either_unicode_form(tmp_path):
+    # Fault: the mark holds one form of an accented letter, the file's name the other, and the file reads as unmarked.
+    one, two = 'caf\u00e9', 'cafe\u0301'
+    for mark, name in ((one, two), (two, one)):
+        assert all(matches(f'/{mark}/', f'{name}/s.txt', fold) for fold in (False, True))
+        assert matches('/caf?/', f'{name}/s.txt', False)
+    assert matches('/caf??/', f'{two}/s.txt', False) and matches('/cafe*/', f'{two}/s.txt', True)  # as git counts them
+    root = _config(tmp_path / 'proj', [(f'/{two}/', 'personal')])
+    _file(root / one / 's.txt')
+    assert _disk_case(str(root), f'{two}/s.txt') == f'{one}/s.txt'  # the rule holds the name as listed
+    assert level_of(root / one / 's.txt', FakeStore({root: {f'/{one}/': 'personal'}})) == 'personal'
 
 
 def test_link_under_own_to_restricted_target_is_restricted(tmp_path):

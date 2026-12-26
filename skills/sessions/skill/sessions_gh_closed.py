@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
-
+import git_start
 from sessions_base import FILES_DIR, NO_WINDOW, NOT_SET_UP, Refusal
 from sessions_files import SessionFile, load_session_files, write_atomic
 from sessions_directory import Caller
@@ -107,13 +107,8 @@ def parse_origin(url: str) -> str | None:
 
 
 def _git_origin(project: Path) -> str | None:
-    try:
-        done = subprocess.run(['git', '-C', str(project), 'remote', 'get-url', 'origin'], capture_output=True,
-                              text=True, encoding='utf-8', errors='replace', timeout=GIT_SECONDS,
-                              stdin=subprocess.DEVNULL, creationflags=NO_WINDOW if os.name == 'nt' else 0)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    # own: the project the user set up, never a chat's worktree
+    return git_start.text(project, 'remote', 'get-url', 'origin', seconds=GIT_SECONDS, own=True)
 
 
 def _run_gh(env: Mapping[str, str]) -> Gh:

@@ -5,10 +5,12 @@ What it answers is outside data: refusals name the step, never git's own message
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -17,13 +19,15 @@ from pathlib import Path
 from typing import Iterable, NamedTuple
 from urllib.parse import urlsplit
 
-from sinterlib import process
+from sinterlib import git_start, process
 from sinterlib.config import Refusal
 from sinterlib.outside_archive import MAX_DOWNLOAD, MAX_FILES, MAX_UNPACKED
+from sinterlib.outside_names import SHOWN_NAME, shown
 
 STEP_SECONDS = 300
 POLL_SECONDS = 0.25
 FIXTURE_CONFIG: tuple[str, ...] = ()  # a test lets file: through here and points an address at a local repository
+KEPT_BYTES = 1_000_000  # a file asked for alone, a marketplace list, is read once per entry it names
 ADDRESS = re.compile(r'https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~-]+)+/?')
 COMMIT = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 REVERTED = re.compile(r'\bThis reverts commit ([0-9a-f]{7,64})\b')
@@ -37,6 +41,9 @@ CONFIG = (
     'core.longpaths=true', 'protocol.allow=never', 'protocol.https.allow=always', 'fetch.recurseSubmodules=false',
     'submodule.recurse=false', 'gc.auto=0', 'maintenance.auto=false', 'log.showSignature=false', 'core.autocrlf=false')
 
+# Windows: no git.cmd earlier on PATH, whose shell reads a name from outside once more.
+PROGRAM = 'git.exe' if sys.platform == 'win32' else 'git'
+_program = functools.lru_cache(maxsize=8)(git_start.find_program)  # a batch starts git hundreds of times
 _locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)  # by clone: plugins share one
 _open: dict[str, Repository] = {}  # by clone; a batch's folder is new, so none is ever another batch's
 
@@ -70,7 +77,10 @@ def _git(work: Path, args: list[str], given: bytes = b'', allowed: tuple[int, ..
     home = work / 'home'
     home.mkdir(parents=True, exist_ok=True)
     settings = [part for entry in CONFIG for part in ('-c', entry)]
-    command = ['git', *settings, *FIXTURE_CONFIG, *args]
+    program = _program(PROGRAM, os.environ.get('PATH'))
+    if program is None:
+        raise Refusal('git did not start')
+    command = [program, *settings, *FIXTURE_CONFIG, *args]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as standard_in:
         standard_in.write(given)
         standard_in.seek(0)
@@ -98,7 +108,8 @@ def _git(work: Path, args: list[str], given: bytes = b'', allowed: tuple[int, ..
         if code not in allowed:
             raise Refusal(failure or 'git could not read the repository')
         out.seek(0)
-        return code, out.read(MAX_UNPACKED + MAX_FILES * 100)
+        # Never more than is there: a read sets the whole size asked for aside first, 600 MB for each small answer.
+        return code, out.read(min(os.fstat(out.fileno()).st_size, MAX_UNPACKED + MAX_FILES * 100))
 
 
 class Repository:
@@ -109,6 +120,11 @@ class Repository:
         self._present: set[str] = set()
         self._files: dict[str, dict[str, File]] = {}
         self._head = ''
+        # Numbers name content: what git once answered of one stays true, as does what the head, fetched once, holds.
+        self._size_of: dict[str, int] = {}
+        self._kept: dict[str, bytes] = {}
+        self._last: dict[str, str] = {}
+        self._older: dict[tuple[str, str], bool] = {}
 
     def _run(self, *args: str, given: bytes = b'', allowed: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
         return _git(self.work, ['--git-dir', str(self.folder), *args], given, allowed)
@@ -144,13 +160,18 @@ class Repository:
         return self._head
 
     def last_change(self, folder: str) -> str:
-        found = self._run('log', '-1', '--format=%H', HEAD, '--', f':(literal){folder}')[1].decode('ascii').strip()
-        if not COMMIT.fullmatch(found):
-            raise Refusal('its folder is not in the repository')
-        return found
+        if folder not in self._last:
+            found = self._run('log', '-1', '--format=%H', HEAD, '--', f':(literal){folder}')[1].decode('ascii').strip()
+            if not COMMIT.fullmatch(found):
+                raise Refusal('its folder is not in the repository')
+            self._last[folder] = found
+        return self._last[folder]
 
     def is_ancestor(self, older: str, newer: str) -> bool:
-        return older == newer or self._run('merge-base', '--is-ancestor', older, newer, allowed=(0, 1))[0] == 0
+        if (older, newer) not in self._older:
+            self._older[older, newer] = older == newer or self._run('merge-base', '--is-ancestor', older, newer,
+                                                                    allowed=(0, 1))[0] == 0
+        return self._older[older, newer]
 
     def files(self, commit: str) -> dict[str, File]:
         """Every path of the commit's own list, an export-ignore one too. A name that is no UTF-8 keeps its odd bytes
@@ -164,7 +185,10 @@ class Repository:
         for entry in filter(None, entries):
             about, _, name = entry.partition(b'\t')
             mode, _, blob = about.decode('ascii').split()
-            found[name.decode('utf-8', 'surrogateescape')] = File(mode, blob)
+            path = name.decode('utf-8', 'surrogateescape')
+            if path in found:  # which of the two a checkout writes is git's affair
+                raise Refusal(f'two entries of one name in the repository: {shown(path)[:SHOWN_NAME]}')
+            found[path] = File(mode, blob)
         self._files[commit] = found
         return found
 
@@ -187,11 +211,14 @@ class Repository:
         wanted = sorted(set(blobs))
         if not wanted:
             return {}
+        if len(wanted) == 1 and wanted[0] in self._kept:
+            return {wanted[0]: self._kept[wanted[0]]}
         with _locks[str(self.folder)]:
-            missing = [name for name, size in self._sizes(wanted).items() if size is None]
+            sizes = self._sizes(wanted)
+            missing = [name for name, size in sizes.items() if size is None]
             if missing:
                 self.fetch([], ('\n'.join(missing) + '\n').encode('ascii'))
-        sizes = self._sizes(wanted)
+                sizes = self._sizes(wanted)
         if None in sizes.values():
             raise Refusal('a file of the repository could not be fetched')
         if sum(sizes.values()) > MAX_UNPACKED:
@@ -204,12 +231,18 @@ class Repository:
                 raise Refusal('git gave another file than asked for')
             place = start + sizes[name] + 1
             found[name] = out[start:place - 1]
+        if len(wanted) == 1 and sizes[wanted[0]] <= KEPT_BYTES:
+            self._kept.update(found)
         return found
 
     def _sizes(self, blobs: list[str]) -> dict[str, int | None]:
-        out = self._run('cat-file', '--batch-check=%(objectname) %(objectsize)', given='\n'.join(blobs).encode('ascii'))[1]
-        answers = (line.split() for line in out.decode('ascii').splitlines())
-        return {name: int(size) if size.isdigit() else None for name, size in answers}
+        """None: not here (yet)."""
+        asked = [name for name in blobs if name not in self._size_of]
+        if asked:
+            out = self._run('cat-file', '--batch-check=%(objectname) %(objectsize)', given='\n'.join(asked).encode('ascii'))[1]
+            answers = (line.split() for line in out.decode('ascii').splitlines())
+            self._size_of.update({name: int(size) for name, size in answers if size.isdigit()})
+        return {name: self._size_of.get(name) for name in blobs}
 
 
 def _pathspecs(paths: Iterable[str]) -> list[str]:

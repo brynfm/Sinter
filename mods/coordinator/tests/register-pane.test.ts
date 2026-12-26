@@ -173,7 +173,7 @@ test('an older sessions.py without here --json: the plain line still shows, the 
   expect(w.statuses.at(-1)).toBe('j51 build 3/7 · next j54')
   const ui = await mountPane($)
   expect((await ui.find({ type: 'Text', text: /^Not updated/ }))?.text).toBe(
-    'Not updated: here --json exit 2: sessions.py: error: unrecognized arguments: --json (sessions.py is older than the mod: run sinter.py install)')
+    'Not updated: here --json exit 2: sessions.py: error: unrecognized arguments: --json (sessions.py is older than the mod: run sinter.py install --harness claude)')
   await w.clock.advance(2 * MIN + 10_000) // the coordinator publishes its log with the next board
   expect(logged(w, 'here --json exit 2')).toBe(true)
 })

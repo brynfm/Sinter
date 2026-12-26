@@ -15,7 +15,7 @@ import { rollTheDay, takeRoll, type Tick } from './steps.ts'
 // seconds; past this the run counts as failed: a failed board read, the next tick tries again.
 const TICK_TIMEOUT_MS = ADVANCE_TIMEOUT_MS
 const MISSING = "invalid choice: 'tick'" // argparse's words, exit 2: the installed sessions.py is older than the mod
-const MISSING_NOTE = 'sessions.py has no tick (older than the mod: run sinter.py install): separate commands this load'
+const MISSING_NOTE = 'sessions.py has no tick (older than the mod: run sinter.py install --harness claude): separate commands this load'
 
 // A tick taken in. `board` always: a whole run that failed is a failed board read (`failed`).
 export type Cycle = { roll?: Ran; board: Ran; advance?: Ran; line: LineReading; failed: boolean }
@@ -102,7 +102,7 @@ export async function runCycle($: EngineInterface, tick: Tick): Promise<number |
   if (live.tickMissing) return rollTheDay($, tick)
   const pane = live.dashboard !== null && (await paneWanted($).catch(() => false))
   const run = live.advanceChain.then(() => tickTaken($, tick, pane))
-  live.advanceChain = run.catch(() => {})
+  live.advanceChain = run.then(() => {}, () => {}) // no value: the chain would hold a second whole board (live.page has one)
   const cycle = await run
   if (cycle === null) {
     live.tickMissing = true

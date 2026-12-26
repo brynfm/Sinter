@@ -425,3 +425,12 @@ def test_copies_match_chat_pack():
     assert len(samples) >= 20
     for value in samples:
         assert script._plain(value) == chat_pack._plain(value), value
+
+
+def test_a_link_waiting_at_the_temporary_name_is_never_written_through(tmp_path):
+    """Fault: a link left in the output folder has the script write over another file of the user's."""
+    users, made = tmp_path / 'users.txt', tmp_path / ZIP
+    users.write_text('mine', encoding='utf-8')
+    users.with_name(f'.{ZIP}.tmp').hardlink_to(users)
+    load_script()._write_file(made, b'new')
+    assert (users.read_text(encoding='utf-8'), made.read_bytes()) == ('mine', b'new')

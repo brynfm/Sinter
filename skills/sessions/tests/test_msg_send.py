@@ -12,6 +12,7 @@ import sessions_msg
 import sessions_msg_members as members
 import sessions_msg_send as msg
 import sessions_msg_store as msg_store
+import sessions_msg_task as msg_task
 import sessions_role_store as roles
 import sessions_sender_verbs as sender_verbs
 import sessions_store as store
@@ -30,7 +31,7 @@ PI_ID = PI_PREFIX + 'builder-row'
 KEPT_OUT = ('messages', 'msg_log')  # spec T7: every other table unchanged
 
 
-def fake_speaker(env, project_folder, conn, walk, *, now=None):
+def fake_speaker(env, project_folder, conn, walk, *, now=None, given=None):
     """Task 3's speaker as its interface says: a worker refused; a chat member only while admitted; a sessions row."""
     if 'FAKE_WORKER' in env:
         raise Refusal(WORKER)
@@ -38,7 +39,7 @@ def fake_speaker(env, project_folder, conn, walk, *, now=None):
         chat = msg_store.chat_member(conn, env['FAKE_MEMBER'])
         if chat is None or chat.state != 'member':
             raise Refusal(NOT_MEMBER)
-        return members.Speaker(chat.member_id, chat.harness, chat.label, None)
+        return members.Speaker(chat.member_id, chat.harness, chat.label, None, members.WALK)
     found = conn.execute('SELECT id, conversation_id, name FROM sessions WHERE id = ?', (int(env['FAKE_ROW']),)).fetchone()
     if found is None:
         raise Refusal(NOT_MEMBER)
@@ -144,7 +145,7 @@ def test_round_trip_send_peek_inbox_sent_collected(world, capsys):
     assert msg.AGREEMENT_LINE in out and out[-1] == msg.RESUME.format(id=0)
     assert world.rows()[0].collected_at is None
     world.sent(world.a)
-    assert capsys.readouterr().out.strip() == f'm1 to {X} note, stored {STAMP}, not collected yet'
+    assert capsys.readouterr().out.strip() == f'm1 to {X} note, stored {STAMP}, not collected yet, not rung (no codex command found)'
     later = NOW + timedelta(minutes=3)
     world.inbox(X, now=later)
     assert header(1, 'claude', 'Builder', str(world.a)) in capsys.readouterr().out
@@ -251,7 +252,7 @@ def test_send_refusals_self_unknown_pending_left_revoked_unknown_role(world):
     for member, state in ((PENDING, 'pending'), (LEFT, 'left'), (REVOKED, 'revoked')):
         assert refused(world.send, world.a, member) == msg.NOT_TAKING.format(to=member, state=state)
     assert refused(world.send, world.a, 'role:reviewer') == msg.NO_ROLE.format(role='reviewer')
-    assert refused(world.send, world.a, 'role:coordinator') == msg.NO_ROLE.format(role='coordinator')
+    assert refused(world.send, world.a, 'role:coordinator') == msg.NO_SEAT
     assert refused(world.send, world.a, X, ' \n\t ') == msg.BLANK
     assert refused(world.send, world.a, X, 'x' * (msg.MSG_TEXT_MAX + 1)).startswith('the message is 4001 characters')
     assert world.rows() == []
@@ -310,7 +311,7 @@ def test_role_inbox_after_takeover_former_holder_sees_none(world, capsys):
 
 
 def test_coordinator_without_binding_read_by_mirror_holder(world, tmp_path, capsys):
-    assert refused(world.send, X, 'role:coordinator') == msg.NO_ROLE.format(role='coordinator')
+    assert refused(world.send, X, 'role:coordinator') == msg.NO_SEAT
     coordinated(tmp_path)
     coordinator_file(tmp_path, SID_A, 100, START)
     assert world.send(X, 'role:coordinator', 'For the coordinator.') == 0
@@ -610,17 +611,83 @@ def test_role_held_by_an_s1_codex_member_refused(world):
     assert world.send(world.a, 'role:review') == 0
 
 
+def test_the_chat_linked_to_a_coordinating_member_reads_the_roles_messages_and_gives_its_tasks(world, capsys):
+    """Faults: a coordinator outside Claude nobody can write to, or that can give no work; another chat, or one no longer
+    admitted, that reads or gives for it."""
+    with _writing(world.folder) as conn:
+        roles.add_member(conn, roles.Member('coordinator', 'codex-1234abcd', None, 'codex', None, None, 'Reviewer', STAMP,
+                                            'owner', None, X))
+    world.seat('coordinator', 'codex-1234abcd')
+    assert world.send(world.a, 'role:coordinator', 'The slope is done.') == 0
+    capsys.readouterr()
+    assert world.inbox(Y) == 0 and 'The slope is done.' not in capsys.readouterr().out
+    assert world.inbox(X) == 0 and 'The slope is done.' in capsys.readouterr().out
+    assert world.rows()[0].collected_by == X
+    assert refused(world.send, X, 'role:coordinator', 'Rename the file.', kind='task') == msg.SELF
+    assert refused(world.send, Y, X, 'Rename the file.', kind='task') == msg_task.ONLY_COORDINATOR
+    assert world.send(X, Y, 'Rename the file.', kind='task') == 0
+    with _writing(world.folder) as conn:
+        msg_store.set_state(conn, X, 'revoked', STAMP, None)
+    assert refused(world.send, world.a, 'role:coordinator') == msg.SEAT_LEFT
+    assert len(world.rows()) == 2
+
+
 def test_recipient_moved_between_check_and_write_stores_nothing(world, monkeypatch):
     """Review T4-M3: the write transaction's target differs from the one the checks judged: refused, no row."""
     real, calls = msg._target, []
 
-    def moving(conn, project_folder, who, to):
+    def moving(conn, project_folder, who, to, giver):
         calls.append(to)
-        target = real(conn, project_folder, who, to)
-        return target if len(calls) == 1 else real(conn, project_folder, who, Y)
+        target = real(conn, project_folder, who, to, giver)
+        return target if len(calls) == 1 else real(conn, project_folder, who, Y, giver)
     monkeypatch.setattr(msg, '_target', moving)
     assert refused(world.send, world.a, X) == msg.RECIPIENT_MOVED
     assert world.rows() == []
+
+
+def test_a_task_to_a_role_goes_to_the_codex_chat_that_holds_it_then(world, tmp_path, monkeypatch, capsys):
+    """The coordinator names the role: the task lands with whoever holds it at the write, and with nobody else."""
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_A, 100, START + 100)
+
+    def task(who, text='Rename the file.', to='role:terrain'):
+        return world.send(who, to, text, kind='task')
+
+    def landed():
+        return [(row.to_member, row.to_role, row.body) for row in world.rows()]
+    world.seat('terrain', X)
+    for sender in (X, Y, world.b):  # its holder too
+        assert refused(task, sender) == msg_task.ONLY_COORDINATOR
+    capsys.readouterr()
+    assert task(world.a) == 0
+    assert capsys.readouterr().out.startswith(f'terrain is with the Codex chat Reviewer ({X}): the task goes there.\n')
+    world.seat('terrain', Y, revision=1)
+    assert task(world.a) == 0  # the same words to the next holder: another message
+    sent = [(X, None, 'Rename the file.'), (Y, None, 'Rename the file.')]
+    assert landed() == sent
+    message_text = msg._message_text
+
+    def switched(*args):  # after the checks, before the write
+        world.seat('terrain', X, revision=2)
+        return message_text(*args)
+    with monkeypatch.context() as patch:
+        patch.setattr(msg, '_message_text', switched)
+        assert refused(task, world.a, 'Add the slope.') == msg.RECIPIENT_MOVED
+    world.seat('terrain', Y, revision=3)
+    with _writing(world.folder) as conn:
+        msg_store.set_state(conn, Y, 'revoked', STAMP, None)
+    assert refused(task, world.a) == msg.NOT_TAKING.format(to=Y, state='revoked')
+    assert refused(task, X) == refused(task, world.b) == msg_task.ONLY_COORDINATOR  # no word of the chat or its state
+    world.seat('terrain', str(world.b), revision=4)
+    for name in ('terrain', 'coordinator'):
+        assert ('queue it: sessions.py queue terrain' in refused(task, world.a, to=f'role:{name}')) == (name == 'terrain')
+    with _writing(world.folder) as conn:  # members and no seat yet
+        roles.add_member(conn, roles.Member('hedges', X, None, 'codex', None, None, 'Reviewer', STAMP, 'owner', None))
+    for name, way in (('Terrain', 'queue terrain'), ('hedges', 'queue hedges'), ('marsh', 'no role marsh')):
+        assert way in refused(task, world.a, to=f'role:{name}'), name
+        assert refused(task, world.b, to=f'role:{name}') == msg_task.ONLY_COORDINATOR
+    assert refused(world.send, X, 'terrain').endswith('; the role is --to role:terrain')
+    assert landed() == sent
 
 
 def test_sent_and_frame_reclean_stored_fields(world, capsys):

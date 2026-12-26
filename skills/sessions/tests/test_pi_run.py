@@ -24,6 +24,7 @@ import sessions_pi_runner as runner
 import sessions_pi_state as pi_state
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, git_project, me,
                      triaged)
+from land_helpers import committed_once
 from sessions_base import State, process_creation_time, process_state
 from sessions_land_state import pid_view
 from sessions_pace import places_now
@@ -50,7 +51,7 @@ sessions_pi_models.PI_PROBE = lambda argv: (0, json.dumps({'status': 'ready', 'a
 sessions_pi_identity._ancestor_pids = lambda: []
 sessions_pi_identity._job_member_pids = lambda: []
 sessions_pi_identity._runner_mark_at = lambda pid: False
-sessions_directory._process_rows = lambda: None
+sessions_directory._process_rows = list
 sessions_directory._markers_above = lambda: set()
 import role_identity, sessions_caller_proof  # j676: this child runs under pytest, not Claude: conftest's honest caller
 sessions_caller_proof.PROVE = lambda env, records, records_read, linked_ids, walk_reader=None: (
@@ -63,12 +64,10 @@ sys.exit(sessions.main(sys.argv[2:], {**os.environ, **seams['env']}))
 class Pi:
     def __init__(self, tmp_path, monkeypatch, jobs=7, fix_rounds=1):
         self.root, self.state = tmp_path, Path(os.environ['SINTER_PI_STATE'])
-        self.project = git_project(tmp_path, monkeypatch)
+        self.project = git_project(tmp_path, monkeypatch, init=False)
         (tmp_path / '.gitconfig').write_text('[user]\n\tname = Pi Test\n\temail = pi@example.invalid\n', encoding='utf-8')
         (self.project / 'app.txt').write_text('old', encoding='utf-8')
-        git(self.project, 'add', '-A')
-        git(self.project, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'base')
-        self.head = git(self.project, 'rev-parse', 'HEAD')
+        self.head = committed_once(tmp_path, 'pi-run', self.project)
         crew(tmp_path)
         for number in range(1, jobs + 1):
             assert cli(tmp_path, 'job', 'new', 'Fix the parser' if number == 7 else f'Job {number}', **ME) == 0
@@ -166,9 +165,15 @@ def live_record(pi, run, job, model):
                                           'view': pid_view()})
 
 
+def earlier_clone(repo, clone):
+    """Made as every version before own_store made it: from the folder. Those must go on resuming."""
+    clone.parent.mkdir(parents=True, exist_ok=True)
+    git(clone.parent, 'clone', '-q', '--shared', '--no-checkout', '--', str(repo), str(clone))
+
+
 def chain(pi, count):
     clone = pi.state / 'work' / 'j7-1'
-    clone.mkdir(parents=True)
+    earlier_clone(pi.project, clone)
     for number in range(1, count + 1):
         pi_state.write_record(pi.state, f'j7-{number}', {'job': 'j7', 'state': 'failed', 'clone': str(clone),
                                                          'project': str(pi.project), 'repo': str(pi.project),
@@ -412,8 +417,9 @@ def test_run_not_counted_against_day_or_pace(pi, monkeypatch, capsys):
 def test_run_id_printed_before_wait(pi, monkeypatch, capsys):
     seen = []
     monkeypatch.setattr(sessions_pi, 'wait_run', lambda state, run, poll=2.0: seen.append(capsys.readouterr().out) or 0)
+    monkeypatch.setattr(runner, 'newer_line', lambda: 'Pi is newer.')
     assert pi.run(wait=True) == 0
-    assert seen and seen[0].startswith('j7-1: Pi run started')
+    assert seen and seen[0].startswith('j7-1: Pi run started') and seen[0].endswith('Pi is newer.\n')
 
 
 def test_run_end_to_end_fake_pi(pi, capsys):
@@ -527,8 +533,9 @@ def test_d3_resume_same_project_and_checkout(tmp_path):
     project = tmp_path / 'project'
     repo = project / 'checkout'
     repo.mkdir(parents=True)
+    git(repo, 'init', '-q')
     clone = tmp_path / 'work' / 'j7-1'
-    clone.mkdir(parents=True)
+    earlier_clone(repo, clone)
     pi_state.write_record(tmp_path, 'j7-1', {'job': 'j7', 'state': 'failed', 'project': str(project),
                                             'repo': str(repo), 'clone': str(clone), 'session': 'sinter-j7-1'})
     resumed = sessions_pi._resumed(tmp_path, 'j7', 'j7-1', project, repo)
@@ -583,13 +590,15 @@ def test_two_processes_one_job(pi):
 
 
 def test_status_write_works_while_pi_run_waits(pi):
-    pi.rounds([[{'sleep': 4}, edit('good'), {'sample': True}]])
+    released = pi.root / 'released'
+    pi.rounds([[{'until': str(released)}, edit('good'), {'sample': True}]])
     process = pi.spawn(*pi.argv(wait=True))
     try:
         first = process.stdout.readline()
         assert first.startswith('j7-1: Pi run started') and process.poll() is None
         assert cli(pi.root, 'status', '--doing', 'Waiting on Pi', **ME) == 0
         assert process.poll() is None
+        released.touch()
         assert process.wait(timeout=WAIT) == 0 and 'Pi run j7-1: done.' in process.stdout.read()
     finally:
         if process.poll() is None:
@@ -691,7 +700,8 @@ def test_starting_record_past_the_bound_counts_dead(pi, monkeypatch):
 
 def test_run_outlives_its_killed_waiter(pi):
     """Focus 4: the dispatcher's shell stopped mid-run: the runner goes on, ends done, a fresh session sees it."""
-    pi.rounds([[{'sleep': 3}, edit('good'), {'sample': True}]])
+    released = pi.root / 'released'
+    pi.rounds([[{'until': str(released)}, edit('good'), {'sample': True}]])
     process = pi.spawn(*pi.argv(wait=True))
     try:
         assert process.stdout.readline().startswith('j7-1: Pi run started') and process.poll() is None
@@ -699,6 +709,7 @@ def test_run_outlives_its_killed_waiter(pi):
         process.kill()
         process.wait(timeout=WAIT)
     assert pi_state.read_run(pi.state, 'j7-1').live
+    released.touch()
     assert pi.ended()['state'] == 'done'
     status = pi.spawn('pi', 'status', 'j7-1', who=SHIPS)
     assert status.wait(timeout=WAIT) == 0 and 'Pi run j7-1: done.' in status.stdout.read()

@@ -20,7 +20,7 @@ export const toastCommand = (root: string, toast: Toast, platform: Platform): { 
     return {
       argv: [
         'osascript', '-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv)',
-        '-e', 'end run', toast.title, toast.text,
+        '-e', 'end run', '--', toast.title, toast.text,
       ],
     }
   return null

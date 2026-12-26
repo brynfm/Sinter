@@ -21,8 +21,11 @@ from pathlib import Path
 import role_identity as identity  # the owner's console proof (approvals --apply's, msg admit's)
 import sessions_store as store  # beside this script: the project's sessions database
 import sessions_user_view as user_view  # process_walk read through the module: tests set the walk there
+import sessions_wake_file as wake_file
 from sessions_base import _clock, _line, NOT_SET_UP, process_state, Refusal, SESSION_ID, _stamp, State
-from sessions_coordination import coordinator_process, project_coordinator
+from sessions_coordination import Coordinator, coordinator_process
+from sessions_coordinator_store import note_pacing
+from sessions_seat import closed_to_seat, project_seat
 from sessions_directory import build_directory, find_caller, _session_caller
 from sessions_files import _reading, _writing
 
@@ -37,12 +40,13 @@ RELAY_REFUSED = ("--relayed is the coordinator's, from its proven own process (a
                  "a session's own window; never records relayed words as typed.")
 RESUME_REFUSED = ("halt resume is the coordinator's, from its proven own process: ask the coordinator to record the "
                   "user's resume. The user's request in this window goes ahead as their own prompt.")
+USER_ENDS = ' The user ends a halt in their own terminal: sessions.py halt resume --words "<their words>".'
 UNREADABLE_BY = 'an unreadable halt record'  # M3: a stored halt this version cannot read still holds
 NOTHING_TO_RESUME = 'No stop, pause or wrap-up stands: nothing to resume.'
 NO_COORDINATOR = ("This project has no coordinator, so nothing would hold sends and no session could end a halt: none "
                   'set. Stop sessions in their own windows.')
-CONSOLE_REFUSED = ("halt resume without a session is the user's own, at their own terminal: the console check did not "
-                   'pass. Nothing changed. A coordinator outside Claude Code (Codex, Pi) records the user\'s resume '
+CONSOLE_REFUSED = ("halt resume without a session is the user's own, at their own terminal (never a Herdr window): the "
+                   'console check did not pass. Nothing changed. A coordinator outside Claude Code (Codex, Pi) records the user\'s resume '
                    'with --relayed.')
 AT_CONSOLE = 'the user at the console'
 
@@ -73,7 +77,15 @@ def _halt_from(value: object) -> Halt | None:
 def current(project: Path) -> Halt | None:
     """The project's standing halt, read in the command's own scope when it has one; None with no database."""
     with _reading(project) as conn:
-        return _halt_from(store.get_setting(conn, SETTING)) if conn is not None else None
+        return standing_in(conn) if conn is not None else None
+
+
+def standing_in(conn: store.Connection) -> Halt | None:
+    """current, on a connection that is open."""
+    try:
+        return _halt_from(store.get_setting(conn, SETTING))
+    except ValueError:  # no JSON: it stands, as any other this version cannot read
+        return _halt_from({'state': UNREADABLE_BY})
 
 
 def held_line(halt: Halt) -> str:
@@ -86,6 +98,13 @@ def stop_line(halt: Halt) -> str:
     how = 'relayed by' if halt.relayed else 'typed in'
     then = 'finish the step in hand, then park' if halt.state == 'wrap-up' else 'start no new step'  # review M4
     return f'Stop: {halt.state} since {_clock(halt.since)} ({how} {halt.by}); {then}.'
+
+
+def outside_line(project: Path, halt: Halt) -> str:
+    """stop_line for a chat outside Claude, with how it ends; a private session name reads "a chat"."""
+    from sessions_external import _holds_private  # call time: it loads most of the skill
+    shown = dataclasses.replace(halt, by='a chat') if _holds_private(project, halt.by) else halt
+    return stop_line(shown) + USER_ENDS
 
 
 def halt_data(halt: Halt | None) -> dict | None:
@@ -129,14 +148,19 @@ def run_halt(root: Path, env: Mapping[str, str], now: datetime, action: str | No
         project, name, session = _session_writer(root, env, now, action, relayed, state_of)
     halt = Halt(state=action, since=_stamp(now), by=name, relayed=relayed, words=said)
     with _writing(project) as conn:
-        standing = _halt_from(store.get_setting(conn, SETTING))
+        standing = standing_in(conn)
         if action == RESUME and standing is None:
             print(NOTHING_TO_RESUME)
             return 0
         store.set_setting(conn, SETTING, {'state': None if action == RESUME else action, 'at': halt.since, 'by': name,
                                           'session': session, 'relayed': relayed, 'words': said})
+        if action == RESUME:
+            note_pacing(conn, store.read_coordinator(conn) or {})  # a coordinator outside Claude: its plan goes on now
     if standing is not None and action == RESUME:
         print(f'Resumed: the {standing.state} since {_clock(standing.since)} ended; automatic sends go out again.')
+        wake_file.wake_cleared(project, env, now)
+        from sessions_claude_wake import halt_ended  # call time: it reads the halt from here
+        halt_ended(root, project)
     else:
         print(f"{held_line(halt)}: advance, the mod's Carry on and its stall wakes hold until the user's resume "
               '(sessions.py halt resume --words "<their words>").')
@@ -157,15 +181,17 @@ def _console_owner(root: Path, env: Mapping[str, str]) -> Path:
 
 def _session_writer(root: Path, env: Mapping[str, str], now: datetime, action: str, relayed: bool,
                     state_of: Callable[[int, int | None], State]) -> tuple[Path, str, str]:
-    """A session's write: its project, its name with its short id (j769 M1: a name alone can pass as the user's), its
-    id. Setting needs a coordinator (j769 I1 a); relaying or resuming, the coordinator's proven own process (I2)."""
+    """A session's write: its project, its name with its short id (a name alone can pass as the user's), its id. Setting
+    needs a coordinator in any tool; relaying or resuming, a Claude one's own process."""
     caller = _session_caller(root, env)
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None and action != RESUME:
+    seated = project_seat(caller.root)
+    if seated is None and action != RESUME:
         raise Refusal(NO_COORDINATOR)
-    if (relayed or action == RESUME) and (
-            coordinator is None or coordinator_process(caller, coordinator, state_of) is not True):
-        raise Refusal(RELAY_REFUSED if relayed else RESUME_REFUSED)
+    if relayed or action == RESUME:
+        holder = seated.record if seated is not None else None
+        if not isinstance(holder, Coordinator) or coordinator_process(caller, holder, state_of) is not True:
+            closed = closed_to_seat(caller.root, 'halt --relayed' if relayed else 'halt resume by a session')
+            raise Refusal(closed + USER_ENDS if closed is not None else RELAY_REFUSED if relayed else RESUME_REFUSED)
     directory = build_directory(root, env, now, state_of, caller=caller)
     you = next((row for row in directory.running if row.is_you), None)
     short = caller.session_id[:8]

@@ -4,15 +4,19 @@ sessions skill holding only what rollback reads; never a real store."""
 import json
 import os
 import sqlite3
+import struct
 import subprocess
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
 from helpers import World
-from sinterlib import store_restore, store_scan
+from sinterlib import migrate_store, store_restore, store_scan
+
+SESSIONS_SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 
 NOW = datetime(2026, 12, 18, 9, 30, 0)
 LATER = datetime(2026, 12, 18, 9, 31, 0)
@@ -242,7 +246,6 @@ def test_a_store_with_no_local_upgrade_record_is_restored_only_with_include_else
 
 def test_the_store_rules_match_the_sessions_skill():
     """sinterlib cannot import the skill (rollback undoes it): its copies of the skill's rules stay equal."""
-    from conftest import SESSIONS_SKILL
     sys.path.insert(0, str(SESSIONS_SKILL))
     try:
         import role_fence
@@ -305,30 +308,94 @@ def test_a_restore_refused_before_its_copy_keeps_no_aside(tmp_path, monkeypatch)
     assert read(path)[0] == 24 and not asides(path)
 
 
-class _PragmaFails:
-    """A store connection whose journal-mode switch raises an error no step expects."""
-    def __init__(self, conn):
-        self._conn = conn
+def test_a_write_that_lands_while_the_restore_waits_for_its_lock_is_not_lost(tmp_path, monkeypatch):
+    # Fault: the counter is read, a writer still commits, and the backup goes over a row no aside copy has.
+    path = upgraded(World(tmp_path), store(tmp_path), logged=False)
+    found = store_scan.Store(path, 24, path.parent / 'backup' / 'pre-v24-2026-12-17.db', 22)
+    kept, keep = read(path)[1], type(store_scan.guard(path)).keep
 
-    def execute(self, sql, *args):
-        if sql == 'PRAGMA journal_mode = DELETE':
-            raise sqlite3.OperationalError('disk I/O error')
-        return self._conn.execute(sql, *args)
+    def late(guard, conn):
+        if guard._database == path:
+            writer = sqlite3.connect(path)
+            writer.execute("INSERT INTO notes VALUES ('late')")
+            writer.commit()
+            writer.close()
+        keep(guard, conn)
+    monkeypatch.setattr(type(store_scan.guard(path)), 'keep', late)
+    outcome, lines = store_restore.restore_one(found, LATEST)
+    assert outcome == store_restore.UNTOUCHED and 'a write came after its aside copy' in lines[0], lines
+    assert read(path) == (24, sorted([*kept, 'late']))
 
-    def __getattr__(self, name):
-        return getattr(self._conn, name)
+
+def test_a_journal_put_beside_the_aside_copy_is_not_played_back(tmp_path, monkeypatch):
+    # Fault: the aside copy's own check opens it anew and plays back a journal put there since, which names a file.
+    path = upgraded(World(tmp_path), store(tmp_path), logged=False)
+    outside, mark = tmp_path / 'outside.txt', bytes.fromhex('d9d505f920a163d7')
+    outside.write_text('mine')
+    name, planted = outside.as_posix().encode(), []
+    journal = ((mark + struct.pack('>IIIII', 0, 1, 2, 512, 4096)).ljust(512, b'\0') + struct.pack('>I', 262145) + name
+               + struct.pack('>II', len(name), sum(name)) + mark)
+
+    def plants(seconds):
+        def progress(status, remaining, total):
+            for partial in path.parent.glob('backup/*.partial'):
+                planted.append(partial)
+                partial.with_name(partial.name + '-journal').write_bytes(journal)
+        return progress
+    monkeypatch.setattr(store_restore, '_deadline', plants)
+    store_restore._take_aside(path, 24, LATEST)
+    assert planted and outside.read_text() == 'mine'
+
+
+@pytest.mark.parametrize('step', ['drain', 'restore'])
+def test_a_reader_beside_an_open_journal_leaves_the_store_and_what_the_journal_names(tmp_path, monkeypatch, step):
+    # Fault: the lock ends in SQLite's own ROLLBACK, or a close, which deletes the file named at the journal's end.
+    path = upgraded(World(tmp_path), store(tmp_path), logged=False)
+    found = store_scan.Store(path, 24, path.parent / 'backup' / 'pre-v24-2026-12-17.db', 22)
+    outside, before = tmp_path / 'outside.txt', read(path)
+    outside.write_text('mine')
+    name, ends = outside.as_posix().encode(), type(store_scan.guard(path)).end
+    reader, calls = sqlite3.connect(path, isolation_level=None, check_same_thread=False), []
+
+    def beside_a_reader(guard, conn, *more):
+        calls.append(guard)
+        if len(calls) == (1 if step == 'drain' else 2):
+            with path.with_name(path.name + '-journal').open('ab') as journal:
+                journal.write(struct.pack('>I', 262145) + name + struct.pack('>II', len(name), sum(name))
+                              + bytes.fromhex('d9d505f920a163d7'))
+            reader.execute('BEGIN')
+            reader.execute('SELECT * FROM notes').fetchall()
+        return ends(guard, conn, *more)
+    monkeypatch.setattr(type(store_scan.guard(path)), 'end', beside_a_reader)
+    drain = store_restore._drain
+
+    def then_wrong_header(target):  # SQLite corrects the page count within BEGIN, so the journal is open from there
+        if step == 'restore':
+            drain(target)
+        with target.open('r+b') as file:
+            file.seek(28)
+            file.write(struct.pack('>I', 99))
+            file.seek(92)
+            file.write(struct.pack('>I', 999))
+        if step == 'drain':
+            drain(target)
+    monkeypatch.setattr(store_restore, '_drain', then_wrong_header)
+    outcome, lines = store_restore.restore_one(found, LATEST)
+    assert outcome == store_restore.UNTOUCHED and 'left as it is' in lines[0], lines
+    assert step == 'drain' or 'it could not be locked' in lines[0], lines
+    reader.close()
+    store_scan._sqlite_journal().finish_held()
+    assert outside.read_text() == 'mine' and read(path) == before
 
 
 def test_an_unexpected_error_before_the_copy_reads_the_store_and_keeps_its_aside(tmp_path, monkeypatch):
     """RR27-F2: only an explicit refusal drops the aside; any other error reads the store after (D2.5)."""
     path = upgraded(World(tmp_path), store(tmp_path), logged=False)
     found = store_scan.Store(path, 24, path.parent / 'backup' / 'pre-v24-2026-12-17.db', 22)
-    real = store_scan.read_only
 
-    def opened(target, *args, **kwargs):
-        conn = real(target, *args, **kwargs)
-        return _PragmaFails(conn) if target == path and kwargs.get('check_same_thread') is False else conn
-    monkeypatch.setattr(store_scan, 'read_only', opened)
+    def fails(guard, conn):
+        raise sqlite3.OperationalError('disk I/O error')
+    monkeypatch.setattr(type(store_scan.guard(path)), 'delete_mode', fails)
     outcome, lines = store_restore.restore_one(found, LATEST)
     [aside] = asides(path)
     assert outcome == store_restore.UNTOUCHED and 'disk I/O error' in lines[0] and aside.as_posix() in lines[0], lines
@@ -343,3 +410,18 @@ def test_a_store_gone_since_the_survey_is_not_made_again(tmp_path):
     outcome, lines = store_restore.restore_one(found, LATEST)
     assert outcome == store_restore.UNTOUCHED and not path.exists(), lines
     assert store_restore._restore(found.backup, path, b'')[0] == store_restore.NOT_STARTED and not path.exists()
+
+
+def test_a_store_with_a_journal_sinter_did_not_write_is_left_as_it_is(tmp_path):
+    # Fault: a restore, or a move of the old install, opens such a store for writing.
+    path = tmp_path / 'sessions.db'
+    database(path, 5)
+    journal = path.with_name('sessions.db-journal')
+    journal.write_bytes(b'from elsewhere' + bytes.fromhex('d9d505f920a163d7'))
+    with pytest.raises(store_restore.Untouched, match='was not written by Sinter'):
+        store_restore._drain(path)
+    with pytest.raises(sqlite3.OperationalError, match='was not written by Sinter'):
+        store_scan.read_only(path, mode='rw')
+    with pytest.raises(migrate_store.SqliteCopyError, match='was not written by Sinter'):
+        migrate_store.content_hash(path)
+    assert journal.is_file()

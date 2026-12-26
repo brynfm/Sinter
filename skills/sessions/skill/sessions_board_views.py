@@ -6,13 +6,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sessions_base import (
-    ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, _parse_moment, _text, LINE_MAX, Queued, Record, ROADMAP_DATA_FILE,
+    ASKS_NUDGE, ASKS_WALK, _parse_moment, _text, LINE_MAX, Queued, Record, ROADMAP_DATA_FILE,
     ROADMAP_FOLDER, _stamp)
 from sessions_files import SessionFile
-from sessions_ask_items import Ask, asks_on_user, group_asks
-from sessions_coordination import Coordinator
+from sessions_ask_items import Ask
+from sessions_coordination import CoordinatorRecord
 from sessions_directory import Directory, Dormant
 from sessions_setup import read_settings
+from sessions_needs import ask_waits_now
 from sessions_park import Park
 from sessions_remote import _name as _asker_name
 import sessions_tokens
@@ -31,46 +32,40 @@ def _queued_data(item: Queued, directory: Directory) -> dict:
     return data
 
 
-def _closed_triage(coordinator: Coordinator | None, directory: Directory, entry: Dormant, work: Work,
+def _closed_triage(coordinator: CoordinatorRecord | None, directory: Directory, entry: Dormant, work: Work,
                    now: datetime) -> bool:
     """The `triage` flag of a closed entry in the board JSON: false (j478 T: a closed session is never due)."""
     return False
 
 
 class _BoardTitles:
-    """One source for repeated titles across separate reads. Only pre-database files have no jobs table."""
+    """One source for repeated titles across separate reads. No database yet: no jobs."""
 
-    def __init__(self, jobs: list[dict] | None, coordinator: Coordinator | None):
-        self.legacy = jobs is None
-        self.legacy_queue = self.legacy and coordinator is not None and coordinator.legacy_queue
+    def __init__(self, jobs: list[dict] | None):
         self.rows = {job['id']: job for job in jobs or [] if job['closedAt'] is None}
 
     def requests(self, file: SessionFile | None) -> list[dict]:
         out = []
         for entry in (file.backlog if file is not None else ()):
-            if not self.legacy or entry.id is not None:
-                job = self.rows.get(entry.id) if entry.id is not None else None
-                if not job or job['origin'] != 'handover' or _text(job['title']) != entry.job:
-                    continue
+            job = self.rows.get(entry.id) if entry.id is not None else None
+            if not job or job['origin'] != 'handover' or _text(job['title']) != entry.job:
+                continue
             out.append({'from': entry.from_name, 'job': entry.job, 'received': entry.received})
         return out
 
     def queue(self, items: list[Queued], directory: Directory) -> list[dict]:
         out = []
         for item in items:
-            if not self.legacy_queue or item.external is not None:
-                job = self.rows.get(item.id)
-                if not job or job['origin'] != ('external' if item.external is not None else 'queued') or (
-                        _text(job['title'])[:LINE_MAX] != item.job):
-                    continue
+            job = self.rows.get(item.id)
+            if not job or job['origin'] != ('external' if item.external is not None else 'queued') or (
+                    _text(job['title'])[:LINE_MAX] != item.job):
+                continue
             out.append(_queued_data(item, directory))
         return out
 
     def upcoming(self, file: SessionFile | None) -> dict:
         if file is None or file.status is None:
             return {'next': [], 'nextJobs': []}
-        if self.legacy and not file.next_jobs:
-            return {'next': list(file.status.next), 'nextJobs': []}
         pairs = [(n, line) for n, line in zip(file.next_jobs, file.status.next)
                  if n in self.rows and _text(self.rows[n]['title'] or f'j{n}')[:LINE_MAX] == line]
         return {'next': [line for _, line in pairs], 'nextJobs': [n for n, _ in pairs]}
@@ -83,17 +78,8 @@ class _BoardTitles:
         return top_data(work)
 
 
-def _shown_asks(directory: Directory) -> list[list[tuple[SessionFile, Ask]]]:
-    """j171 D3, D4: the asks on the board that wait on the user, as the user's items: running sessions only, answered
-    ones left out (the page's openAsksOf), grouped once by the one rule (`group_asks`)."""
-    found = [(file, ask) for row in directory.running if not row.empty
-             for file in [directory.files.get(row.session_id)] if file is not None for ask in asks_on_user(file.asks)]
-    return group_asks(found)
-
-
 def _shown_of(group: list[tuple[SessionFile, Ask]]) -> tuple[SessionFile, Ask]:
-    """j171 D3: a group's shown ask = its oldest neither `later` nor at-PC, else its oldest. Guards: decide.ts toasts
-    and wakes only non-sameAs asks, so a blocking member must be the shown one to reach the phone."""
+    """A group's shown ask (`group_asks`' rule)."""
     return group[0]  # group_asks puts it first
 
 
@@ -137,13 +123,10 @@ def _asks_data(file: SessionFile | None, record: Record | None, now: datetime,
     """A session's asks (j441): a command or, `run` empty, a question; `now` for a turn's question its session has
     taken no turn since: the prompt is waiting on the user's reply now (j444), not only something still owed.
     j171: `later` only when set; `sameAs` (`same_as`, from `_same_as`) only on another running session's duplicate."""
-    changed = record.status_updated_at if record is not None and record.status != 'busy' else None
     out = []
     for item in file.asks if file is not None else ():
-        at = _parse_moment(item.at)
-        waiting = item.turn and changed is not None and at is not None and at >= changed - ASK_NOW_SLACK
         out.append({'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at, 'job': item.job, 'blocks': item.blocks,
-                    'turn': item.turn, 'dialog': item.dialog, 'now': waiting, 'detail': item.detail, 'atPc': item.at_pc,
+                    'turn': item.turn, 'dialog': item.dialog, 'now': ask_waits_now(item, record), 'detail': item.detail, 'atPc': item.at_pc,
                     'answered': bool(item.answer)})
         if item.later:
             out[-1]['later'] = True

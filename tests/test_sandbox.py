@@ -55,6 +55,13 @@ def test_no_sandbox_turned_on_adds_nothing(tmp_path, monkeypatch):
     assert ctx.sandbox is None and ctx.machine['rules'] == ['one']
 
 
+def test_install_names_a_managed_settings_file_it_cannot_read(tmp_path, monkeypatch):
+    """Fault caught: a policy file with a mistake counted as "no policy": the sandbox rule left out, nothing said."""
+    world, folder = sandbox_world(tmp_path, monkeypatch, {'managed-settings.json': '{"sandbox": {"enabled": true},}'})
+    code, out = world.run('install', '--machine', 'home', now=NOW)
+    assert code == 0 and f'Managed settings not read: {(folder / "managed-settings.json").as_posix()} (' in out, out
+
+
 def test_a_machine_list_that_names_the_rule_keeps_it_once(tmp_path, monkeypatch):
     world, _ = sandbox_world(tmp_path, monkeypatch, {'managed-settings.json': {'sandbox': {'enabled': True}}})
     world.machine({'root': 'C:/Dev', 'rules': ['sandbox', 'one']})

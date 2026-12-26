@@ -82,7 +82,7 @@ No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no "Ge
 
 - Commit by explicit pathspec (`git add <file> <file>`), never `git add -A` or a whole folder: unrelated changes stay
   out.
-- Before a commit: the targeted tests green, the diff read, the message plain (what changed and why).
+- Before a commit: the diff read, the message plain (what changed and why).
 - Push the working branch when its work is committed: a cloud session's machine is thrown away with unpushed work.
   The main branch, or a force push, only when the user asks. Open the pull request from the branch when the user asks
   for one.

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import sessions_store as store
 from sessions_base import DANGLING, FILES_DIR, Refusal, State, WriteFailed, _real, process_state, record_state
+from sessions_command_words import printed_word
 from sessions_directory import Caller
 
 TEMPORARY_SUFFIX = '.new'  # the link is made beside the folder first: one rename puts it in place (spec step 6)
@@ -59,6 +60,8 @@ def plan_state_dir(root: Path, caller: Caller, top: Path, state_dir: str) -> Sta
         raise Refusal(f'--state-dir {state_dir}: name a folder inside the project ({top.as_posix()}) and outside its '
                       '.claude folder.')
     roles = top / FILES_DIR
+    if real_top not in Path(os.path.realpath(roles.parent)).parents:
+        raise Refusal(f'{roles.parent.as_posix()} is a link to a folder outside this project: its state is not moved.')
     plan = StateDirPlan(top, roles, target, os.path.relpath(target, os.path.realpath(roles.parent)),
                         _action(roles, target, target.relative_to(real_top).as_posix()), not target.parent.exists(),
                         _nearest(target.parent))
@@ -143,7 +146,7 @@ def _nearest(path: Path) -> Path:
 
 def _sudo(plan: StateDirPlan) -> str:
     return (f'{plan.target.parent.as_posix()} cannot be made or written by you. Run once, from your own terminal: '
-            f'sudo install -d -o "$USER" {plan.target.parent.as_posix()}, then this again.')
+            f'sudo install -d -o "$USER" {printed_word(plan.target.parent.as_posix(), "<that folder>")}, then this again.')
 
 
 def state_dir_excludes(plan: StateDirPlan) -> tuple[str, str]:

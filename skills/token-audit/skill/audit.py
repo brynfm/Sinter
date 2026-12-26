@@ -65,10 +65,15 @@ def tokens_of(path: Path) -> int:
 
 
 def instruction_files(project: Path, claude: Path) -> list[Path]:
-    """Every CLAUDE.md in scope with its @imports, and the rule files that load in every session (no `paths:`)."""
-    found = [claude / 'CLAUDE.md']
-    for folder in [project, *project.parents]:
-        found += [folder / 'CLAUDE.md', folder / '.claude' / 'CLAUDE.md']
+    """Every CLAUDE.md in scope with its @imports, or every AGENTS.md where there is none (Claude Code reads it in their
+    place only), and the rule files that load in every session (no `paths:`)."""
+    own, folders = claude / 'CLAUDE.md', [project, *project.parents]
+    memory = [folder / name for folder in folders for name in ('CLAUDE.md', '.claude/CLAUDE.md')]
+    users = (own, Path.home() / '.claude' / 'CLAUDE.md')  # the machine's own: beside it AGENTS.md is still read
+    shadowing = [path for path in [*memory, *(folder / 'CLAUDE.local.md' for folder in folders)]
+                 if path.is_file() and path not in users]
+    fallback = [] if shadowing else [folder / name for folder in folders for name in ('AGENTS.md', '.claude/AGENTS.md')]
+    found = [own, *memory, *fallback]
     for rules in (claude / 'rules', project / '.claude' / 'rules'):
         if rules.is_dir():
             found += [path for path in sorted(rules.rglob('*.md'))

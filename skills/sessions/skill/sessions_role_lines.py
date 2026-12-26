@@ -5,23 +5,28 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
 import harness_table
 import sessions_harness
+import sessions_msg_store as msg_store
 import sessions_role
+import sessions_role_codex as codex
 import sessions_role_seat as seat
+import sessions_role_shelf as shelf
 import sessions_role_store as roles
+import sessions_role_work as work
 import sessions_store as store
 from role_fence import fence_off, ROLE_POWERS
 from role_identity import start_value
-from sessions_base import _parse_moment, State
+from role_note_text import released_by
+from sessions_base import _parse_moment, is_this_machine, State, this_machine_stamp
 from sessions_chat_view import chat_views, ChatView, CLAUDE
 from sessions_coordination import holder_record
-from sessions_directory import build_directory, Directory, find_caller
+from sessions_directory import build_directory, Caller, Directory, find_caller
 from sessions_files import _reading, load_session_files
 from sessions_harness import BOTH, Item, render
 from sessions_outside_rows import AG_BUSY_STALE_S, BUSY_STALE_S
@@ -42,6 +47,7 @@ ID_FORM = re.compile(sessions_harness.ID_PATTERN)
 LITERALS = ('role', 'claim', '--takeover', '--to', 'resume', 'setup', '--coordinator', '--dry-run')
 IN_PROJECT = "# in a terminal in this project's folder:"
 THEN_SAY = '# then say in that chat:'
+TAKE_OVER = 'take over {role}'  # a Codex chat: its skill knows the command
 OWNER_RUNS = '# the owner runs, in the same folder:'
 SETUP_HEAD = "# in a terminal in this project's folder, set the coordinator up first:"
 PI_TAG = 'pi'
@@ -63,17 +69,18 @@ class _Context(NamedTuple):
 def role_lines(root: Path, env: Mapping[str, str], now: datetime, conn, records: list | None,
                state_of: Callable[[int, int | None], State], directory: Directory | None = None,
                project: Path | None = None, chats: Collection[ChatView] | None = None,
-               joins: dict[str, str] | None = None) -> list[dict]:
+               joins: dict[str, str] | None = None, caller: Caller | None = None) -> list[dict]:
     """One D2 entry per role (ROLE_POWERS names + any in the tables, sorted). `conn`: the main tree's store; `records`
     None = unreadable (holders not gone); `directory`: one built for the main tree, else built here once; `project`:
     the store's folder (the main tree), else resolved here; `chats` (board only): each member gains `row` and `state`
-    from its chat (T3), `joins` gets each joined chat's member id. Main tree unknown (git cannot say) -> no directory (modes unknown), agreement read as without
+    from its chat (T3), `joins` gets each joined chat's member id; `caller`: as _main_directory.
+    Main tree unknown (git cannot say) -> no directory (modes unknown), agreement read as without
     the coordinator section; never the caller's own root. Raises only on a store error (the caller's error scope)."""
     names = sorted({*ROLE_POWERS, *(name for (name,) in conn.execute(
         'SELECT role FROM role_bindings UNION SELECT role FROM role_members'))})
     main = directory.root if directory is not None else project or _main(root, env)
     if directory is None and main is not None:
-        directory = _main_directory(root, env, now, state_of, main)
+        directory = _main_directory(root, env, now, state_of, main, caller)
     try:
         files = load_session_files(main) if directory is not None and main is not None else {}
     except Exception:
@@ -125,10 +132,12 @@ def _main(root: Path, env: Mapping[str, str]) -> Path | None:
 
 
 def _main_directory(root: Path, env: Mapping[str, str], now: datetime,
-                    state_of: Callable[[int, int | None], State], main: Path) -> Directory | None:
-    """A directory whose caller root is the main tree (a linked worktree's caller re-rooted); None when it fails."""
+                    state_of: Callable[[int, int | None], State], main: Path,
+                    caller: Caller | None = None) -> Directory | None:
+    """A directory whose caller root is the main tree (a linked worktree's caller re-rooted); None when it fails.
+    `caller`: known already, so not asked for."""
     try:
-        caller = find_caller(root, env, need_records=False)
+        caller = caller or find_caller(root, env, need_records=False)
         if main != caller.root:
             caller = dataclasses.replace(caller, root=main)
         return build_directory(root, env, now, state_of, caller=caller)
@@ -208,10 +217,13 @@ def _entry(conn, name: str, main: Path | None, context: _Context) -> dict:
         state = 'vacant'
     setup = seat.setup_first(main, name)  # role claim's own check: no line offers a claim it refuses
     seat_facts = (binding, legacy, state, setup, ID_FORM.fullmatch(name) is not None)
+    of_role, of_chats = shelf.line_fields(conn, name, members)
     return {'role': name, 'revision': binding.revision if binding else 0, 'since': binding.since if binding else None,
             'reservedFor': binding.reserved_for if binding else None, 'state': state,
             'fenceOff': name in fence_off(conn),  # j728 W2: the owner's switch, from the setting itself
-            'holder': holder, 'members': [_member(conn, member, seat_facts, context) for member in members]}
+            'holder': holder, **of_role,
+            'members': [{**_member(conn, member, seat_facts, context), **of_chats[member.member_id]}
+                        for member in members]}
 
 
 def _member(conn, member: roles.Member, seat_facts: tuple, context: _Context) -> dict:
@@ -233,9 +245,10 @@ def _member(conn, member: roles.Member, seat_facts: tuple, context: _Context) ->
 
 def _mode(conn, member: roles.Member, context: _Context) -> str:
     """Live by the records -> running; records unreadable -> unknown (never resume a maybe-live chat); else its
-    plan's mode (row -> plan_for_row; no row -> member_plan); any failure -> unknown, the rest stands."""
+    plan's mode (row -> plan_for_row; no row, or one the user joined -> member_plan); any failure -> unknown, the rest
+    stands."""
     try:
-        if member.session_row is None:
+        if member.session_row is None or codex.reads_as_codex(member):
             return sessions_harness.member_plan(member.harness).mode
         live = member_live(conn, member, context.records, context.state_of)
         if live is None:
@@ -266,11 +279,18 @@ def _continue(conn, member: roles.Member, seat_facts: tuple) -> str | None:
     if membership == 'later':
         return 'none'
     if membership == 'owner-join':
-        return 'owner-takeover'
+        return 'claim' if _codex_claims(conn, member, binding) else 'owner-takeover'
     if membership == 'session':
-        mine = binding is not None and binding.reserved_for == member.member_id
+        mine = binding is not None and (binding.reserved_for == member.member_id or (
+            work.carries_work(conn, binding.role) and released_by(conn, binding.role, member.member_id, binding.revision)))
         return 'claim' if state in ('vacant', 'holder-gone') or (state == 'reserved' and mine) else 'owner-takeover'
     return None  # extension-join (a Pi non-holder): joins by its extension's /sinter-join, no pasted line
+
+
+def _codex_claims(conn, member: roles.Member, binding: roles.Binding | None) -> bool:
+    """Whether this Codex chat may take the role itself: kept for it, or its own release nobody has claimed."""
+    return (work.is_building(member.role) and not msg_store.chat_gone(conn, member.chat_member)
+            and codex.claim_refusal(conn, member.role, member.member_id, binding) is None)
 
 
 def text_lines(entry: dict, member: dict, script: Path, python_name: str) -> list[str]:
@@ -295,6 +315,8 @@ def text_lines(entry: dict, member: dict, script: Path, python_name: str) -> lis
     resume = [IN_PROJECT, line(('resume', 'literal'), (f'{role}:{member_id}', 'target'))]
     if how == 'holds':
         return resume
+    if how == 'claim' and _membership(str(member.get('harness'))) == 'owner-join':
+        return [*resume, THEN_SAY, TAKE_OVER.format(role=role)]
     if how == 'claim':
         return [*resume, THEN_SAY, 'Run: ' + line(('role', 'literal'), ('claim', 'literal'), (role, 'id'))]
     if how == 'owner-takeover':
@@ -314,29 +336,51 @@ def _within_cap(entry: dict) -> dict:
     return {**entry, 'members': [member for member in members if id(member) in kept]}
 
 
+def _main_by_files(folder: Path) -> Path | None:
+    """`folder` itself, spelled as git would, when its `.git` is a folder: a main tree, known with no git started. Else
+    None, so git is asked: a `.git` file may point into a tree of somebody else, which git refuses."""
+    git = folder / '.git'
+    return folder.resolve() if git.is_dir() and (git / 'HEAD').is_file() else None
+
+
 def board_roles(root: Path, caller, directory: Directory | None, now: datetime,
                 state_of: Callable[[int, int | None], State], env: Mapping[str, str],
-                views: Collection[ChatView] | None = None, joins: dict[str, str] | None = None) -> dict:
+                views: Collection[ChatView] | None = None, joins: dict[str, str] | None = None,
+                main: Path | None = None) -> dict:
     """{'roles', 'rolesVersion'} for board data, or {} on any failure (own error scope). Main tree resolved here;
     the board's `directory` used only when built for the main tree. Members carry `row` and `state` from `views` (the
     board's chats[]), else from chat views read here; unreadable -> every member closed. `joins`: filled with each
-    joined chat's row -> member id (chats[] `member`)."""
+    joined chat's row -> member id (chats[] `member`). `main`: the main tree where it is known: no git is started for it."""
     try:
-        main = sessions_role.main_tree(caller.root)
+        known = caller if main is not None else None  # else the main tree's own caller is looked for
+        main = main or _main_by_files(caller.root) or sessions_role.main_tree(caller.root)
         if main is None:
             return {}
         usable = directory if directory is not None and directory.root == main else None
         records = list(caller.records) if caller.records_read else None
         if views is None:  # a role refresh: the main tree's chats, whichever worktree asks
-            usable = usable or _main_directory(root, env, now, state_of, main)
-        chats = list(views) if views is not None else _views(root, env, now, state_of, usable)
+            usable = usable or _main_directory(root, env, now, state_of, main, known)
+        if views is not None:
+            chats = list(views)
+        else:  # without a directory the views would ask who calls: a caller handed in is there because nobody may
+            chats = [] if known is not None and usable is None else _views(root, env, now, state_of, usable)
         with _reading(main, foreign=main != caller.root) as conn:
             if conn is None:
                 return {}
-            lines = role_lines(root, env, now, conn, records, state_of, usable, main, chats, joins)
-        return {'roles': [_within_cap(entry) for entry in lines[:ROLES_MAX]], 'rolesVersion': ROLE_LINES_VERSION}
+            lines = role_lines(root, env, now, conn, records, state_of, usable, main, chats, joins, known)
+        return {'roles': [_within_cap(entry) for entry in lines[:ROLES_MAX]], 'rolesVersion': ROLE_LINES_VERSION,
+                **_no_machine_id(root, lines)}
     except Exception:
         return {}
+
+
+def _no_machine_id(root: Path, lines: Sequence[dict]) -> dict:
+    """The page's mark where a coordinator outside Claude has nothing that goes on by itself: this machine has no id."""
+    holder = next((line.get('holder') for line in lines if line.get('role') == 'coordinator'), None)
+    if not holder or holder.get('harness') in (None, 'claude'):
+        return {}
+    stamp = this_machine_stamp(root, {})[0]
+    return {} if is_this_machine(stamp, stamp) else {'noMachineId': True}
 
 
 def _views(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],

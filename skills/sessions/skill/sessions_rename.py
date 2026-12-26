@@ -4,9 +4,9 @@ coordinator mod's store and docs/backup.md: printed, never changed. Dry run by d
 from __future__ import annotations
 
 import importlib.util
+import io
 import os
 import sqlite3
-import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -14,6 +14,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
+import git_start
+import snapshot_folders
 import sessions_store as store
 import sessions_tokens
 from sessions_base import (
@@ -311,13 +313,20 @@ def _worktrees_step(old: Path, new: Path, apply: bool) -> Step:
             target = new / os.path.relpath(tree, old)
             if target.is_dir():
                 moved.append(str(target))
-    command = ['git', '-C', str(new), 'worktree', 'repair', *moved]
     shown = f'git -C "{new}" worktree repair' + ''.join(f' "{path}"' for path in moved)
     if not apply:
         return Step(f'Worktrees: would run {shown}', True)
-    ran = subprocess.run(command, capture_output=True, text=True, timeout=120)
-    said = (ran.stdout + ran.stderr).strip().replace('\n', '; ')[:300]
+    # own: the project's main tree, named by the user
+    ran = git_start.git(new, 'worktree', 'repair', *moved, seconds=120, own=True)
+    said = ''.join(io.TextIOWrapper(io.BytesIO(part)).read() for part in (ran.stdout, ran.stderr)).strip().replace('\n', '; ')[:300]
     return Step(f'Worktrees: ran {shown}: exit {ran.returncode}{": " + said if said else ""}', ran.returncode == 0)
+
+
+def _snapshot_step(env: Mapping[str, str], old: Path, new: Path, apply: bool) -> Step:
+    if not snapshot_folders.renamed(env, old, new, apply):
+        return Step('Snapshot: no folder outside the project: nothing to do.', True)
+    return Step('Snapshot: the folder you chose outside the project ' + ('stays chosen.' if apply else 'would stay chosen.'),
+                True)
 
 
 def _left_lines(old: Path, new: Path) -> list[str]:
@@ -363,8 +372,9 @@ def run_rename_project(root: Path, env: Mapping[str, str], now: datetime, old_te
     tokens = done('Tokens', lambda: _tokens_step(root, old, new, apply, now, moved.acted))
     rows = done('Session rows', lambda: _cwd_step(new, old, apply))
     worktrees = done('Worktrees', lambda: _worktrees_step(old, new, apply))
+    snapshot = done('Snapshot', lambda: _snapshot_step(env, old, new, apply))
     for line in _left_lines(old, new):
         print(line)
     if tokens.acted:
         print(DOUBLE)
-    return 0 if all(step.ok for step in (testing, moved, tokens, rows, worktrees)) else 2
+    return 0 if all(step.ok for step in (testing, moved, tokens, rows, worktrees, snapshot)) else 2

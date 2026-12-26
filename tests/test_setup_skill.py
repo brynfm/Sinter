@@ -16,8 +16,11 @@ OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publis
                '--full',  # testing.py's (WHY.md "What is advice")
                '--hook',  # sessions.py's, in INSTALL.md's generated hook table
                '--prune',  # `git fetch --prune origin` (UPDATING.md: an origin/good left from a replaced history)
-               '--new', '--label', '--external',  # sessions.py's role join and external verbs (INSTALL.md, Codex)
+               '--refresh', '--user',  # sessions.py setup (README, INSTALL.md, Codex)
+               '--new', '--label', '--external', '--chat', '--takeover',  # sessions.py's role and external verbs (INSTALL.md, Codex)
                '--to', '--reply-to', '--kind', '--text',  # sessions.py msg send (AGENTS.md, messages)
+               '--done', '--why',  # sessions.py raised (README, Problems)
+               '--while-away',  # sessions.py mode (INSTALL.md, the coordinator's yes while the user is away)
                '--dangerously-bypass-approvals-and-sandbox'}  # Codex's own (INSTALL.md, what the guard cannot stop)
 SKILL_OTHER_FLAGS = {'--version',  # `py -3 --version`
                      '--remove-extension',  # never offered (an `extra` is theirs)

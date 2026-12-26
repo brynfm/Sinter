@@ -10,7 +10,7 @@ import pytest
 
 import sessions_ag_text
 import sessions_bridge
-from helpers import NOW, sessions
+from helpers import NOW, link_folder, sessions
 from test_ag_join import ROLE, ag, board, harness  # noqa: F401  (board, harness: the fixtures)
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -105,6 +105,16 @@ def test_no_source_refuses(tmp_path, capsys):
     (folder / '.claude' / 'rules' / 'sessions.md').unlink()
     assert bridge(tmp_path) == 2
     assert 'CLAUDE.md' in capsys.readouterr().out
+
+
+def test_a_rules_folder_that_leads_out_of_the_project_refuses(tmp_path, tmp_path_factory, capsys):
+    """Fault: a cloned project links the folder to the user's own rules, and its CLAUDE.md text lands in every project."""
+    folder, users = repo(), tmp_path_factory.mktemp('users-rules')
+    put(folder, 'CLAUDE.md', 'Acme rules.\n')
+    (folder / '.agents').mkdir()
+    link_folder(folder / RULES, users)
+    assert bridge(tmp_path, '--apply') == 2
+    assert 'leads out of the project' in capsys.readouterr().out and not list(users.iterdir())
 
 
 def test_outside_a_git_repository_refuses(tmp_path, capsys):

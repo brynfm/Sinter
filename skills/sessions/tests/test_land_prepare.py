@@ -226,6 +226,48 @@ def test_dirty_lane_lists_ten_entries_then_the_rest_counted(repo, capsys):
                                           *[f'?? stray{number:02}.txt' for number in range(10)], '+2 more']
 
 
+def own_store(repo, lane):
+    """The lane's `.git` file leads to a repository inside the lane, whose config names a program."""
+    store, ran = lane / 'own', repo.main.parent / 'RAN'
+    shutil.copytree(repo.main / '.git', store, ignore=shutil.ignore_patterns('worktrees'))
+    shutil.copy(lane_git_dir(repo) / 'index', store / 'index')
+    (store / 'HEAD').write_text(f'ref: refs/heads/{BRANCH}\n', encoding='utf-8')
+    program = repo.main.parent / 'program.sh'
+    program.write_text(f'#!/bin/sh\necho ran >> "{ran.as_posix()}"\n', encoding='utf-8', newline='\n')
+    program.chmod(0o755)
+    ok(store, 'config', '--file', 'config', 'core.fsmonitor', program.as_posix())
+    pointed(lane, store.as_posix())
+
+
+def pointed(lane, to):
+    (lane / '.git').unlink()  # git hides it: Windows refuses to write over it
+    (lane / '.git').write_text(f'gitdir: {to}\n', encoding='utf-8')
+
+
+def filled_submodule(repo, lane):
+    head = ok(lane, 'rev-parse', 'HEAD')
+    ok(lane, 'update-index', '--add', '--cacheinfo', f'160000,{head},sub')
+    (lane / 'sub').mkdir()
+    commit(lane, 'a submodule')
+    (lane / 'sub' / 'work.txt').write_text('mine', encoding='utf-8')
+
+
+@pytest.mark.parametrize('change, said', [
+    (own_store, 'does not lead to its record'),
+    (lambda repo, lane: pointed(lane, '//nowhere.invalid/share/x'), 'does not lead to its record'),
+    (lambda repo, lane: ok(repo.main, 'config', 'extensions.worktreeConfig', 'true'), 'extensions.worktreeConfig'),
+    (filled_submodule, 'holds a submodule')], ids=['own-store', 'network', 'worktree-config', 'submodule'])
+def test_a_lane_main_cannot_vouch_for_is_refused_and_starts_nothing(repo, capsys, change, said):
+    opened(repo, capsys)
+    lane_commit(repo)
+    change(repo, repo.lanes['a1'])
+    record = land_state.this_batch(land_state.common_dir(repo.main), plan(repo), 1)
+    with pytest.raises(LandError) as caught:
+        land_run.prepare_lane(repo.main, plan(repo), record, record.lanes[0], load_lane_rules(repo.main))
+    assert caught.value.code == 1 and said in str(caught.value) and str(repo.lanes['a1']) in str(caught.value)
+    assert not (repo.main.parent / 'RAN').exists()
+
+
 # -- step 4: the rebase ------------------------------------------------------------------------------
 
 
@@ -410,12 +452,11 @@ def test_message_scan_refuses_a_name_edged_by_a_character_normalised_away(repo, 
                              'builder).')
 
 
-@pytest.mark.parametrize('entry, line', [('Vex', 'a convex shape'), ('!Quim', 'QUIM said so')])
-def test_message_scan_passes_by_the_list_rules(repo, capsys, entry, line):
+def test_message_scan_passes_by_the_list_rules(repo, capsys):
     """A short plain name inside an ordinary word, a `!name` in another case: no hit."""
-    names_list(repo, (entry + NL).encode('utf-8'))
+    names_list(repo, ('Vex' + NL + '!Quim' + NL).encode('utf-8'))
     opened(repo, capsys)
-    lane_commit(repo, message='lane work' + NL + NL + line)
+    lane_commit(repo, message='lane work' + NL + NL + 'a convex shape' + NL + 'QUIM said so')
     assert prepare(repo).notes == ()
 
 

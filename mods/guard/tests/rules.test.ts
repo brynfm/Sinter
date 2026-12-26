@@ -153,6 +153,21 @@ describe('G4 destroying others work', () => {
     ])
   })
 
+  test('a worktree is removed by the command that takes its links away first, in any repository', () => {
+    const typed = ['git worktree remove x', 'git -C ../y worktree remove --force x', 'git worktree remove -f -f "x y"']
+    for (const sessions of [true, false]) blocked('G4', typed, { sessions })
+    const extra = { sessions: 'python "/s/sessions.py"' }
+    const told = [['../x', 'C:/Dev/x'], ['"a b"', '"C:/Dev/Acme/a b"'], ['$TREE', '<path>'], ['"a;b"', '<path>'],
+      ['', '<path>'], ['-- -x', '<path>']] as const
+    for (const [given, word] of told) {
+      const said = verdict(`git worktree remove -f ${given}`, { extra }) ?? ''
+      expect(said).toContain(`Run \`python "/s/sessions.py" worktrees --remove ${word}\`:`)
+    }
+    expect(verdict('git --git-dir=../y/.git worktree remove x', { extra })).toContain('--remove <path>`')
+    expect(verdict('git worktree remove x') ?? '').not.toContain('sessions.py')
+    allowed(['git worktree list', 'git worktree add remove', 'git worktree remove -h', 'git worktree unlock remove'])
+  })
+
   test('allows unstaging, looking, and stashing named paths', () => {
     allowed([
       'git checkout', 'git restore --staged a', 'git restore -S a', 'git reset -- a', 'git reset HEAD a',
@@ -161,16 +176,20 @@ describe('G4 destroying others work', () => {
     ])
   })
 
-  test('a fast-forward-only merge of one branch is allowed: git refuses to overwrite uncommitted files (j65)', () => {
+  test('a fast-forward-only merge of one branch is allowed: git refuses to overwrite uncommitted and ignored files', () => {
     allowed([
-      'git merge --ff-only ci-linux', 'git merge -q --ff-only feature/park', 'git merge --ff-only --stat origin/main',
+      'git merge --ff-only --no-overwrite-ignore ci-linux', 'git merge -q --no-overwrite-ignore --ff-only feature/park',
     ])
     blocked('G4', [
-      'git merge --ff-only', 'git merge --ff-only a b', 'git merge --ff-only --no-ff x', 'git merge --ff x',
-      'git merge --squash --ff-only x', 'git merge --ff-only -s ours x', 'git merge --ff-only -X theirs x',
-      'git merge --abort', 'git merge --ff-only --autostash x', 'git merge --ff-only -- x', 'git pull --ff-only',
+      'git merge --ff-only ci-linux', 'git merge --ff-only --no-overwrite-ignore --overwrite-ignore x',
+      'git merge --no-overwrite-ignore x', 'git merge --ff-only --no-overwrite-ignore', 'git merge --ff x', 'git merge --abort',
+      'git pull --ff-only --no-overwrite-ignore',
+      'git merge --ff-only --no-overwrite-ignore a b', 'git merge --ff-only --no-overwrite-ignore --no-ff x',
+      'git merge --squash --ff-only --no-overwrite-ignore x', 'git merge --ff-only --no-overwrite-ignore -s ours x',
+      'git merge --ff-only --no-overwrite-ignore -X theirs x', 'git merge --ff-only --no-overwrite-ignore -- x',
+      'git merge --ff-only --no-overwrite-ignore --autostash x',
     ])
-    expect(verdict('git merge x') ?? '').toContain('git merge --ff-only <branch>')
+    expect(verdict('git merge x') ?? '').toContain('git merge --ff-only --no-overwrite-ignore <branch>')
   })
 
   test('a reset naming one word unstages it when the word is a path on disk, else moves the branch (M9)', () => {
@@ -623,9 +642,16 @@ describe('G8 claude from a tool call without an explicit non-Fable model (j116 D
       ['fable', true], ['Fable', true], [' FABLE ', true], ['fable[1m]', true], ['fable-5-2', true], ['Fable-5-2[1m]', true],
       ['claude-fable-5', true], ['CLAUDE-FABLE-5-2[1m]', true], ['us.anthropic.claude-fable-5-v1', true],
       ['fables', false], ['fable5', false], ['fable_x', false], ['fable.x', false], ['xfable', false], ['not-fable', false],
+      ['fable[[1m]', true], ['fable[]', true], ['fable[1][2]', false], ['fable]', false], [']', false],
       ['fable[1m]x', false], ['opus', false], ['claude-opus-5-5', false], ['inherit', false], ['', false],
     ]
     for (const [model, fable] of table) expect([model, isFable(model)]).toEqual([model, fable])
+  })
+
+  test('a model holding a long run of [ is read in time', () => {
+    const start = performance.now()
+    for (const end of ['x', ']x]']) expect(isFable(`claude-opus-4${'['.repeat(130000)}${end}`)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(2000) // read once per `[`: over 10 s
   })
 
   test('blocks no --model, a Fable --model, or one that cannot be read', () => {

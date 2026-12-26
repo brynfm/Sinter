@@ -8,7 +8,7 @@ has history, `sessions.py privacy history` first reports what earlier commits ho
 - `sessions.py privacy on` shows a plan, and `--apply` turns it on. It installs git hooks that check every commit and
   push for the names on your lists, your home path, user and machine name, your global git name and email, keys and
   secret files such as `.env`. It also sets a public name for the repo's commits, adds `temp/`, `.env` and similar
-  machine-only paths to `.gitignore`, and adds a privacy block to the project's CLAUDE.md.
+  machine-only paths to `.gitignore`, and adds a privacy block to the project's guide.
 - The names lists live in your Claude folder, outside the repo: one for you (your own names, family, employer,
   accounts, machine names) and one per project (clients, code names, colleagues). You fill them; Claude never
   writes them. The plan shows where each one is.
@@ -16,7 +16,7 @@ has history, `sessions.py privacy history` first reports what earlier commits ho
   `sessions.py privacy scan` is the project's gate: it checks the tracked files, the new commits and the hooks.
 - `sessions.py privacy off` removes the hooks and the block and keeps your lists.
 - `sessions.py privacy mark <path>` (a plan first, then `--apply`) marks a file or folder private. It is gitignored,
-  Claude's file tools are refused it, and a rule in CLAUDE.md tells Claude never to open it. Without a sandbox, which
+  Claude's file tools are refused it, and a rule in the project's guide tells Claude never to open it. Without a sandbox, which
   is the default and the only choice on native Windows, a shell command Claude runs can still read it. On Linux and
   macOS, Claude Code's sandbox applies the same refusal to shell commands, but Sinter has not tested that for
   marked files yet, so do not count on it. The private-data skill covers working with such a file.

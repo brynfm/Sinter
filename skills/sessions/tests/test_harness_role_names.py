@@ -141,15 +141,14 @@ def test_member_with_unknown_harness_is_shown_and_cannot_join(folder, tmp_path, 
 
 
 def test_stale_name_holder_keeps_fence_powers_only_with_proof(folder, tmp_path, monkeypatch):
-    """Ruling (spec D5): a holder already proven by session row or fence token keeps the fence powers until the seat
-    moves; the table is never read on the fence path. No proof route -> refused."""
+    """Ruling (spec D5): a holder already proven keeps the fence powers until the seat moves; the table is never
+    read on the fence path. No proof route -> refused; a stored token is none."""
     member_id = stale_member(folder, tmp_path, monkeypatch, fence='tok-stale')
     anonymous = identity.Caller(None, 'anonymous', (), True)
-    assert check_as(folder, anonymous, fence='tok-stale') is None
     refused = role.POWER_REFUSED.format(role='coordinator', member=member_id, harness=EXTRA_NAME,
                                         time='2026-12-14T10:00')
     assert check_as(folder, anonymous) == refused
-    assert check_as(folder, anonymous, fence='tok-other') == refused
+    assert check_as(folder, anonymous, fence='tok-stale') == refused
     assert check_as(folder, identity.Caller('claude', 'env', (1,), True)) == refused  # a member not holding
 
 

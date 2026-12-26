@@ -7,6 +7,7 @@ argv, cwd, the env keys it got, the text of `<--agent-dir>/models.json` (None wi
   {"events": [...]}            print each as one JSON line (shapes from data/pi_events_sample.jsonl)
   {"sample": true}             print every line of data/pi_events_sample.jsonl
   {"sleep": seconds}
+  {"until": file}              wait for the file (absolute), 30 s at most
   {"edit": {"path": rel, "text": t}}   write a file under the cwd (the clone)
   {"stdin": true}              block while stdin is open; records whether it read EOF
   {"sleeper": pidfile}         start a child that sleeps; its pid in pidfile (absolute)
@@ -85,6 +86,11 @@ def main() -> int:
                 emit(line)
         elif 'sleep' in step:
             time.sleep(step['sleep'])
+        elif 'until' in step:
+            for _ in range(3000):
+                if Path(step['until']).exists():
+                    break
+                time.sleep(0.01)
         elif 'edit' in step:
             target = Path.cwd() / step['edit']['path']
             target.parent.mkdir(parents=True, exist_ok=True)

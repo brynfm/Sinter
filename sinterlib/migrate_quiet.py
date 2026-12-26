@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -19,6 +18,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from sinterlib.account_window import NAME as ACCOUNT_NAME
 from sinterlib.config import config_dir, home_dir
 from sinterlib.old_names import OLD_MARKETPLACE, OLD_STATE
+from sinterlib.process import which_outside_start
 
 LIST_TIMEOUT_SECONDS = 30
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -29,7 +29,6 @@ VSCODE_NAMES = frozenset({'code', 'codeinsiders'})
 ANTIGRAVITY_NAMES = frozenset({'antigravity', 'agy'})
 HELPER_PREFIXES = {'VS Code': ('codehelper', 'codeinsidershelper'), 'Antigravity': ('antigravityhelper',)}
 CLAUDE_MARKERS = ('@anthropic-ai/claude-code', 'anthropic.claude-code')  # a node-run or extension-hosted Claude Code
-# The window's F1 rules (scripts/sinter_window.py CLAUDE_NODE_MARKS, VSCODE_ELECTRON_MARK): M1 blocks all F1 does
 NODE_CLAUDE_MARKS = ('claude-code', '@anthropic-ai')  # a `node` process naming either is Claude Code
 ELECTRON_VSCODE_MARK = 'visual studio code'  # an `electron` process naming it is VS Code
 PI_CLEAR_HINT = ('`sessions.py pi status` ends a run whose runner is gone; `sessions.py pi stop {run}` stops a live one')
@@ -307,7 +306,7 @@ def _number_key(folder: Path) -> tuple:
     return tuple(int(part) for part in found.group(1).split('.')) if found else ()
 
 
-def find_claude(env: Mapping[str, str], which: Callable[[str], str | None] = shutil.which,
+def find_claude(env: Mapping[str, str], which: Callable[[str], str | None] = which_outside_start,
                 windows: bool | None = None) -> Path | None:
     """The `claude` command line: PATH, then the install spots (`~/.local/bin`, the npm and package-manager places,
     VS Code's extension binary, newest first). None = not found."""
@@ -332,7 +331,7 @@ def find_claude(env: Mapping[str, str], which: Callable[[str], str | None] = shu
     return max(binaries, key=lambda path: _number_key(path.parents[2])) if binaries else None
 
 
-def find_editors(env: Mapping[str, str], which: Callable[[str], str | None] = shutil.which,
+def find_editors(env: Mapping[str, str], which: Callable[[str], str | None] = which_outside_start,
                  windows: bool | None = None) -> list[tuple[str, Path]]:
     """Editor command lines found: ('vscode', path) from PATH or its install places, ('antigravity', path) from PATH
     (`agy`; no install place is known)."""

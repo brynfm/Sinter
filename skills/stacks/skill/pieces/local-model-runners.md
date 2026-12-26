@@ -52,8 +52,8 @@ test before moving off the tested build.
   `baseUrl`, `apiKey` and `cost` are setup's own: never in the file (setup refuses a different `baseUrl`/`apiKey` or a
   cost above 0).
 - Setup lines (verify flags with `-h` on each verb first; `<name>` = provider name, `<A>` = the runner's or model's
-  folder name, `<localRoot>` = Sinter's local folder). Fetch runs in the owner's terminal only: it holds the terminal
-  until done and a re-run resumes; a tool call never runs it:
+  folder name, `<localRoot>` = Sinter's local folder). All of these run in the owner's terminal only, a session never
+  runs them; fetch holds the terminal until done and a re-run resumes:
 
   ```
   sessions.py pi local fetch --name <A> --url <runner zip url> --sha256 <hex> --companion-url <cudart zip url> --companion-sha256 <hex>

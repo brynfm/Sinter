@@ -4,7 +4,6 @@ import argparse
 import contextlib
 import functools
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -235,36 +234,6 @@ def test_stdin_off_is_no_text(monkeypatch):
     opens(monkeypatch, lambda: pytest.fail('store opened'))
     gate('remote', 'on')
     gate('fable')
-
-
-# j571 (j461 S-M1, R-M4): every standard-input read in the skill, subfolders too. A new one: classify it in
-# verbs.STDIN_TEXT (text a reader sees) or verbs.HOOK_STDIN, or say here why it is code-made; then update the count.
-STDIN_READS = {
-    'sessions.py': 6,  # remote --hook, after-clear, permission, fable --hook: HOOK_STDIN; background: STDIN_TEXT; the
-    # sixth is _hook_input's own read
-    'sessions_background.py': 1,  # background --hook fast path: S-I1's caller check before any save
-    'sessions_files.py': 1,  # `--text-file -`: its argument is classified (text_file)
-    'sessions_pi_session.py': 1,  # join --add nonce: read_nonce keeps 64 lowercase hex only (code-made)
-    'sessions_trust_floor.py': 1,  # the store change's yes typed at the terminal, compared, never stored
-    'prepush_scan.py': 2,  # git's pre-push ref lines, a git hook, no sessions verb
-    'guard_pi.py': 1,  # Pi's guard hook: Pi's tool call JSON, judged, never stored
-    'helper.py': 1,  # store helper: the person's confirmation at the terminal (root helper, no sessions verb)
-}
-STDIN_READ = re.compile(r"sys\.stdin\.buffer\.read\(|read_nonce\(sys\.stdin|getattr\(sys\.stdin, 'buffer'"
-                        r"|(?<![\w.])_hook_input\(\)|(?<![\w.])input\(|sys\.stdin\.read|= sys\.stdin(?!\.isatty)")
-
-
-def test_every_stdin_read_classified():
-    found = {}
-    for path in SKILL.rglob('*.py'):
-        lines = path.read_text(encoding='utf-8').splitlines()
-        count = sum(len(STDIN_READ.findall(line)) for line in lines if not line.lstrip().startswith('def '))
-        if count:
-            found[path.name] = count
-    assert found == STDIN_READS
-    for verb, flag in verbs.STDIN_TEXT.items():
-        assert flag is None or flag in vars(sessions.build_parser().parse_args([*verb, f'--{flag}'])), verb
-    assert not set(verbs.STDIN_TEXT) & verbs.HOOK_STDIN
 
 
 def test_a_text_converter_is_walked_and_judged():

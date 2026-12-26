@@ -246,6 +246,8 @@ const waitsOnSomeone = (s: BoardSession, perJob = false, open = false) => {
 }
 // j55: parked (`sessions.py park`): never ready, nudged or woken for. Absent (an older sessions.py) or null: not parked.
 const parked = (s: BoardSession) => s.park != null
+// On a row only while its turn may hang. The page does not show it: no field in board.ts, a build input.
+const quietSince = (row: object): string => (row as { quietSince?: string }).quietSince ?? ''
 // j126, j128: the asks that bear on a session's grant: tied to a granted job, or with no job (or a turn's) and made at
 // or after the grant (an unparsable time counts as after). No grant, or an older sessions.py naming no jobs: every open
 // ask. Answered (j142): none.
@@ -446,6 +448,10 @@ export const decide = (inputs: Inputs): Decision => {
     const text = leadStuck || 'waiting at a prompt'
     raised.push({ who: headerName(lead.name), key: `needs:${lead.id}`, sig: text, toast: { title: `${headerName(lead.name)} needs you`, text } })
   }
+  // The coordinator's own turn may hang: only the user can end it. A backup they picked takes over by itself (sessions_seat_silent.py).
+  if (lead && quietSince(lead))
+    raised.push({ who: headerName(lead.name), key: `hung:${lead.id}`, sig: quietSince(lead), toast: {
+      title: `${headerName(lead.name)} may hang`, text: `No step since ${dayClock(Date.parse(quietSince(lead)))}: look at its window` } })
   // What a session asks of you (`sessions.py ask`): a command to run or a question (j441), told once each, never a wake;
   // the session is waiting on the user. A question its stuck line says already has its toast above. j171 D2, D3: a
   // `later` ask (work goes on) or a `sameAs` duplicate (shown once, under the older ask) is never told nor relayed.
@@ -634,6 +640,17 @@ export const decide = (inputs: Inputs): Decision => {
     reasons.push({ key: 'stalled:many', text: `${wakeFor.length} cleared sessions idle ${STALL_MINUTES}+ min: ${names} (a usage limit?)`, sig: wakeFor.map(s => s.id).join(', '), repeats: true })
   }
 
+  // Hung: a turn with no model step for an hour (sessions_board_activity.py quiet_since) and no agent of its own at
+  // work. Told once per silence, to look, never to act: a tool of a kind with no time limit is not told apart. Not
+  // held by a usage limit: that ends a turn.
+  for (const s of paused ? [] : sessions) {
+    if (!quietSince(s) || parked(s)) continue
+    reasons.push({ key: `hung:${s.id}`, sig: quietSince(s),
+      text: `${nameOf(s)} busy, but no step since ${dayClock(Date.parse(quietSince(s)))} and no agent of its own counted: it may hang, and then ` +
+        'reads no message. Run sessions.py board; still so in ten minutes: ask the user (sessions.py ask) to stop its turn, ' +
+        'and give what it holds to another chat' })
+  }
+
   // Spent: a grant used up, idle, and not released: once per grant.
   for (const s of paused ? [] : sessions) {
     if (s.cleared && s.cleared.left === 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !waitsOnGrant(s))
@@ -753,12 +770,13 @@ export const decide = (inputs: Inputs): Decision => {
     !paused && !!day?.open && day.started > 0 && !coordinator.busy && !sessions.some(s => s.isBusy || s.cleared !== null)
   memory.dayEndSince = quietDay ? (memory.dayEndSince ?? now) : null
   if (quietDay && day && now - (memory.dayEndSince ?? now) >= DAY_END_MS) {
-    const questions = raised.length
+    const count = board.needs?.count ?? raised.length // older data: what this tick raised
+    const waits = board.needs ? `thing${count === 1 ? '' : 's'} waiting on you` : `question${count === 1 ? '' : 's'} waiting`
     raised.push({
       who: 'day end',
       key: 'dayend',
       sig: day.since,
-      toast: { title: 'Day done', text: `${day.started} started, ${questions} question${questions === 1 ? '' : 's'} waiting` },
+      toast: { title: 'Day done', text: `${day.started} started, ${count} ${waits}` },
     })
     // An autonomous project (j68) has no user to tell: the mod's roll opens the next day.
     const endText = board.projectMode?.mode === 'autonomous'

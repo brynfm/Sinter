@@ -1,7 +1,9 @@
-"""sinter.py uninstall --harness codex. From the record alone, in order:
-hooks.json (first: a hook naming a missing script may block every command), the guard folder, AGENTS.md (own.md's
-current bytes back, else deleted), the shared skill folders no other tool uses, the shared skill record without Codex
-(removed with the last tool), ~/.codex/sinter (record, backups, own.md, proof, log).
+"""sinter.py uninstall --harness codex. From the record alone, but for the first step, in order:
+Sinter's tool in Codex (as Codex's config.toml has it, taken out by Codex, before the file it starts goes),
+hooks.json (a hook naming a missing script may block every command), the guard folder, AGENTS.md (own.md's
+current bytes back, else deleted), the shared skill folders no other tool uses, the rules on demand, the shared skill record without Codex
+(removed with the last tool), what no other tool needs of Sinter's own root ~/.sinter, never the user's data there,
+then of its launcher and their record (own_root), ~/.codex/sinter (record, backups, own.md, proof, log).
 Every check runs before the first removal; any failure refuses, nothing removed. A failed step stops the run: later
 steps not run, the record kept, so the same command finishes the job. Never removed: ~/.codex, ~/.agents,
 ~/.agents/skills, another tool's skill folders, nor anything else in ~/.codex (config.toml, auth.json, history,
@@ -12,18 +14,20 @@ import types
 from pathlib import Path
 
 from sinterlib import apply as applying
-from sinterlib import codex, codex_checks, config, shared_skills
+from sinterlib import codex, codex_checks, codex_mcp, codex_rules, config, own_root, shared_skills
 from sinterlib import plan as planning
 from sinterlib.config import Refusal, posix
 
 STATE = '.codex/sinter'  # the install's own folder: step 5 removes it whole
 GUARD = codex.GUARD_DIR.rstrip('/')
 SKILLS = codex.SKILLS_DIR.rstrip('/')
+RULES = codex_rules.RULES_DIR.rstrip('/')
 KNOWN_STATE = ('installed.json', 'machine.json', 'own.md', 'guard-proven.json', 'guard-log', 'guard-stdin.jsonl',
-               'backup', 'guard', 'launched.json',
+               'backup', 'guard', 'launched.json', 'run.py',
                codex.VERDICTS_ID.rsplit('/', 1)[1])  # every name the install, the hook or the owner's opt-in puts here
 RECORD_NAME, BACKUP_NAME = 'installed.json', 'backup'  # step 5 removes these last, the record very last (T7-2)
-REMOVE, RESTORE, RELEASE = 'remove', 'restore', 'release'
+REMOVE, RESTORE, RELEASE, REMOVE_OWN = 'remove', 'restore', 'release', 'remove own root'
+REMOVE_TOOL, RELEASE_OWN = 'remove tool', 'release own record'
 NOTHING = 'Nothing was removed.'
 NOT_INSTALLED = 'Sinter for Codex is not installed here: no install record at {path}. ' + NOTHING
 EMPTY = 'The Codex install record at {path} names no files: nothing to uninstall safely. ' + NOTHING
@@ -35,12 +39,22 @@ UNRECORDED = ("Not Sinter's: {names}. Uninstall removes these folders whole, so 
               'uninstall. ' + NOTHING)
 UNKNOWN_STATE = ("{folder} holds files the install never writes: {names}. Uninstall removes that folder whole, so move "
                  'them out, then uninstall. ' + NOTHING)
+INSTALL_FIRST = (' Install Sinter for Codex once more, then uninstall. If the install says scripts were edited here and '
+                 "you did not edit them, take Sinter's version (--discard). " + NOTHING)  # after own_root.MISSING
 LINK_TAIL = ('then install.', 'then uninstall. ' + NOTHING)  # codex.refuse_links' text is the install's
 KEPT = ('Kept: ~/.codex and what Codex keeps there (config.toml, auth.json, history, sessions, worktrees); '
         '~/.agents/skills and ~/.agents, even when empty.')
 KEPT_FOR = ' Kept for {tools}: the shared skills they use ({names}) and their record, {record}.'
 LAST_TOOL = (' Codex was the last tool using the shared skills, so their folders and their record ({record}) are '
              'removed.')
+BY_HAND = f'{{problem}}. You can also take [mcp_servers.{codex_mcp.NAME}] out of {{config}} yourself'
+TOOL_FIRST = ("No codex command that Sinter can start was found here, so --apply would stop at Sinter's tool. First "
+              f'take the lines of [mcp_servers.{codex_mcp.NAME}], and of any table whose name starts with '
+              f'mcp_servers.{codex_mcp.NAME}, out of {{config}} by hand.')
+KEPT_TOOL = " The tool called sinter in {config} is not Sinter's, so it stays."
+TOOL_UNREADABLE = ("Sinter cannot read {config}, so it cannot tell whether Sinter's tool is in it. If it is, Codex "
+                   'would keep starting a file that is gone. Mend that file, then uninstall. ' + NOTHING)
+KEPT_DATA = " Your data stays too: {names}. Delete it by hand if you no longer want it."
 STOPPED = 'Uninstall stopped'
 KNOWN_STATE += (codex.GUARD_OFF_ID.rsplit('/', 1)[1],)  # the hook's guard-off record (codex_hook.record_off)
 
@@ -52,19 +66,29 @@ def _skill_folders(record) -> list[str]:
                    if item_id.startswith(codex.SKILLS_DIR) and item_id.count('/') >= 3})
 
 
+def _is_empty(folder: Path) -> bool:
+    return folder.is_dir() and not any(folder.iterdir())
+
+
 def steps(home: Path, record) -> list[tuple[str, Path]]:
     """(action, path) in the spec's order. Step 3 is RESTORE when own.md exists (its bytes go to AGENTS.md)."""
     agents_action = RESTORE if (home / codex.OWN_FILE).is_file() else REMOVE
-    shared = home / shared_skills.SHARED_SKILL_RECORD
-    return [(REMOVE, home / codex.HOOKS), (REMOVE, home / GUARD), (agents_action, home / codex.AGENTS),
+    shared, own = home / shared_skills.SHARED_SKILL_RECORD, home / own_root.RECORD
+    return [*([(REMOVE_TOOL, home / codex_checks.CONFIG_FILE)] if codex_mcp.state(home).kind == 'ours' else []),
+            (REMOVE, home / codex.HOOKS), (REMOVE, home / GUARD), (agents_action, home / codex.AGENTS),
             *((REMOVE, home / folder) for folder in _skill_folders(record)),
-            *([(RELEASE, shared)] if shared.is_file() else []), (REMOVE, home / STATE)]
+            *([(REMOVE, home / RULES)] if (home / RULES).is_dir() else []),  # before the record: its folder goes once empty
+            *([(RELEASE, shared)] if shared.is_file() else []),
+            *([(REMOVE_OWN, home / own_root.OWN)] if own_root.plan_release(home, config.CODEX).root_paths() else []),
+            *([(RELEASE_OWN, own)] if own.is_file() or _is_empty(own.parent) else []),  # empty: a stop at its removal
+            (REMOVE, home / STATE)]
 
 
 def with_shared(home: Path, data: Path, record):
-    """The record uninstall works from: Codex's own ids, plus the files of the shared skill folders Codex
-    releases (shared_skills.release: no other tool lists them), from the shared record and from a stopped apply
-    (stopped_files, live bytes matching); a folder another tool lists is left out, so never touched."""
+    """The record uninstall works from: Codex's own ids, plus what it releases of Sinter's own root and launcher
+    (own_root), plus the files of the shared skill folders it releases (shared_skills.release: no other tool lists
+    them), from the shared record and from a stopped apply (stopped_files, live bytes matching); a folder another tool
+    lists is left out, so never touched."""
     shared = shared_skills.load(home)
     rest = shared_skills.SharedRecord(dict(shared.tools), dict(shared.files))
     released = set(shared_skills.release(rest, config.CODEX))
@@ -73,13 +97,24 @@ def with_shared(home: Path, data: Path, record):
                and (item_id in record.files or codex_checks.live_sha(home, item_id) == sha)}
     released |= {shared_skills.folder_of(item_id) for item_id in stopped
                  if not shared_skills.held(rest, shared_skills.folder_of(item_id))}
-    files = {item_id: sha for item_id, sha in record.files.items() if shared_skills.folder_of(item_id) is None}
+    files = {item_id: sha for item_id, sha in record.files.items()
+             if shared_skills.folder_of(item_id) is None and not own_root.owns(item_id)}
+    files.update(own_root.plan_release(home, config.CODEX).recorded())
     files.update({item_id: sha for item_id, sha in {**shared.files, **stopped}.items()
                   if shared_skills.folder_of(item_id) in released})
     return dataclasses.replace(record, files=files)
 
 
 def kept_line(home: Path) -> str:
+    """What stays, the user's data in Sinter's own root included (read before the first removal)."""
+    names = own_root.kept(home)
+    tool = (KEPT_TOOL.format(config=posix(home / codex_checks.CONFIG_FILE))
+            if codex_mcp.state(home).kind == 'foreign' else '')
+    return _kept_for_others(home) + tool + (
+        KEPT_DATA.format(names=', '.join(f'~/{name}' for name in names)) if names else '')
+
+
+def _kept_for_others(home: Path) -> str:
     """KEPT, then what stays for other tools, or that Codex was the last one (read before the release step)."""
     shared = shared_skills.load(home)
     if not shared.tools:
@@ -108,19 +143,11 @@ def _agents_done(home: Path) -> bool:
     return own.is_file() and agents.is_file() and agents.read_bytes() == own.read_bytes()
 
 
-def _walk(folder: Path):
-    """Every entry under `folder`, links named and never entered (config.is_link: junctions too)."""
-    for path in sorted(folder.iterdir()):
-        yield path
-        if path.is_dir() and not config.is_link(path):
-            yield from _walk(path)
-
-
 def _unrecorded(home: Path, folder: Path, record) -> list[str]:
     if not folder.is_dir():
         return []
     found = []
-    for path in _walk(folder):
+    for path in own_root.walk(folder):
         rel = path.relative_to(home).as_posix()
         if config.is_link(path):
             found.append(rel)
@@ -148,16 +175,23 @@ def check(home: Path, data: Path, record) -> None:
         raise Refusal(NOT_INSTALLED.format(path=posix(path)))
     if not record.files:
         raise Refusal(EMPTY.format(path=posix(path)))
+    missing = own_root.missing_line(home)
+    if missing:
+        raise Refusal(missing + INSTALL_FIRST)
     for item_id in sorted(record.files):  # (a) I4
         if not codex.inside_prefixes(home, item_id):
             raise Refusal(OUTSIDE.format(prefixes=', '.join(config.CODEX_PREFIXES), item_id=item_id))
     # (b) I4: refuse_links checks each id's parent folders, so a child name puts each step's folder itself in
-    folders = [path.relative_to(home).as_posix() for _, path in steps(home, record)]
+    folders = [path.relative_to(home).as_posix() for action, path in steps(home, record)
+               if action != REMOVE_TOOL]  # the user's file, which Codex writes: linked or not
     try:
         codex.refuse_links(home, [*record.files, *(f'{folder}/-' for folder in folders)])
     except Refusal as refusal:
         text = str(refusal)
         raise Refusal(text.replace(*LINK_TAIL) if LINK_TAIL[0] in text else f'{text} {NOTHING}') from None
+    tool = codex_mcp.state(home)
+    if tool.kind == 'unreadable' and tool.may_be_there:
+        raise Refusal(TOOL_UNREADABLE.format(config=posix(home / codex_checks.CONFIG_FILE)))
     changed = []  # (c) M6: missing = skipped; AGENTS.md already own.md's = step 3 done by an earlier run
     for item_id in sorted(record.files):
         live = home / item_id
@@ -166,7 +200,7 @@ def check(home: Path, data: Path, record) -> None:
             changed.append(item_id)
     if changed:
         raise Refusal(CHANGED.format(names=', '.join(changed)))
-    unrecorded = [rel for folder in (GUARD, *_skill_folders(record)) for rel in _unrecorded(home, home / folder, record)]
+    unrecorded = [rel for folder in (GUARD, RULES, *_skill_folders(record)) for rel in _unrecorded(home, home / folder, record)]
     if unrecorded:  # (d) M6
         raise Refusal(UNRECORDED.format(names=', '.join(unrecorded)))
     state = home / STATE  # (e) M6
@@ -204,8 +238,16 @@ def _restore(path: Path, data: bytes) -> None:
 
 
 def _label(home: Path, action: str, path: Path) -> str:
-    is_file = path in (home / codex.HOOKS, home / codex.AGENTS, home / shared_skills.SHARED_SKILL_RECORD)
+    is_file = path in (home / codex.HOOKS, home / codex.AGENTS, home / shared_skills.SHARED_SKILL_RECORD,
+                       home / own_root.RECORD)
     rel = path.relative_to(home).as_posix() + ('' if is_file else '/')  # every other step is a folder
+    if action == REMOVE_TOOL:
+        return f"  {REMOVE:<8} Sinter's tool in Codex ({codex_mcp.REMOVE})"
+    if action == REMOVE_OWN:
+        return f'  {REMOVE:<8} {rel} (Sinter\'s scripts for Codex and their record; your data there stays)'
+    if action == RELEASE_OWN:
+        return (f"  {RELEASE:<8} {rel} (Codex leaves the record of Sinter's shared scripts; it goes, and "
+                f'{own_root.LAUNCHER} with it, when no tool is left)')
     if action == RELEASE:
         return f'  {RELEASE:<8} {rel} (Codex leaves the shared skill record; removed when no tool is left)'
     if action == RESTORE:
@@ -217,8 +259,10 @@ def _label(home: Path, action: str, path: Path) -> str:
 
 def _plan(home: Path, record, found: list) -> list[str]:
     which = f'machine "{record.machine}", from {record.sinter}' if record.machine else 'a first install that stopped'
+    first = ([TOOL_FIRST.format(config=posix(home / codex_checks.CONFIG_FILE))]
+             if any(action == REMOVE_TOOL for action, _ in found) and codex_mcp.program() is None else [])
     return ([f'Uninstall Sinter for Codex ({which}) from {posix(home)}:'] +
-            [_label(home, action, path) for action, path in found] + [kept_line(home)] +
+            [_label(home, action, path) for action, path in found] + first + [kept_line(home)] +
             [f'Remove it: python sinter.py uninstall --harness codex --apply (a backup of every file it removes goes '
              f'to {posix(home / STATE)}/backup/ first; the last step removes it too).'])
 
@@ -248,6 +292,14 @@ def run(home: Path, data: Path, record, now) -> list[str]:
                     _restore(path, own)
             elif action == RELEASE:
                 _release(home)
+            elif action == REMOVE_TOOL:
+                problem = codex_mcp.remove(home)
+                if problem:
+                    raise OSError(BY_HAND.format(problem=problem, config=posix(path)))
+            elif action == REMOVE_OWN:
+                own_root.plan_release(home, config.CODEX).clear_root()
+            elif action == RELEASE_OWN:
+                own_root.plan_release(home, config.CODEX).leave()
             else:
                 _remove(path)
         except OSError as error:

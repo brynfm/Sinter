@@ -1,4 +1,5 @@
 """The routine skill text: frontmatter, the pieces it names, packed-file terms, the machine lists, token-audit's clause."""
+# testing-select: reads machines/*.json, skills/routine/**/*
 
 import json
 import re

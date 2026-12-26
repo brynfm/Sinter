@@ -5,7 +5,7 @@ description: Take a project's need to a recorded decision - requirements, a fair
 
 # project-analysis: a need to a recorded decision
 
-Not for analysing code, a bug or a failure (superpowers:systematic-debugging), nor for designing a feature (superpowers:brainstorming).
+Not for analysing code, a bug or a failure (systematic-debugging), nor for designing a feature (brainstorming).
 
 Run by the project's lead session (`/sessions`, projects.md); the coordinator never runs it.
 Next phase: `/project-design`.
@@ -15,7 +15,7 @@ Next phase: `/project-design`.
 - Re-entrant: read the doc and `project p<id>`, say where it stands in one line, advance the next unfinished step.
 - Every section stays in the doc; one with nothing yet reads `—`.
 - The header carries `Task: j<id>`, the lead's task. Close it by handle, `job j<task> done`, never bare: the current
-  job moves when you take a backlog entry. It stays at intake: never run superpowers:brainstorming or writing-plans
+  job moves when you take a backlog entry. It stays at intake: never run brainstorming or writing-plans
   inside it.
 - never effort: no hours, estimates or per-task dates, asked or written. Cost is money only (licences, hardware,
   subscriptions), one-off and recurring, `—` when unknown; currency from the user's words or the template's note,

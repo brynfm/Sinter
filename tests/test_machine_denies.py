@@ -1,4 +1,5 @@
 """T21 templates, OS-backed reader parity and managed defaults. No profile or installed settings reads."""
+# testing-select: reads sinterlib/*.py
 import json
 import subprocess
 import sys
@@ -10,7 +11,17 @@ from helpers import World
 from sinterlib import admin_kit, placeholders as p, publish_checks
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', 'Read({pi_state_rule}/private/**)',
+# One `*` = one folder level: an account folder's skills, projects and transcripts stay readable (j797, j860).
+ACCOUNTS = ['Read(~/.claude-accounts/*/.credentials*)', 'Read(~/.claude-accounts/*/history*)',
+            'Read(~/.claude-accounts/*/.claude.json*)', 'Read(~/.claude-accounts/*/backups/**)']
+# A second account's own folder, as INSTALL.md makes it (j857 C).
+SECOND_FOLDER = [
+    'Read(~/.claude-*/.credentials*)',
+    'Read(~/.claude-*/history*)',
+    'Read(~/.claude-*/.claude.json*)',
+    'Read(~/.claude-*/backups/**)',
+]
+COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', *ACCOUNTS, *SECOND_FOLDER, 'Read({pi_state_rule}/private/**)',
           'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)']
 GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # the guard paths list: the file tools may not rewrite it (review F2)
 # `//**/` = anywhere on disk; a bare `**/` is relative to the session's folder (review F1). The relative pair stays
@@ -18,7 +29,32 @@ GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # the guard paths li
 MARKER_DENIES = ['Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)',
                  'Edit(**/.sinter-project)']
 PROPOSALS = 'Edit({claude_rule}/sinter/pi-proposals/**)'  # j299 T7b: Pi proposals, written by code only
-WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, *MARKER_DENIES, PROPOSALS]
+# Other tools' logins and records, Claude's account file (j857 A, B, D). Windows only: with the sandbox on, a Read
+# deny also stops Codex, Pi and Sinter's own readers started from a Claude chat.
+OTHER_TOOLS = [
+    'Read(~/.codex/auth.json)',
+    'Read(~/.codex/.credentials*)',
+    'Read(~/.codex/.sandbox-secrets/**)',
+    'Read(~/.pi/agent/auth.json)',
+    'Read(~/.gemini/oauth_creds.json)',
+    'Read(~/.gemini/*-oauth-tokens.json)',
+    'Read(~/.gemini/google_accounts.json)',
+    'Read(~/.gemini/**/antigravity-oauth-token*)',
+    'Read(~/.gemini/antigravity*/plugin_data/**/token.json)',
+    'Read(~/.codex/history.jsonl)',
+    'Read(~/.codex/sessions/**)',
+    'Read(~/.codex/archived_sessions/**)',
+    'Read(~/.codex/*.sqlite*)',
+    'Read(~/.pi/agent/pi-debug.log)',
+    'Read(~/.gemini/tmp/*/chats/**)',
+    'Read(~/.gemini/tmp/*/shell_history)',
+    'Read(~/.gemini/antigravity*/conversations/**)',
+    'Read(~/.gemini/antigravity*/brain/**)',
+    'Read(~/.gemini/antigravity*/conversation_summaries.db*)',
+    'Read(~/.claude.json*)',
+    'Read(~/.claude/backups/**)',
+]
+WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, *MARKER_DENIES, PROPOSALS, *OTHER_TOOLS]
 SANDBOX_ON = ['linux', 'linux-sandbox', 'macos']
 
 

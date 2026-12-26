@@ -1,10 +1,9 @@
 """pi diff, verdict, land, clean (spec D6, j240). diff: an ended run's commit fetched into the project, diffed there
 (git never runs in the clone but as the fetch's upload-pack). verdict: the dispatcher's word on an ended run, a ledger
-line (track record, sessions_pi_models) pinning the tip it judged. land: an accepted run's branch merged into its
-project under the landing lock (j208), the land power checked at entry and before the merge (j508); every refusal
-before any merge, a conflict aborted: main never left changed. clean: a run's clone, branch, diff refs, transcript,
-tests folder; the record stays (history). Worker-chosen text (paths, diffs) = data: sanitised, after OUTSIDE.
-Part of sessions.py, one module per area (j207)."""
+line pinning the tip it judged. land: an accepted run's branch merged into its project under the landing lock, the land
+power checked at entry and before the merge; every refusal before any merge, a conflict aborted: main never left
+changed. clean: a run's clone, branch, diff refs, transcript, tests folder; the record stays. Worker-chosen text
+(paths, diffs) = data: sanitised, after OUTSIDE. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
@@ -23,6 +22,8 @@ from sessions_ag_rows import OUTSIDE
 from sessions_base import TEXT_MAX, Refusal
 from sessions_directory import _mine, _session_caller, _terminal_only
 from sessions_files import load_session_files
+from sessions_land_hooks import tree_folders
+from sessions_land_ignored import FAST_FORWARD, nothing_in_the_way
 from sessions_land_run import land_power
 from sessions_land_state import LandError, common_dir, land_lock, run_git
 from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, commit_identity, read_ledger,
@@ -31,11 +32,17 @@ from sessions_pi_private import clean_private
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
-# pi land RUN and land --branch alike (ruling j380-7: the sessions spec :129 superset, newer than workers spec D6); a
-# folder (/) from the top, `*` one part; a file name anywhere. Each needs the owner's yes (dev note 2); autonomous
-# project: the coordinator's recorded OK where its decision allows (Sinter: guard-tightening code paths only).
+# pi land RUN and land --branch alike, each with tree_folders added; a folder (/) from the top, `*` one part; a file
+# name anywhere. Each needs the owner's yes; autonomous project: the coordinator's recorded OK where its decision allows
+# (Sinter: guard-tightening code paths only). From .mcp.json on: files that name programs Claude Code, an editor, git or
+# a hook in main's .git/hooks (pre-commit, lefthook) starts.
 PROTECTED_BRANCH = ('.claude/', 'CLAUDE.md', 'hooks/', 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/',
-                    '.pi/', 'AGENTS.md')
+                    '.pi/', 'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.local.md', '.codex/', '.mcp.json',
+                    '.vscode/', '.husky/', '.githooks/', 'GEMINI.md', '.pre-commit-config.yaml', 'prek.toml',
+                    '.overcommit.yml', 'captainhook.json', '.huskyrc', '.huskyrc.json', '.huskyrc.js', '.simple-git-hooks.json',
+                    '.simple-git-hooks.js', '.simple-git-hooks.cjs', '.lefthook/', '.lefthook-local/',
+                    *(f'{dot}lefthook{local}.{kind}' for dot in ('', '.') for local in ('', '-local')
+                      for kind in ('yml', 'yaml', 'json', 'jsonc', 'toml')))
 GIT_PREFIX = '.git'  # any path part starting so: .gitattributes, .gitignore, .gitmodules, .github/
 SHORT_NAME = re.compile('~[0-9]')  # a Windows 8.3 alias part (CLAUDE~1, PIC454~1): protected, its long name unknown
 TEST_MAP = '.claude/tests.json'  # the project's test map (testing skill)
@@ -49,7 +56,8 @@ DIRTY_SHOWN = 5  # main's changed paths named in DIRTY
 FETCH = ('fetch', '--quiet', '--no-tags', '--no-recurse-submodules')
 HEX_COMMIT = re.compile('[0-9a-f]{40}([0-9a-f]{24})?')  # a full sha-1 or sha-256: never an option or a rev expression
 DIFF_REF = 'refs/pi/{run}'  # pi diff's copy of the run's commit in the project
-DIFF_FLAGS = ('--no-ext-diff', '--no-textconv', '--no-color')  # the project's own config; no diff driver runs
+# The project's own config: no diff driver runs, no submodule is left out
+DIFF_FLAGS = ('--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=none')
 NEWLINE = chr(10)
 REFUSED = 1
 USAGE = 129  # git's exit on a usage error: an option this git lacks
@@ -95,7 +103,6 @@ CLONE_KEPT = 'kept {clone}: not under {work}, so not a Pi clone'
 
 
 # -- shared ---------------------------------------------------------------------------------------------------------
-
 
 def _stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat(timespec='seconds')
@@ -332,8 +339,8 @@ def protected_paths(paths: Iterable[str], protected: Collection[str] = PROTECTED
 
 
 def _main_state(main: Path) -> tuple[str | None, str]:
-    """(why main cannot take a merge, or None; its branch): a branch checked out, no merge, rebase, cherry-pick or
-    revert under way, no uncommitted change to tracked files (git itself refuses to overwrite untracked ones)."""
+    """(why main cannot take a merge, or None; its branch): a branch checked out, nothing of IN_PROGRESS, no
+    uncommitted change to tracked files."""
     branch = run_git(main, 'symbolic-ref', '-q', '--short', 'HEAD')
     target = _out(branch)
     if branch.returncode != 0 or not target:
@@ -387,8 +394,8 @@ def _status_paths(main: Path) -> set[bytes]:
 
 def _content_changed(main: Path) -> bool:
     """Working copy or index differs from HEAD in content: git diff, both views (a staged change the working copy
-    undoes shows only in --cached)."""
-    for view in (('HEAD',), ('--cached', 'HEAD')):
+    undoes shows only in --cached). A staged submodule counts even when ignored, as in git status."""
+    for view in (('HEAD',), ('--cached', '--ignore-submodules=none', 'HEAD')):
         ran = run_git(main, '--no-optional-locks', 'diff', '--quiet', '--no-ext-diff', '--no-textconv', *view, '--')
         if ran.returncode not in (0, 1):
             raise LandError(2, f'git diff failed in {main}: {_err(ran)}')
@@ -398,8 +405,8 @@ def _content_changed(main: Path) -> bool:
 
 
 def _changed(main: Path, base: str, tip: str) -> list[bytes]:
-    """The paths the branch changes since the merge base, raw; a rename as its two paths."""
-    ran = run_git(main, 'diff', '--name-only', '-z', '--no-renames', base, tip, '--')
+    """The paths the branch changes since the merge base, raw; a rename as its two, a submodule even when ignored."""
+    ran = run_git(main, 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', base, tip, '--')
     if ran.returncode != 0:
         raise LandError(2, f'git diff failed in {main}: {_err(ran)}')
     return [path for path in bytes(ran.stdout).split(b'\0') if path]
@@ -435,13 +442,11 @@ def _paths_refused(main: Path, branch: str, run: str, tip: str, paths: list[byte
     if stat_only:  # git's failed merge can rewrite such a file through its filters: refuse before trying
         print(DIRTY.format(repo=main, why=_uncommitted([_name(path) for path in stat_only])))
         return REFUSED
-    touched = protected_paths((_name(path) for path in paths), PROTECTED_BRANCH)  # land --branch's set (j380-7)
+    touched = protected_paths(map(_name, paths), (*PROTECTED_BRANCH, *tree_folders(main)))  # as land --branch
     if touched and not protected_ok:
         return _listed(PROTECTED_TOUCHED.format(branch=branch, run=run), touched)
     lfs = _lfs_paths(main, tip, paths)
-    if lfs:
-        return _listed(LFS_PATHS.format(branch=branch), (_name(path) for path in lfs))
-    return None
+    return _listed(LFS_PATHS.format(branch=branch), map(_name, lfs)) if lfs else None
 
 
 def _name(path: bytes) -> str:
@@ -467,9 +472,7 @@ def _lfs_paths(main: Path, tip: str, paths: list[bytes]) -> list[bytes]:
 
 
 def _listed(heading: str, paths: Iterable[str]) -> int:
-    print(heading)
-    for path in paths:
-        print('  ' + sanitize(path))
+    print('\n'.join([heading, *('  ' + sanitize(path) for path in paths)]))
     return REFUSED
 
 
@@ -554,10 +557,11 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
         return REFUSED
+    nothing_in_the_way(main, tree or tip, f'LAND_FAILED {branch} into {target}: merge')
     land_power(main, os.environ)  # a seat moved since entry: refused (LandError 1), nothing merged
     settings = (*NO_AUTOSTASH, '-c', f'branch.{target}.mergeOptions=')  # its -s, --no-commit, --squash: unchecked
     if tree is None:
-        how, merged = 'fast-forward', run_git(main, *settings, 'merge', '--ff-only', '--quiet', tip, mutating=True)
+        how, merged = 'fast-forward', run_git(main, *settings, *FAST_FORWARD, '--quiet', tip, mutating=True)
     else:  # -s ort: merge-tree's strategy, never pull.twohead's
         message = f'Merge {branch} (pi land)'
         how, merged = 'merge commit', run_git(main, *_identity(main), *settings, 'merge', '-s', 'ort', '--no-ff',

@@ -5,8 +5,7 @@
       "from": [
         "rules/attribution.md",
         "rules/budget.md",
-        "rules/compact-instructions.md",
-        "rules/testing.md",
+        "rules/on-demand/testing.md",
         "rules/values.md",
         "rules/working-with-the-user.md",
         "rules/writing.md",
@@ -22,7 +21,7 @@
         "skills/knowledge/skill/setup.md",
         "skills/knowledge/skill/templates/knowledge-rule.md",
         "skills/new-project/skill/SKILL.md",
-        "skills/new-project/skill/templates/CLAUDE.md",
+        "skills/new-project/skill/templates/AGENTS.md",
         "skills/private-data/skill/SKILL.md",
         "skills/production-change/skill/SKILL.md",
         "skills/production-change/skill/profile.md",

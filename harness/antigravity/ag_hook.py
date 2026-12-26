@@ -15,10 +15,11 @@ again).
 Reads the project's sessions database read-only (own `mode=ro` connection, one read transaction), its own
 `ag-command.json`; writes only `<ag state>/chats/<row id>.json` under its lock. Stdlib only, never imports sessions.py.
 The rules it shares with the Pi hook (row id, state folder, env reader, database read, lock, atomic write, notify keys)
-live in outside_hook_core.py (j361), found beside this file (the plugin: `scripts/`, the install ships both) or in the
-repo's skills/sessions/skill/ (only when this file runs from the repo's harness/antigravity/, never from an installed
-plugin). Antigravity runs `<python> -I <plugin>/scripts/ag_hook.py` (j431): this folder is not on sys.path; the code
-below appends it, after the standard library. No core beside it (a half install): exits 0, prints nothing.
+live in outside_hook_core.py, the look at links in outside_hook_paths.py: both beside this file (the plugin's
+`scripts/`: the install ships them) or in the repo's skills/sessions/skill/ (only when this file runs from the repo's
+harness/antigravity/, never from an installed plugin). Antigravity runs `<python> -I <plugin>/scripts/ag_hook.py`: this
+folder is not on sys.path; the code below appends it, after the standard library. One of the two missing (a half
+install): exits 0, prints nothing.
 A hook that exits non-zero or prints non-JSON blocks the agent's tool (L1): main() always exits 0, prints '' or one
 JSON object."""
 
@@ -49,6 +50,7 @@ for _folder in _FOLDERS:
         sys.path.append(_folder)  # appended: after the standard library
 try:
     import outside_hook_core as core
+    import outside_hook_paths as path_rules
 except Exception:  # noqa: BLE001 -- half install (no core, a damaged one): as bad input, print nothing, exit 0
     if __name__ == '__main__':
         sys.exit(0)
@@ -78,11 +80,10 @@ BUDGET_NONE = 'none'  # the mark's key when the child gave no line: no line, tim
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
 STATE_ENV = 'SINTER_AG_STATE'  # sessions_ag_rows.STATE_ENV
 MAIN_THREAD_ONLY = 'Run board commands in this main chat only, never from a subagent.'  # sessions_ag's
-PROTECTED = ('.claude/', 'CLAUDE.md', '.agents/', '.git/', '.gemini/')  # sessions_ag.PROTECTED
-_PROTECTED_NAMES = frozenset(entry.rstrip('/') for entry in PROTECTED)
-_PROTECTED_FOLDED = frozenset(name.casefold() for name in _PROTECTED_NAMES)
+PROTECTED = ('.claude/', 'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.agents/', '.codex/',
+             '.git/', '.gemini/', '.pi/')  # sessions_ag.PROTECTED
 _LONG_PREFIXES = tuple(ntpath.sep * 2 + mark + ntpath.sep for mark in '?.')  # long-path, device (`_plain`)
-_LONG_UNC = _LONG_PREFIXES[0] + 'UNC' + ntpath.sep
+_LONG_UNC = 'UNC' + ntpath.sep  # after either prefix
 
 BRIEFING = ("Sinter: this chat is on the project's board as {name}.\n"
             'Every turn, first, before other work: {prefix} ag inbox\n'
@@ -125,14 +126,19 @@ def ag_state_dir(env: Mapping[str, str], home: Path) -> Path:
 def project_walk(folder: Path, home: Path | None) -> Path:
     """sessions_files.project_root: the first folder at or above `folder` holding the agreement or a .git; else the
     folder itself. Stops below home."""
-    folder = Path(os.path.abspath(folder))
+    opened = folder = Path(os.path.abspath(folder))
     homes = {_key(home), os.path.normcase(os.path.realpath(home))} if home is not None else set()
     for candidate in (folder, *folder.parents):
         if _key(candidate) in homes:
             break
-        if (candidate / AGREEMENT).is_file() or (candidate / '.git').exists():
+        if _has_agreement(candidate, opened) or os.path.lexists(candidate / '.git'):
             return candidate
     return folder
+
+
+def _has_agreement(folder: Path, opened: Path) -> bool:
+    """`opened`: where the chat works. A link to another host is never followed: Windows would send it the user's login."""
+    return not path_rules.leads_to_network(folder / AGREEMENT, opened) and (folder / AGREEMENT).is_file()
 
 
 def _key(folder: Path) -> str:
@@ -140,7 +146,8 @@ def _key(folder: Path) -> str:
 
 
 def project_of(payload: dict, home: Path) -> Path | None:
-    """The project: the first `workspacePaths` entry, then `cwd`, whose walk ends at a folder holding the agreement."""
+    """The project: the first `workspacePaths` entry, then `cwd`, whose walk ends at a folder holding the agreement
+    and a database place on this host or the share the chat works on."""
     places = payload.get('workspacePaths')
     candidates = [place for place in places if isinstance(place, str) and place] if isinstance(places, list) else []
     cwd = payload.get('cwd')
@@ -149,7 +156,7 @@ def project_of(payload: dict, home: Path) -> Path | None:
     for place in candidates:
         try:
             root = project_walk(Path(place), home)
-            if (root / AGREEMENT).is_file():
+            if _has_agreement(root, Path(place)) and not path_rules.database_leads_to_network(root / core.DATABASE, place):
                 return root
         except (OSError, ValueError):
             continue
@@ -249,7 +256,8 @@ def _budget_cwd(payload: dict, project: Path) -> Path:
     project: a cwd elsewhere would price another tree into this chat's mark."""
     cwd = payload.get('cwd')
     try:
-        if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
+        if isinstance(cwd, str) and os.path.isabs(cwd) and not path_rules.leads_to_network(cwd, project) \
+                and os.path.isdir(cwd):
             real_cwd = os.path.normcase(os.path.realpath(cwd))
             real_project = os.path.normcase(os.path.realpath(project))
             if os.path.commonpath([real_cwd, real_project]) == real_project:
@@ -335,48 +343,48 @@ def protected_refusal(project: Path, tool: str, args: dict, *, platform: str = s
                       base: str = '') -> str | None:
     """The deny reason when `tool` is a write tool whose path lands on a protected name (a whole component, any depth)
     below `project`; None otherwise, an unresolvable or outside path included (spec D7). A relative path joins `base`
-    (the chat's cwd), itself joined to the project. Pure string work, no file system (links unresolved): ntpath and
-    casefold on Windows, posixpath elsewhere."""
+    (the chat's cwd), itself joined to the project. Pure string work, no file system (links unresolved): ntpath on
+    Windows, posixpath elsewhere; names folded on every platform (macOS folds case too; elsewhere fail closed)."""
     if tool not in WRITE_TOOLS or not isinstance(args, dict):
         return None
     target = next((args[key] for key in PATH_KEYS if isinstance(args.get(key), str) and args[key]), None)
     if target is None:
         return None
-    windows = platform == 'win32'
-    names = _PROTECTED_FOLDED if windows else _PROTECTED_NAMES
-    below = _below(str(project), target, windows, base)
-    if below is None or names.isdisjoint(below):
+    below = _below(str(project), target, platform == 'win32', base)
+    forms = core.protected_forms(PROTECTED)
+    if below is None or not any(core.protected_component(name, *forms) for name in below):
         return None
     return REFUSAL.format(path=target, protected=', '.join(PROTECTED))
 
 
 def _below(project: str, target: str, windows: bool, base: str = '') -> list[str] | None:
-    """`target`'s components below `project`; None when outside it. A relative target joins `base` (B6-M3: the chat's
-    workspace may be a subfolder), a relative or empty base joins the project."""
+    """`target`'s names below `project`, as given; None when outside it. A relative target joins `base` (B6-M3: the
+    chat's workspace may be a subfolder), a relative or empty base joins the project. Case folded on every platform: a
+    case-only difference reads as inside, fail closed; dots and streams cut only where Windows opens the path."""
     flavour = ntpath if windows else posixpath
     full = _components(flavour, flavour.normpath(flavour.join(project, base, target)), windows)
     root = _components(flavour, flavour.normpath(project), windows)
-    return full[len(root):] if full[:len(root)] == root else None
+    opened = core.opened_name if windows else str
+    inside = [opened(name).casefold() for name in full[:len(root)]] == [opened(name).casefold() for name in root]
+    return full[len(root):] if inside else None
 
 
 def _components(flavour, path: str, windows: bool) -> list[str]:
-    """Drive, then each name. Windows: casefolded; a `:stream` suffix and trailing dots and spaces dropped (Windows
-    writes `CLAUDE.md.`, `CLAUDE.md::$DATA` to CLAUDE.md) and a long-path or device prefix (`_plain`)."""
+    """Drive, then each name, unfolded. Windows: a long-path or device prefix dropped (`_plain`)."""
     drive, rest = flavour.splitdrive(_plain(path) if windows else path)
-    names = [name for name in rest.split(flavour.sep) if name]
-    if windows:
-        return [drive.casefold(), *(name.split(':', 1)[0].rstrip(' .').casefold() for name in names)]
-    return [drive, *names]
+    return [drive, *(name for name in rest.split(flavour.sep) if name)]
 
 
 def _plain(path: str) -> str:
-    """B6-M1: the path without a long-path or device prefix, else its drive differs from the project's and a protected
-    write reads as outside. Written with `/` here: `//?/UNC/srv/share/x` -> `//srv/share/x`; `//?/C:/x`, `//./C:/x` ->
-    `C:/x` (normpath has made every separator `ntpath.sep`)."""
-    if path.casefold().startswith(_LONG_UNC.casefold()):
-        return ntpath.sep * 2 + path[len(_LONG_UNC):]
+    """B6-M1: the path without a long-path or device prefix, and by its drive letter where a drive's share names it, else
+    its drive differs from the project's and a protected write reads as outside. Written with `/` here:
+    `//?/UNC/srv/share/x` -> `//srv/share/x`; `//?/C:/x`, `//./C:/x`, `//localhost/C$/x` -> `C:/x` (normpath has made
+    every separator `ntpath.sep`)."""
     prefix = next((prefix for prefix in _LONG_PREFIXES if path.startswith(prefix)), '')
-    return path[len(prefix):]
+    plain = path[len(prefix):]
+    if prefix and plain.casefold().startswith(_LONG_UNC.casefold()):
+        plain = ntpath.sep * 2 + plain[len(_LONG_UNC):]
+    return path_rules.without_share(plain)
 
 
 def _read_state(chat: Path, project: Path) -> _State | None:

@@ -1,17 +1,15 @@
 """Adopt this machine's edits into Sinter or mark files as local in the install record."""
 import json
 import re
-from dataclasses import replace
 from pathlib import Path
 
-from sinterlib import config, list_overlay
+from sinterlib import cache_place, config, list_overlay
 from sinterlib import contribute as contributing
 from sinterlib import plan as planning
 from sinterlib import settings as owned_settings
-from sinterlib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, OWN_PART, PROFILE_HEADING, PROFILE_RULE, Refusal,
+from sinterlib.config import (CLAUDE, CLAUDE_MD, LOCAL, NAME, NOT_FOR_ANTIGRAVITY, PROFILE_HEADING, PROFILE_RULE, Refusal,
                               check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored,
-                              list_holding, own_rules, posix, read_json, render_profile, rule_parts, split_parts,
-                              unexpand)
+                              list_holding, own_rules, posix, read_json, render_profile, split_parts, unexpand)
 
 # Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
 ANTIGRAVITY_PATH_MARKS = ('~/.gemini', '.gemini/config/plugins/sinter', '.gemini/sinter/')
@@ -23,8 +21,7 @@ def _slug(heading: str) -> str:
 
 def _adopt_claude_md(ctx, live: bytes) -> list:
     """The machine's rules become the live file's parts, in its order: a changed part rewritten, a new heading a new
-    part, a deleted one dropped from this machine's list (its file stays: another machine may use it). Changed = against
-    the text this machine's level renders; a rule the level alters is never written: its file holds every level's."""
+    part, a deleted one dropped from this machine's list (its file stays: another machine may use it)."""
     from sinterlib import apply as applying  # local here and below: apply re-exports adopt and keep_local
     text = live.replace(b'\r\n', b'\n').decode('utf-8')
     contributing_on, rules = contributing.without_rule(ctx.machine.get('rules', []))  # j376: never in the saved order
@@ -35,7 +32,7 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     if own is not None:
         check_own_rules(own, own_text)
     own_headings = {heading for heading, _ in split_parts(own_text) if heading}
-    own_chunks, placed = [], []  # placed: (heading, chunk, the part that takes it, the rule standing before it)
+    own_chunks = []
     sections = split_parts(text)
     headings_of, by_heading = {}, {}
     # Every part's headings; this machine's parts last, so they win a heading two parts share.
@@ -57,7 +54,6 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     for heading, chunk in sections:
         if heading in own_headings:
             own_chunks.append(chunk)
-            placed.append((heading, chunk, OWN_PART, latest))
             continue
         if heading == PROFILE_HEADING and PROFILE_RULE not in joined:  # A-F9: rendered from the list, no rules/ file
             joined[PROFILE_RULE] = chunk
@@ -75,11 +71,10 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
             while name in joined or (folder / f'{name}.md').is_file():  # never another part's file
                 name += '-2'
             out.append(f'New part: rules/{name}.md')
-        placed.append((heading, chunk, name, latest))
         latest = name if heading in headings_of.get(name, ()) else latest
         joined[name] = joined.get(name, '') + chunk
     order = list(joined)
-    out += _write_parts(ctx, folder, {name: part for name, part in joined.items() if name != PROFILE_RULE}, placed)
+    out += _write_parts(ctx, folder, {name: part for name, part in joined.items() if name != PROFILE_RULE})
     if own is not None and ''.join(own_chunks) != own_text:
         applying.write_bytes(own, ''.join(own_chunks).encode('utf-8'))
         out.append(f'Updated: {posix(own)}')
@@ -96,42 +91,20 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     return out
 
 
-def _write_parts(ctx, folder: Path, joined: dict, placed: list) -> list:
-    """Each part of the live CLAUDE.md that differs from what this machine renders, into its rules/ file. Refused
-    before the first write when a level's text would leave its rule with one of `placed`."""
+def _write_parts(ctx, folder: Path, joined: dict) -> list:
+    """Each part of the live CLAUDE.md that differs from its rules/ file, into that file, the full texts' folder back
+    as its placeholder."""
     from sinterlib import apply as applying
-    listed = ctx.machine.get('rules', [])
-    names = [name for name in [*(each for each in joined if each not in listed), *listed]
-             if name == PROFILE_RULE or (folder / f'{name}.md').is_file()]
-    rendered = {name: data.decode('utf-8') for name, data in
-                rule_parts(replace(ctx, machine={**ctx.machine, 'rules': names}))}
-    out, writes, left = [], {}, set()  # left: rules the level alters, edited here
-    for name, part in joined.items():
-        path = folder / f'{name}.md'
+    from sinterlib import on_demand  # here: a stopped update may hold this module before that one
+    out = []
+    for name, live in joined.items():
+        path, part = folder / f'{name}.md', on_demand.placed_back(ctx, live)
         shipped = path.read_text(encoding='utf-8') if path.is_file() else None
-        if part in (shipped, rendered.get(name)):
-            continue
-        if shipped is not None and rendered[name].rstrip('\n') != shipped.rstrip('\n'):  # own.md after it adds one
-            out.append(f"Not adopted: rules/{name}.md holds every level's text: edit it there; install puts Sinter's "
-                       'text back.')
-            left.add(name)
-            continue
-        writes[path] = part
-        out.append(f'Updated: rules/{name}.md')
-    for heading, chunk, name, before in placed:
-        if before in left and name != before and _taken(chunk, rendered[before], rendered.get(name, '')):
-            raise Refusal(f'The heading "{heading}" stands inside the text of rules/{before}.md, which holds every '
-                          "level's text and is never adopted: move the heading and your own text out of that section, "
-                          'for example to the end of CLAUDE.md, then adopt again. Nothing was written.')
-    for path, part in writes.items():
+        if shipped is not None and (part == shipped or part == f'{shipped}\n' and not shipped.endswith('\n')):
+            continue  # the newline: own.md after the last rule adds it
         applying.write_bytes(path, part.encode('utf-8'))
+        out.append(f'Updated: rules/{name}.md')
     return out
-
-
-def _taken(chunk: str, rule: str, own: str) -> bool:
-    """`chunk` (heading line first) holds a line of `rule` that its `own` part does not have."""
-    held = {line for line in chunk.splitlines()[1:] if line.strip()}
-    return bool(held & set(rule.splitlines()) - set(own.splitlines()))
 
 
 def _holds_list(key: str):
@@ -204,6 +177,31 @@ def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
                           'install rewrites them; edit the file in Sinter instead. Nothing was written.')
 
 
+def _refuse_older_rules(ctx, record) -> None:
+    """CLAUDE.md as a Sinter from before the short rules wrote it: its headings are not theirs, so every long rule would
+    come back into rules/ as a new part."""
+    from sinterlib import on_demand  # here: a stopped update may hold this module before that one
+    if all(rel in record.files for rel in on_demand.files(ctx)):
+        return
+    flag = harness_flag(ctx)
+    raise Refusal(f"This CLAUDE.md is from an older Sinter, whose rules had other parts. To keep your own text, put it into "
+                  f"{posix(ctx.data)}/sinter/own.md (install adds it to CLAUDE.md), then install --apply --discard "
+                  f"CLAUDE.md{flag} (this one goes to the backup folder first). Nothing was written.")
+
+
+def _refuse_filled_in(ctx, record, wants: dict, files: list) -> None:
+    """A rule's full text that install fills in (a level's row set) would take the other levels' out of Sinter."""
+    from sinterlib import on_demand  # here: a stopped update may hold this module before that one
+    for rel in (posix(path.relative_to(ctx.claude)) for path in files):
+        want = wants.get(rel)
+        if want is None or not want.source.startswith(f'{on_demand.SOURCE}/'):
+            continue
+        _refuse_between_levels(ctx, record)
+        if want.data != (ctx.sinter / want.source).read_bytes().replace(b'\r\n', b'\n'):
+            raise Refusal(f"{want.source} holds every level's text, {rel} only this one's: edit it there; install --apply "
+                          f"--discard {rel} puts Sinter's text back. Nothing was written.")
+
+
 def _refuse_between_levels(ctx, record, entry_id: str | None = None) -> None:
     """CLAUDE.md, or setting `entry_id` when a level sets it, while the list names another level than the installed
     one: what is live would be read as the list's level and go into the wrong place."""
@@ -232,7 +230,7 @@ def adopt(ctx, record, item_id: str) -> list:
         raise Refusal('A hook entry is adopted by hand: edit settings/shared.json (or the machine list).')
     if item_id.startswith('settings:'):
         if ctx.harness != CLAUDE:
-            raise Refusal(CLAUDE_ONLY.format(what='adopt of a setting'))
+            raise Refusal(NOT_FOR_ANTIGRAVITY.format(what='adopt of a setting'))
         entry_id = item_id[len('settings:'):]
         machine_entries = owned_settings.owned(ctx.machine.get('settings', {}))
         live_entry = owned_settings.owned(desired_settings(ctx)).get(entry_id) or (
@@ -243,6 +241,9 @@ def adopt(ctx, record, item_id: str) -> list:
         value = owned_settings.read(owned_settings.load(ctx.claude / 'settings.json'), live_entry)
         if value is owned_settings.MISSING:
             raise Refusal(f'{entry_id} is not in this machine\'s settings.')
+        if entry_id not in machine_entries and cache_place.derives(ctx, entry_id):
+            raise Refusal(f'{entry_id} comes from the tool cache folder: name yours as "{cache_place.KEY}" in '
+                          f'machine.local.json (INSTALL.md), or false for none. Nothing was written.')
         if entry_id not in machine_entries:
             _refuse_between_levels(ctx, record, entry_id)
         if entry_id in machine_entries or ctx.machine_name == LOCAL:  # local: its own list, never shared.json (I1)
@@ -260,7 +261,8 @@ def adopt(ctx, record, item_id: str) -> list:
             holder = data
         held = owned_settings.read(holder, live_entry)  # its own lines keep their spelling (unexpand's keep)
         keep = frozenset(line for line in held if isinstance(line, str)) if isinstance(held, list) else frozenset()
-        owned_settings.write(holder, live_entry, unexpand(value, ctx.values, keep))
+        written = cache_place.without_folder(ctx, entry_id, value)
+        owned_settings.write(holder, live_entry, unexpand(written, ctx.values, keep))
         applying._save_json(target, data)
         record.settings[entry_id] = {'path': list(live_entry.path), 'hook': False, 'value': value}
         applying.write_bytes(planning.record_path(ctx.data), planning.record_json(record))
@@ -277,6 +279,7 @@ def adopt(ctx, record, item_id: str) -> list:
                           "the backup folder first); carry any text you keep into "
                           f"{posix(ctx.data)}/sinter/own.md (install adds it to CLAUDE.md) or a project's CLAUDE.md.")
         _refuse_between_levels(ctx, record)
+        _refuse_older_rules(ctx, record)
         out = _adopt_claude_md(ctx, live_path.read_bytes())
         # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
         # LF form would read `edited` forever (plan review I2).
@@ -302,6 +305,8 @@ def adopt(ctx, record, item_id: str) -> list:
     files = [path for path in files if posix(path.relative_to(ctx.claude)) not in made]  # review M7: a folder skips it
     if ctx.harness != CLAUDE:  # before any write: a folder never half-adopted
         _refuse_generated(ctx, item_id, wants, files)
+    else:
+        _refuse_filled_in(ctx, record, wants, files)
     for path in files:
         rel = posix(path.relative_to(ctx.claude))
         if rel in wants and wants[rel].source != 'rules':

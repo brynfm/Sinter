@@ -1,6 +1,8 @@
 """Session stores a rollback leaves newer than its code (j727 D1, D4): which stores, the schema the code knows, and the
 backup each would go back to. Read only: every store and backup opens `mode=ro`. Never imports the sessions skill
 (rollback undoes it); its rules are re-implemented here, pinned by tests/test_store_restore.py."""
+import functools
+import importlib.util
 import json
 import os
 import re
@@ -50,7 +52,42 @@ def read_only_uri(path: Path, mode: str = 'ro') -> str:
     return uri + f'?mode={mode}'
 
 
+@functools.lru_cache(maxsize=1)
+def _sqlite_journal():
+    """This checkout's own file: a rollback changes the installed one."""
+    file = Path(__file__).resolve().parents[1] / 'skills' / 'sessions' / 'skill' / 'sqlite_journal.py'
+    spec = importlib.util.spec_from_file_location('sinter_sqlite_journal', file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def foreign_journal(path: Path) -> Path | None:
+    """sqlite_journal's rule."""
+    return _sqlite_journal().foreign_journal(path)
+
+
+def journal_refused() -> type[sqlite3.OperationalError]:
+    """What a guard raises for a journal the user looks at first."""
+    return _sqlite_journal().ForeignJournal
+
+
+def guard(path: Path):
+    """sqlite_journal.Guard for a writing connection to `path`."""
+    from sinterlib import placeholders
+    module = _sqlite_journal()
+    return module.Guard(path, read_only_uri(path), BUSY_SECONDS,
+                        lambda: placeholders.state_base() / 'sinter' / module.RECOVERY_FOLDER)
+
+
 def read_only(path: Path, timeout: float | None = None, mode: str = 'ro', **options) -> sqlite3.Connection:
+    look = _sqlite_journal().linked_beside if mode == 'ro' else foreign_journal
+    try:
+        journal = look(path)
+    except OSError as error:
+        raise sqlite3.OperationalError(f'its journal could not be read: {error}') from error
+    if journal is not None:
+        raise sqlite3.OperationalError(f'{journal} was not written by Sinter: move it aside first')
     return sqlite3.connect(read_only_uri(path, mode), uri=True, isolation_level=None,
                            timeout=BUSY_SECONDS if timeout is None else timeout, **options)
 

@@ -17,7 +17,7 @@ from typing import Any
 import sessions_store as store
 from sessions_base import DATABASE, _parse_moment
 from sessions_place_full import minutes as place_full_minutes, since as place_full_since
-from sessions_speed import _jsonl, _percentile, _wrapped, as_json, record_folder
+from sessions_speed import _percentile, _wrapped, as_json, record_folder, run_lines
 
 ROLES_DAYS = 7
 JOIN_SECONDS = 120  # a run line starting this soon after its invocation's last end belongs to it
@@ -190,7 +190,7 @@ def role_names(project: Path) -> dict[str, str] | None:
 
 def roles_report(project: Path, env: Mapping[str, str], now: datetime, days: int) -> dict:
     folder = record_folder(project, env)
-    values = None if folder is None else _jsonl(folder / 'runs.jsonl')
+    values = None if folder is None else run_lines(folder)
     rows = None if values is None else record_rows(values)
     place_full = {'minutes': place_full_minutes(project, now - timedelta(days=days), now),
                   'since': place_full_since(project)}

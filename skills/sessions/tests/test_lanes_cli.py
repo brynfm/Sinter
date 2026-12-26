@@ -15,6 +15,7 @@ import sessions
 import sessions_batch
 import sessions_land
 import sessions_lanes
+import sessions_parser
 from helpers import NOW, fresh_repo, git
 from sessions_batch import procedure
 from sessions_lanes import Batch
@@ -438,7 +439,8 @@ def test_crlf_and_bom_plan_same_result(tmp_path, capsys, repo):
 def test_batch_help_names_the_member_cap(monkeypatch):
     # review T2c-m4: the help reads BATCH_MOST, never a copy of it.
     monkeypatch.setattr(sessions_lanes, 'BATCH_MOST', 5)
-    commands = next(action for action in sessions.build_parser()._actions if action.dest == 'command')
+    parser = sessions_parser.build_parser()  # built here: conftest's remembered one has the number it was built with
+    commands = next(action for action in parser._actions if action.dest == 'command')
     help_text = next(choice.help for choice in commands._choices_actions if choice.dest == 'batch')
     assert '(2-5 tasks at once' in help_text
 

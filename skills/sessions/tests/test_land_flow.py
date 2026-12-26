@@ -1,4 +1,4 @@
-"""Whole flow, full tier only (j208 T6, landing-gate spec Tests): two real lanes land through the gate on real git,
+"""Whole flow, a group of its own (j208 T6, landing-gate spec Tests): two real lanes land through the gate on real git,
 `--open` to `--close`. Everything under tmp_path; the runner is a stub testing.py in a tmp config root, run by the real
 run_tests, never the real testing.py."""
 import json
@@ -60,7 +60,9 @@ def test_two_lanes_land_through_the_gate(tmp_path, monkeypatch):
     assert not (folder / land_state.LOCK_NAME).exists()
     output = repo.main / 'temp' / 'batch1-task-1-land.txt'
     assert TOTAL in output.read_text(encoding='utf-8')
-    calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    asked = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+    assert {call['argv'][0] for call in asked} == {'run', 'shape'}  # shape: the count of new tests at each landing
+    calls = [call for call in asked if call['argv'][0] == 'run']
     assert [os.path.realpath(call['cwd']) for call in calls] == [os.path.realpath(repo.lanes['a1']),
                                                                  os.path.realpath(repo.lanes['a2'])]
     assert calls[0]['argv'] == ['run', '--since', repo.base]

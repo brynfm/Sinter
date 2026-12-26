@@ -67,8 +67,8 @@ SUBVERBS: dict[tuple[str, ...], str] = {  # a verb path -> the dest naming its s
 
 
 def _admit_code(value: str) -> bool:
-    from sessions_msg_members import admit_code_shape  # here, not at the top: that module sits above this gate
-    return admit_code_shape(value)
+    from sessions_msg_members import admit_word_shape  # here, not at the top: that module sits above this gate
+    return admit_word_shape(value)
 
 
 def _member_id(value: str) -> bool:
@@ -96,7 +96,9 @@ _PROPOSE_LOCAL: dict[str, Validator] = {  # pi propose's local-entry verbs and t
     'job': JOB}
 TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('setup',): {'user': FREE, 'project_part': FREE, 'style': CHOICE, 'state_dir': FREE},
-    ('register',): {'note': FREE, 'role': CHOICE, 'join': HANDLE}, ('decline',): {'role': HANDLE},
+    ('register',): {'note': FREE, 'offer': HANDLE, 'role': CHOICE, 'join': HANDLE},
+    ('offer',): {'name': FREE, 'owns': FREE, 'why': FREE, 'role': HANDLE, 'harness': CHOICE, 'not_yours': FREE, 'read': FREE,
+                 'first': FREE, 'withdraw': HANDLE, 'pressed': HANDLE, 'model': HANDLE}, ('decline',): {'role': HANDLE},
     ('backlog', 'add'): {'sender': HANDLE, 'job': FREE, 'text': FREE, 'text_file': FREE, 'project': HANDLE,
                          'phase': PHASE},
     ('backlog', 'show'): {'numbers': JOB}, ('backlog', 'done'): {'number': JOB, 'note_file': FREE, 'handed_to': JOB},
@@ -113,7 +115,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('halt',): {'action': CHOICE, 'words': FREE},
     ('plan', 'add'): {'session': HANDLE, 'tasks': JOBS, 'before': HANDLE}, ('plan', 'drop'): {'item': HANDLE},
     ('go',): {'task': FREE, 'entry': JOB, 'needs': CHOICE},
-    ('mode',): {'action': CHOICE, 'start': STAMP},
+    ('mode',): {'action': CHOICE, 'start': STAMP, 'while_away': CHOICE, 'words': FREE},
     ('decided',): {'text': FREE, 'where': FREE, 'job': JOB},
     ('restore',): {'task': CHOICE}, ('digest',): {'since': STAMP},
     ('queue',): {'session': HANDLE, 'job': FREE, 'text': FREE, 'text_file': FREE, 'drop': JOB, 'project': HANDLE,
@@ -176,7 +178,8 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('triage',): {'words': FREE, 'why': FREE}, ('close-ask',): _SESSION, ('seen',): _SESSION,
     ('batch',): {'plan': FREE, 'task': HANDLE, 'range': HANDLE, 'repo': FREE, 'from_task': HANDLE},
     ('land',): {'plan': FREE, 'item': HANDLE, 'pairs': FREE, 'given_up': HANDLE, 'branch': FREE, 'commit': SHA,
-                'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE},
+                'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE,
+                'allow': _shape(r'j[0-9]{1,9}(-[a-z0-9-]{1,32})?|worktree-agent-[a-z0-9]{1,32}|[0-9a-f]{40,64}')},
     ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}'),  # decided ids
                      'good_now': _shape(r'd[0-9]{1,9}'), 'check_good': _shape(r'[0-9a-f]{40}')},
     ('push-rights',): {'role': HANDLE, 'grant': HANDLE, 'revoke': _shape(r'g[0-9]{1,9}'),  # j719: grant = to + sha
@@ -185,7 +188,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
                    'docs': FREE, 'note': FREE, 'rank': NUMBER},
     ('jobs',): {'since': STAMP}, ('gates',): {'patterns': FREE},
     ('ask',): {'run': FREE, 'done': ASK_ID, 'ran': FREE, 'why': FREE, 'for_session': HANDLE, 'detail': FREE,
-               'at_pc': ASK_ID, 'answer': ASK_ID, 'job': JOB, 'text': FREE},
+               'at_pc': ASK_ID, 'answer': ASK_ID, 'decide': ASK_ID, 'decision': ASK_ID, 'job': JOB, 'text': FREE},
     ('asked',): {'question': FREE}, ('remote',): {'action': CHOICE, 'typed_at': STAMP}, ('state',): _SESSION,
     ('open',): {'name': FREE, 'brief_file': FREE, 'model': HANDLE, 'harness': CHOICE}, ('launch',): _SESSION,
     ('reach',): {'to': FREE},
@@ -195,8 +198,8 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('space', 'add'): {'name': FREE, 'purpose': FREE, 'members': HANDLE, 'folders': FREE},
     ('space', 'change'): {'name': FREE, 'rename': FREE, 'purpose': FREE, 'members': HANDLE, 'folders': FREE},
     ('space', 'move'): {'session': HANDLE, 'target': FREE}, ('space', 'remove'): {'name': FREE},
-    ('raise',): {'title': FREE, 'text_file': FREE}, ('raised',): {'post': FREE},
-    ('worktrees',): {'names': FREE, 'into': FREE},
+    ('raise',): {'title': FREE, 'text_file': FREE}, ('raised',): {'post': FREE, 'done': FREE, 'why': FREE},
+    ('worktrees',): {'names': FREE, 'into': FREE, 'remove': FREE},
     ('fanout', 'split'): {'list_file': FREE, 'folder': FREE}, ('fanout', 'check'): {'folder': FREE},
     ('catch-up',): {'handle': JOB, 'why': FREE},
     ('rename-project',): {'old': FREE, 'new': FREE},
@@ -205,10 +208,13 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('calls',): {'day': STAMP, 'by': CHOICE},
     ('role', 'show'): {'role': HANDLE},
     ('role', 'join'): {'role': HANDLE, 'label': FREE, 'harness': CHOICE, 'chat': HANDLE},
-    ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE},
-    ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},
+    ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE, 'mine': JOBS, 'pressed': HANDLE},
+    ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE,
+                          'mine': JOBS, 'confirm': _shape(r'[0-9a-f]{8}')},
+    ('role', 'work'): {'job': JOB, 'new': FREE, 'stage': CHOICE, 'note': FREE},
     ('role', 'fence'): {'role': HANDLE, 'state': CHOICE},
-    ('role', 'leave'): {'role': HANDLE, 'member': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE, 'project': FREE},
+    ('role', 'backup'): {'pick': HANDLE, 'pressed': HANDLE, 'look': CHOICE},
+    ('role', 'leave'): {'role': HANDLE, 'member': HANDLE}, ('role', 'check'): {'power': HANDLE, 'project': FREE},
     ('msg', 'join'): {'label': FREE}, ('msg', 'admit'): {'code': _admit_code}, ('msg', 'revoke'): {'member': _member_id},
     ('msg', 'trust'): {'state': CHOICE},
 }
@@ -225,12 +231,13 @@ AT_DELIVERY: dict[tuple[str, ...], frozenset[str]] = {
     ('ag', 'done'): frozenset({'note_file'}), ('pi', 'run'): frozenset({'brief'})}
 EXTERNAL_SEND = frozenset({'text', 'text_file'})  # `send --external N`: kind 'external', judged in file_sent
 
-# msg send/inbox/read/sent (Task 4a, S2 D4): ids, recipients and kinds by validator; the text judged at delivery
+# msg send/inbox/read/done/sent (Task 4a, S2 D4): ids, recipients and kinds by validator; the text judged at delivery
 # (judge_named in sessions_msg_send.run_send once `--to` resolves). SUBVERBS[('msg',)]: Task 3's `msg` parser.
 MESSAGE_ID = _shape(r'[mM]?[0-9]{1,9}')
 TEXT_ARGUMENTS.update({
     ('msg', 'send'): {'to': HANDLE, 'kind': CHOICE, 'reply_to': MESSAGE_ID, 'text': FREE, 'text_file': FREE},
-    ('msg', 'inbox'): {'after': MESSAGE_ID}, ('msg', 'read'): {'message_id': MESSAGE_ID}})
+    ('msg', 'inbox'): {'after': MESSAGE_ID}, ('msg', 'read'): {'message_id': MESSAGE_ID},
+    ('msg', 'done'): {'message_ids': MESSAGE_ID}})
 RECIPIENTS[('msg', 'send')] = 'named'
 AT_DELIVERY[('msg', 'send')] = frozenset({'text', 'text_file'})
 

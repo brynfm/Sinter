@@ -10,7 +10,6 @@ import importlib
 import io
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import zipfile
@@ -22,11 +21,12 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from sinterlib import git_start
 from sinterlib import publish_media as media
 from sinterlib.config import Refusal
 from sinterlib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
 
-IDENTITY = 'brynfm <26072972+brynfm@users.noreply.github.com>'  # every public commit's (= j489 rebuilt history)
+IDENTITY = 'brynfm <26072972+brynfm@users.noreply.github.com>'  # every public commit's (= the rebuilt history)
 PUBLISHED_FROM = 'Published-from: '
 ATTRIBUTE = 'publish-ignore'
 PROJECT_CONFIG = '.claude/privacy.json'  # a shared project's privacy config: never shipped by `--repo` (casefolded)
@@ -46,11 +46,11 @@ PUBLISHED_LINE = re.compile(rb'Published-from: [0-9a-f]{40}')
 # Last commit before the rename (set at rebase). Publish commits made under the old identity are genuine only when
 # their Published-from source is this commit or an ancestor; None -> the old identity is refused (fails closed).
 PRE_SINTER_COMMIT: str | None = '09e36a6e21324ed0fdef0b8ce76ea2d16ba4be56'
-# j214 D1: the rebuilt public tip (j489). It and its ancestors pass C6, C7 and the audit's C5 though no publish
+# The rebuilt public tip. It and its ancestors pass C6, C7 and the audit's C5 though no publish
 # commits; their content is still audited. None -> none accepted (fails closed). Once set, never back to None (C6
 # would refuse every rebuilt commit), the old-identity removal follow-up included. Set with REBUILT_FIXTURE_BLOBS only.
 REBUILT_TIP: str | None = 'b657a95fe8945fded143ec4a0b2f87810fa49d2c'
-# Handover blob ids of j489's reviewed C3 accepts: in a rebuilt commit the audit notes them; anywhere else C3 fails.
+# Handover blob ids of the reviewed C3 accepts: in a rebuilt commit the audit notes them; anywhere else C3 fails.
 REBUILT_FIXTURE_BLOBS: frozenset[str] = frozenset({
     '135aaac03f788fdb2b497bf4940ae6e4afe1e85b',
     '288a478e3ebb6ecf13905db2584f57eaf2de4783',
@@ -67,7 +67,7 @@ DROPPED_VARIABLES = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_D
                      'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_ATTR_SOURCE', 'GIT_EXTERNAL_DIFF'}
 # The temp index stays one plain file: no split index, untracked cache, fsmonitor or sparse index.
 INDEX_CONFIGS = ('core.splitIndex=false', 'core.untrackedCache=false', 'core.fsmonitor=false', 'index.sparse=false')
-# The publish identity's name and email: in every public commit by design (j214 I1: also the public URL's owner).
+# The publish identity's name and email: in every public commit by design (also the public URL's owner).
 PUBLIC_TERMS = frozenset(part.lower() for part in re.fullmatch(r'(.*) <(.*)>', IDENTITY).groups())
 # Earlier publish identities, still in older commits; the second is also the dev repo's own git identity.
 FORMER_PUBLIC_TERMS = OLD_PUBLIC_TERMS | {'sinter', 'sinter@example.invalid'}
@@ -93,7 +93,7 @@ class Outgoing:
     message: str
     now: datetime
     identity: str = IDENTITY
-    sinter_path: bool = False  # Sinter's own publish (j214 D2): rebuilt-history waivers; `--repo`: never
+    sinter_path: bool = False  # Sinter's own publish: rebuilt-history waivers; `--repo`: never
 
 
 @dataclass(frozen=True)
@@ -106,15 +106,20 @@ class Entry:
 
 def run_git(repo: Path, *args: str, stdin: bytes | None = None, ok: tuple[int, ...] = (0,),
             configs: tuple[str, ...] = (), extra_env: Mapping[str, str] | None = None) -> bytes:
-    """A local git call as bytes; replace refs off (a stand-in object would be scanned in place of the one pushed);
-    exit outside `ok` -> Refusal with git's first stderr line."""
+    """A local git call as bytes; replace refs and grafts off (what they show would be scanned, not what is pushed);
+    exit outside `ok` -> Refusal with git's first stderr line. A question goes by git_start: an object a partial clone
+    lacks is missing there, never fetched, and every caller refuses or waives nothing on that. The rest, index and
+    ref writes of its own too, with git_start's settings: no hook, no fetch. No time limit."""
     env = {key: value for key, value in os.environ.items() if key.upper() not in DROPPED_VARIABLES}
-    env['GIT_NO_REPLACE_OBJECTS'] = '1'
+    env.update(GIT_NO_REPLACE_OBJECTS='1', GIT_GRAFT_FILE=os.path.abspath(__file__) + '/none')
+    env.update(git_start.QUIET)
     env.update(extra_env or {})
-    command = ['git', *(part for config in configs for part in ('-c', config)), *args]
+    if args[0] not in git_start.READS:
+        configs = (*git_start.OFF, *configs)
+    command = [*(part for config in configs for part in ('-c', config)), *args]
     try:
-        done = subprocess.run(command, cwd=repo, input=stdin, capture_output=True, env=env)
-    except OSError as error:
+        done = git_start.git(repo, *command, data=stdin, seconds=None, env=env, own=True)
+    except (OSError, ValueError) as error:  # ValueError: a form git_start does not start
         raise Refusal(f'git did not run: {error}') from error
     if done.returncode not in ok:
         first = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [f'exit {done.returncode}'])[0]
@@ -630,11 +635,11 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
     each blob's D19 fields through privacy_metadata; `allow_patterns` (privacy.json allow.binaries) allow a binary as
     `allow_binary` does and clear a D19 location too (lead ruling: the flag never does). A blob unchanged since the
     published tip, or allowed, is never `not fully checked`. `notes` given: a key in the content of a `note_blobs`
-    blob goes there, masked, not to C3 (audit: j489's reviewed fixtures in rebuilt commits)."""
+    blob goes there, masked, not to C3 (audit: the reviewed fixtures in rebuilt commits)."""
     scanner = _scanner()
     meta = _metadata() if metadata else None
     lists = _lists(names, terms, scanner, emails)
-    c2: list[str] = [] if names else ['C2 no private-names list']
+    c2: list[str] = [] if any(name[:1] != '-' for name in names) else ['C2 no private-names list']
     c3: list[str] = []
     cache: dict[str, BlobScan] = {} if blob_findings is None else blob_findings
 
@@ -786,7 +791,7 @@ def tip_is_publish(repo: Path, tip: str | None, *, names: Sequence[str] = (),
 def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str], *, sinter_path: bool = False
                    ) -> list[tuple[str, str]]:
     """C2's run-time terms as (kind, text): the scanner's, URL owners included (publish only), minus the publish
-    identity: former always, current on Sinter's path only (j214 M2: `--repo` as before) (a value dropped there
+    identity: former always, current on Sinter's path only (`--repo` as before) (a value dropped there
     never hid another: the scanner dedupes by kind and value).
     A git failure -> Refusal."""
     scanner = _scanner()

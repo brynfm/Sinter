@@ -179,31 +179,64 @@ INDEX = re.compile(r'^GIT_INDEX_FILE=(.*)$', re.IGNORECASE)
 INDEX_NAME = re.compile(r'^GIT_INDEX_FILE$', re.IGNORECASE)
 
 
+class Earlier:
+    """The commands that ran earlier on a line, in order: those of the line its runner stands on (base), then its own.
+    Append-only; the base does not grow while a program on it is judged."""
+
+    def __init__(self, base=(), *own):
+        self._base, self._own, self._folds = base, list(own), {}
+
+    def __iter__(self):
+        yield from self._base
+        yield from self._own
+
+    def append(self, argv):
+        self._own.append(argv)
+
+    def folded(self, key, start, step):
+        """folded() below; only what came since the last call with this key is read."""
+        state, read = self._folds.get(key) or (folded(self._base, key, start, step), 0)
+        for at in range(read, len(self._own)):
+            state = step(state, self._own[at])
+        self._folds[key] = state, len(self._own)
+        return state
+
+
+def folded(before, key, start, step):
+    """step(state, argv) over the earlier commands, from start: every command of a line asks, so an Earlier reads each
+    once. key: names start and step. A state is never changed in place: an outer line keeps its own."""
+    if isinstance(before, Earlier):
+        return before.folded(key, start, step)
+    for argv in before:
+        start = step(start, argv)
+    return start
+
+
+def _assigned(state: bool, words: list[str]) -> bool:
+    for word in words:
+        value = INDEX.match(word)
+        if value:
+            state = value.group(1) != ''
+        elif INDEX_NAME.match(word):
+            state = True  # `export X` after a bare `X=v`
+    return state
+
+
+def _index_after(state: bool, argv: list[str]) -> bool:
+    if not argv:
+        return state
+    first, rest = argv[0], list(argv[1:])
+    if first in ('export', 'declare', 'typeset'):
+        return _assigned(state, [word for word in rest if not word.startswith('-')])
+    if first == 'unset' and any(INDEX_NAME.match(word) for word in rest):
+        return False
+    return _assigned(state, [first[5:]]) if first.lower().startswith('$env:') else state
+
+
 def private_index(prefix: list[str], before=()) -> bool:
     """refs.ts privateIndex over a Codex line: GIT_INDEX_FILE exported by an earlier command (`export`/`declare`/
     `typeset`, `unset`, PowerShell `$env:X = v`), or set before git in its own command. Empty = unset."""
-    state = False
-
-    def assigned(words):
-        nonlocal state
-        for word in words:
-            value = INDEX.match(word)
-            if value:
-                state = value.group(1) != ''
-            elif INDEX_NAME.match(word):
-                state = True  # `export X` after a bare `X=v`
-
-    for argv in before:
-        if not argv:
-            continue
-        first, rest = argv[0], list(argv[1:])
-        if first in ('export', 'declare', 'typeset'):
-            assigned([word for word in rest if not word.startswith('-')])
-        elif first == 'unset' and any(INDEX_NAME.match(word) for word in rest):
-            state = False
-        elif first.lower().startswith('$env:'):
-            assigned([first[5:]])
-    return state or any((INDEX.match(word) or [None, ''])[1] != '' for word in prefix)
+    return folded(before, 'index', False, _index_after) or any((INDEX.match(word) or [None, ''])[1] != '' for word in prefix)
 
 
 READ_TREE_LONG = ('index-output', 'empty', 'verbose', 'trivial', 'aggressive', 'reset', 'prefix',

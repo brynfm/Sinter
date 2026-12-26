@@ -1,7 +1,7 @@
 """merge's proof (j219, spec 2026-11-30 M10): after a fold the target's open counts equal the parties' sum, and no
 merge record leaves an orphan. Reads only. Apply runs it inside its write transaction (any line -> rollback); merge
---check and the board on the committed database. A low part (store, base, files, agreement, coordination, directory
-only): the board calls it (`board_orphans`, `live_names`). Part of sessions.py, one module per area (j207)."""
+--check and the board on the committed database. A low part (store, base, files, agreement, coordination, directory,
+role work only): the board calls it (`board_orphans`, `live_names`). Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import sessions_role_work as work
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import DATABASE, SESSION_ID
+from sessions_base import DATABASE, SESSION_ID, SHELF_PREFIX
 from sessions_files import _reading
 from sessions_agreement import project_spaces, Space
-from sessions_coordination import Coordinator, _coordinator_from, plan_items
+from sessions_coordination import Coordinator, CoordinatorRecord, plan_items
+from sessions_seat import record_in
 from sessions_directory import Directory
 
 BOARD_ORPHANS = 'orphans: {count} after merges: merge --check'  # the board's line, spec M10
@@ -40,7 +42,7 @@ _REFERENCES = (
 @dataclass(frozen=True)
 class _Reading:
     """What every record's proof reads, read once: the board proves every record on each render."""
-    coordinator: Coordinator | None
+    coordinator: CoordinatorRecord | None
     spaces: tuple[Space, ...]
     known: frozenset[str]  # conversation ids that resolve: sessions, former_ids, every merge record's ids
     live: frozenset[str]  # names a live session goes by, trimmed and casefold
@@ -103,12 +105,12 @@ def _party_ids(conn: store.Connection, record: store.MergeRecord) -> set[str]:
     return found
 
 
-def _coordinator_entries(coordinator: Coordinator) -> list[tuple[str, str, str, str | None]]:
+def _coordinator_entries(coordinator: CoordinatorRecord) -> list[tuple[str, str, str, str | None]]:
     """(where, field, conversation id, name) for each id the coordinator's record keys or names, read as
     sessions_coordination reads it (a damaged entry is no reference): holder, grants, parks, triage, plan. Name: None
     for a keyed part; a plan item's `name` ('' when it has none)."""
     found: list[tuple[str, str, str, str | None]] = [
-        ('holder', 'id', coordinator.holder, None),
+        *([('holder', 'id', coordinator.holder, None)] if isinstance(coordinator, Coordinator) else []),
         *(('grants', 'key', grant.session_id, None) for grant in coordinator.grants)]
     for part in ('parks', 'triage'):
         raw = coordinator.data.get(part)
@@ -136,16 +138,22 @@ def _key_orphans(conn: store.Connection, record: store.MergeRecord, reading: _Re
 
 def _name_orphans(conn: store.Connection, record: store.MergeRecord, reading: _Reading,
                   retired: set[str]) -> list[str]:
-    """Open jobs (owner_name), plan items and Spaces `sessions:` entries naming one of the record's retired names."""
+    """Open jobs (owner_name), plan items and Spaces `sessions:` entries naming one of the record's retired names. A
+    building role's name stands for the role in Spaces and on its shelf's jobs: neither is left over."""
     if not retired:
         return []
     named: list[tuple[str, str, str]] = [
         (f"jobs row {row['id']}", 'owner_name', row['owner_name']) for row in conn.execute(
-            'SELECT id, owner_name FROM jobs WHERE closed_at IS NULL AND owner_name IS NOT NULL ORDER BY id')]
+            'SELECT id, owner_name FROM jobs WHERE closed_at IS NULL AND owner_name IS NOT NULL AND owner NOT IN '
+            '(SELECT id FROM sessions WHERE substr(conversation_id, 1, ?) = ?) ORDER BY id',
+            (len(SHELF_PREFIX), SHELF_PREFIX))]
     named += [(f"coordinator plan {item['id']}", 'name', item['name'])
               for item in (plan_items(reading.coordinator.data) if reading.coordinator is not None else ())
               if isinstance(item.get('name'), str)]
-    named += [(f'Spaces {space.name}', 'sessions entry', entry) for space in reading.spaces for entry in space.sessions]
+    listed = [(space.name, entry) for space in reading.spaces for entry in space.sessions if _folded(entry) in retired]
+    role_names = work.building_names(conn, {_folded(entry) for _, entry in listed})
+    named += [(f'Spaces {space}', 'sessions entry', entry) for space, entry in listed
+              if _folded(entry) not in role_names]
     return [ORPHAN_NAME.format(where=where, field=field, name=name, new=record.new_name)
             for where, field, name in named if _folded(name) in retired]
 
@@ -180,7 +188,7 @@ def _proof_reading(conn: store.Connection, records: list[store.MergeRecord], dat
     names = [row['name'] for row in conn.execute(
         'SELECT conversation_id, name FROM sessions WHERE has_file = 1 AND name IS NOT NULL')
         if row['conversation_id'] not in merged]
-    return _Reading(coordinator=_coordinator_from(data), spaces=spaces, known=frozenset(known),
+    return _Reading(coordinator=record_in(conn, data), spaces=spaces, known=frozenset(known),
                     live=frozenset(_folded(name) for name in (*names, *(live or ()))))
 
 

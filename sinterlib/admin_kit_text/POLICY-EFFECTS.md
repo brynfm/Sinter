@@ -48,7 +48,7 @@ The three allow rules run code the user can edit, as the README says. If your ma
 
 The sandbox runs on macOS, Linux and WSL2. It covers Bash, PowerShell and Monitor commands and the processes they start. On native Windows, commands run unsandboxed. Mods, hooks and MCP servers run outside it wherever it is on.
 
-Sinter asks for no exception: no `excludedCommands`, `network.allowedDomains` or `filesystem.allowWrite` entry. The user handles the three places it matters, and `REQUESTER.md` has the steps:
+Sinter asks you for no exception: no `excludedCommands`, `network.allowedDomains` or `filesystem.allowWrite` entry in your policy. The user's install adds one `filesystem.allowWrite` entry to the user's own settings: a folder for the caches of uv, pip, npm and similar tools, by default `.cache` in the projects folder. All the user's projects share it, so a file one project's command leaves there can be run later by another's, or by a hook or MCP server outside the sandbox. `"cache": false` in the user's machine list turns it off. The user handles the three places it matters, and `REQUESTER.md` has the steps:
 
 - Where `.claude` folders are read-only to shell commands, the user moves Sinter's session state into the project, once. It holds the sessions database, board and page files, and nothing Claude Code loads as settings, hooks or code.
 - `sinter.py install` writes under `~/.claude`, so the user runs it from a normal terminal.

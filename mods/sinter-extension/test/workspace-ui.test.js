@@ -494,7 +494,8 @@ test('the Roles section lists every role as text; Copy command and Copy prompt p
   send({ ...state, roles: { at, roles: fixture.board.roles, prompts: ['tester'] } })
   const box = get('roles-view'), text = content(box)
   assert.match(text, /^Roles as of 30 min ago /)
-  for (const line of ['planner vacant', 'writer ghost-1, since 2026-12-14 11:00 UTC, held', 'builder reserved for x',
+  for (const line of ['planner nobody holds it', 'writer ghost-1, since 2026-12-14 11:00 UTC, held', 'builder waiting for guns',
+    'reviewer guns (Claude Code), chat running, since 2026-12-14 11:00 UTC, held, 2 open jobs', 'standby, recover',
     'Continue in weapons\n$(x) (Claude Code)']) assert(text.includes(line), line)
   const buttons = tree(box).filter(n => n.tagName === 'button')
   const named = label => buttons.filter(b => b.textContent === label)

@@ -15,6 +15,13 @@ from in_process import run_script
 SESSION = '12345678-aaaa-bbbb-cccc-1234567890ab'
 NOTE = '# Handoff\n\nNext: ≠ → × done.\n'
 PATH_LINE = 'Sinter handoff file for this session: '
+NOTE_RULES = [  # j723 E2: decision notes without a prompt, only by the installed script's path
+    'Bash(python "$HOME/.claude/skills/knowledge/knowledge.py" decide *)',
+    'Bash(python3 "$HOME/.claude/skills/knowledge/knowledge.py" decide *)',
+    'PowerShell(python "$HOME/.claude/skills/knowledge/knowledge.py" decide *)',
+    'Bash(python ~/.claude/skills/knowledge/knowledge.py decide *)',
+    'Bash(python3 ~/.claude/skills/knowledge/knowledge.py decide *)',
+]
 
 
 def handoff_file(tmp, session=SESSION):
@@ -88,7 +95,10 @@ def run_py(tmp, data, minutes_old=5, env_extra=None, where='new'):
 
 
 def named(tmp, session=SESSION):
-    return PATH_LINE + str(handoff_file(tmp, session))
+    """What opens the hook's output: the path, how to write the note, after a clear why not to clear."""
+    module = hook_module()
+    return '\n'.join([PATH_LINE + str(handoff_file(tmp, session)), module.RECIPE,
+                      *([module.CLEARED] if session == NEW_SESSION else [])])
 
 
 def test_the_script_run_as_its_own_process_feeds_the_note(tmp_path):
@@ -147,7 +157,7 @@ def test_the_new_file_wins_over_an_old_scratchpad_note(tmp_path):
 def test_with_no_config_dir_set_the_file_is_under_the_home_claude_folder(tmp_path):
     done, _, _ = run_py(tmp_path, payload(source='startup'), where=None, env_extra={'CLAUDE_CONFIG_DIR': ''})
     expected = tmp_path / 'home' / '.claude' / 'sinter' / 'handoffs' / SESSION / 'handoff.md'
-    assert done.stdout.decode('utf-8') == PATH_LINE + str(expected) + '\n'
+    assert done.stdout.decode('utf-8') == f'{PATH_LINE}{expected}\n{hook_module().RECIPE}\n'
 
 
 def test_in_the_usage_probe_the_hook_does_nothing(tmp_path):
@@ -380,8 +390,9 @@ def test_the_retired_powershell_hook_is_gone_and_the_python_hook_holds_its_reaso
 def test_the_rule_names_the_line_the_hook_prints_not_the_scratchpad():
     """j143 (d112): Claude Code 2.1.325 may clear the scratchpad, so the note moved; the rule quotes the hook's own line,
     and without that line (no hook: a sandbox or cloud session) the prompt goes in a code block."""
-    rule = (ROOT / 'rules' / 'compacting.md').read_text(encoding='utf-8')
-    assert f'`{hook_module().PATH_LINE}<path>`' in rule
+    full = (ROOT / 'rules' / 'on-demand' / 'compacting.md').read_text(encoding='utf-8')
+    assert f'`{hook_module().PATH_LINE}<path>`' in full
+    rule = full + (ROOT / 'rules' / 'compacting.md').read_text(encoding='utf-8')
     assert 'scratchpad' not in rule.lower()
     assert 'code block' in rule
     # j143 review: a fork-session resume brings a new id, so one context can hold two lines; the config folder, since
@@ -389,14 +400,14 @@ def test_the_rule_names_the_line_the_hook_prints_not_the_scratchpad():
     assert 'the latest one wins' in rule and 'in the Claude config folder' in rule and 'outside git' not in rule
 
 
-def test_settings_allow_edits_in_the_handoffs_folder_and_nothing_more(tmp_path, monkeypatch):
+def test_settings_allow_handoff_edits_and_decision_notes_and_nothing_more(tmp_path, monkeypatch):
     """j143 review I1 (d114): the scratchpad sat in the session's additionalDirectories, so its writes never asked; the
     handoffs folder is outside every working folder. One Edit rule (it covers Write) for exactly the hook's folder, in
     the `~/` form machines/linux.json ships: {claude} renders as C:/... on Windows, neither `//` nor `~/`."""
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     hook = hook_module()
     folder = '~/.claude/' + '/'.join(hook.HANDOFFS)
-    assert shared['permissions']['allow'] == [f'Edit({folder}/**)']
+    assert shared['permissions']['allow'] == [f'Edit({folder}/**)', *NOTE_RULES]
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)  # fresh home: the real one may hold an old install's folder
     default = hook.handoff_file(SESSION, {}).relative_to(Path.home()).as_posix()
     assert default == f'{folder[2:]}/{SESSION}/handoff.md'
@@ -807,7 +818,7 @@ def role_scene(tmp, with_db=True, **db):
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
     skill = tmp / 'config' / 'skills' / 'sessions'
     skill.mkdir(parents=True)
-    for name in ('role_identity.py', 'role_console.py', 'role_note_text.py', 'pid_namespace.py'):
+    for name in ('role_identity.py', 'role_console.py', 'role_note_text.py', 'pid_namespace.py', 'git_start.py'):
         shutil.copy(SESSIONS_SKILL / name, skill)
     repo = git_repo(tmp / 'repo')
     if with_db:
@@ -851,7 +862,8 @@ def test_role_line_holder_on_each_source(tmp_path, source):
     assert done.returncode == 0
     lines = text.splitlines()
     assert lines[0].startswith(PATH_LINE)
-    assert lines[1].startswith(HOLDER_LINE) and 'since 2026-12-14T10:00' in lines[1]
+    role = lines[3 if source.startswith('clear') else 2]
+    assert role.startswith(HOLDER_LINE) and 'since 2026-12-14T10:00' in role
     assert 'tips: main abc' in text and ROLE_TEXT in text
 
 
@@ -878,26 +890,25 @@ def test_a_git_slower_than_a_quiet_one_still_gets_the_role_line(tmp_path):
     hook.write_bytes(lifted)
     done = subprocess.run([sys.executable, str(hook)], input=role_payload('startup', repo), capture_output=True,
                           env=env, timeout=60)
-    assert done.stdout.decode('utf-8').splitlines()[1].startswith(HOLDER_LINE)
+    assert done.stdout.decode('utf-8').splitlines()[2].startswith(HOLDER_LINE)
 
 
 def test_role_line_member_not_holding(tmp_path):
     done = start_with_role(tmp_path, 'startup', holder_session=OTHER, other=SESSION)
     lines = done.stdout.decode('utf-8').splitlines()
-    assert lines[1:] == ['member of coordinator; held by 1 (claude): read and discuss only']
+    assert lines[2:] == ['member of coordinator; held by 1 (claude): read and discuss only']
 
 
 def test_role_line_former_holder(tmp_path):
     done = start_with_role(tmp_path, 'startup', former=True)
     lines = done.stdout.decode('utf-8').splitlines()
-    assert lines[1:] == ['you no longer hold coordinator since 2026-12-14T12:00 (revision 2)']
+    assert lines[2:] == ['you no longer hold coordinator since 2026-12-14T12:00 (revision 2)']
 
 
 def test_clear_uses_previous_id(tmp_path):
     """The holder is the conversation before the /clear (SESSION); the new id (NEW_SESSION) is in no db row."""
     done = start_with_role(tmp_path, 'clear-record-no-note')
-    lines = done.stdout.decode('utf-8').splitlines()
-    assert lines[0] == named(tmp_path, NEW_SESSION) and lines[1].startswith(HOLDER_LINE)
+    assert done.stdout.decode('utf-8').startswith(f'{named(tmp_path, NEW_SESSION)}\n{HOLDER_LINE}')
 
 
 def test_role_line_error_is_silent(tmp_path):
@@ -926,7 +937,8 @@ def test_role_line_silent_outside_git_and_without_db(tmp_path, where):
 
 
 START_MARGIN_SECONDS = 2.0  # Python start and a loaded test machine, on top of the hook's role deadline
-SLOW_LOOKUP = 'import time\n\n\ndef project_db(cwd, timeout_s=0):\n    time.sleep(8)\n'
+SLOW_SECONDS = 40  # far over any start: on a busy test machine one took 5 s
+SLOW_LOOKUP = f'import time\n\n\ndef project_db(cwd, timeout_s=0):\n    time.sleep({SLOW_SECONDS})\n'
 
 
 def start_bound():
@@ -950,10 +962,10 @@ def test_a_slow_role_lookup_is_skipped_at_the_deadline(tmp_path):
     # Its own process (F-I2, after j539 moved hook tests in process): in this one the checkout's role_identity sits
     # earlier on sys.path (role_db's import) and shadows the slow copy the hook should load.
     done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=role_payload('startup', repo),
-                          capture_output=True, env=env, timeout=30)
+                          capture_output=True, env=env, timeout=2 * SLOW_SECONDS)
     elapsed = time.monotonic() - began
     assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
-    assert elapsed < start_bound(), elapsed
+    assert start_bound() < SLOW_SECONDS / 2 and elapsed < SLOW_SECONDS / 2, elapsed  # it did not wait for the lookup
 
 
 EXE_SEARCH = 'NoDefaultCurrentDirectoryInExePath'  # Windows: set, an exe in the current folder never runs as git
@@ -1020,4 +1032,4 @@ def test_role_line_from_worktree_of_a_non_ascii_main_tree(tmp_path):
     role_db(main / ROLE_DB)
     done = run_hook(tmp_path, hooks, role_payload('startup', tmp_path / 'tree'), env, patch=unhurried)
     lines = done.stdout.decode('utf-8').splitlines()
-    assert lines[0] == named(tmp_path) and lines[1].startswith(HOLDER_LINE)
+    assert '\n'.join(lines[:2]) == named(tmp_path) and lines[2].startswith(HOLDER_LINE)

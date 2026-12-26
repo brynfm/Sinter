@@ -206,7 +206,7 @@ def test_stale_local_source_changed_after_checked(note, write, project):
 def test_stale_local_source_is_not_stale_without_a_repository(note, project, monkeypatch):
     note('x', 'd', checked='2026-10-01', sources=['src.txt'])
     assert search.stale(only_note(project), project, 180, TODAY) is None  # the empty .git folder is no repository
-    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    monkeypatch.setenv('PATH', '')
     assert search.stale(only_note(project), project, 180, TODAY) is None  # and without git installed
 
 
@@ -285,7 +285,6 @@ def test_check_asks_git_once_for_all_local_sources_and_not_at_all_without_any(no
         sent.append(kwargs['input'].decode('utf-8').split('\n'))
         return subprocess.CompletedProcess(command, 0, stdout=b'', stderr=b'')
 
-    monkeypatch.setattr(search.shutil, 'which', lambda name: 'git')
     monkeypatch.setattr(search.subprocess, 'run', fake_run)
     note('web', 'd', checked='2026-10-01', sources=['https://example.com/a'])
     note('no-sources', 'd', checked='2026-10-01')
@@ -302,7 +301,6 @@ def test_check_asks_git_once_for_all_local_sources_and_not_at_all_without_any(no
 
 def test_stale_uses_the_changes_it_is_given_without_asking_git(note, project, monkeypatch):
     note('x', 'd', checked='2026-10-01', sources=['src.txt'])
-    monkeypatch.setattr(search.shutil, 'which', lambda name: 'git')
     monkeypatch.setattr(search.subprocess, 'run', lambda *args, **kwargs: pytest.fail('git was asked'))
     loaded = only_note(project)
     changed = search.stale(loaded, project, 180, TODAY, {'src.txt': date(2026, 10, 12)})
@@ -327,7 +325,6 @@ def test_local_sources_are_git_paths_inside_the_project():
 def test_source_changes_takes_the_newest_date_and_matches_names_in_any_case(project, monkeypatch):
     stdout = ('\x012026-10-12\0\nSrc/A.py\0\x01zzz\0\nsrc/b.py\0\x012026-13-45\0\nsrc/d.py\0'
               '\x012026-10-10\0\nSrc/A.py\0src/b.py\0').encode()  # a header that is no date hides its names
-    monkeypatch.setattr(search.shutil, 'which', lambda name: 'git')
     monkeypatch.setattr(search.subprocess, 'run',
                         lambda *args, **kwargs: subprocess.CompletedProcess([], 0, stdout=stdout, stderr=b''))
     wanted = ['src/a.py', 'SRC', 'src/*.py', 'src/b.py', 'src/c.py', 'src/d.py', 'sr']
@@ -338,7 +335,6 @@ def test_source_changes_takes_the_newest_date_and_matches_names_in_any_case(proj
 
 def test_a_git_that_fails_to_run_or_answers_nonsense_marks_nothing_stale(note, project, monkeypatch):
     note('x', 'd', checked='2026-10-01', sources=['src.txt'])
-    monkeypatch.setattr(search.shutil, 'which', lambda name: 'git')
     answers = [subprocess.CompletedProcess([], 128, stdout='\x012026-10-12\0\nsrc.txt\0'.encode(), stderr=b'fatal'),
                subprocess.CompletedProcess([], 0, stdout='\x01not-a-date\0\nsrc.txt\0'.encode(), stderr=b''),
                subprocess.CompletedProcess([], 0, stdout=b'\nsrc.txt\0', stderr=b'')]  # a name before any date

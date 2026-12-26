@@ -8,7 +8,7 @@ import dataclasses
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,8 +18,9 @@ from sessions_base import (board_line, FILES_DIR, NOT_SET_UP, process_state, Rec
                            State)
 from sessions_board import board_data
 from sessions_coordination import file_lock
-from sessions_directory import build_directory, find_caller
+from sessions_directory import build_directory, Caller, find_caller
 from sessions_files import data_script, load_session_files, write_atomic
+from sessions_links import read_own
 from sessions_tokens import start_detached_update
 
 PAGE_FILES = ('index.html', 'style.css', 'app.js')  # as the mod's copyPage
@@ -33,24 +34,38 @@ def page_folder() -> Path:
     return Path(__file__).resolve().parent / 'dashboard'
 
 
+def _own_text(path: Path) -> str:
+    """A file of the sessions folder, where a chat may have laid anything; '': not there, or not to be read."""
+    try:
+        return read_own(path).decode('utf-8')
+    except (OSError, ValueError):
+        return ''
+
+
 def copy_page(source: Path, target: Path) -> list[str]:
     """The page files into the dashboard folder, each only when it differs; the names written."""
     written = []
     for name in PAGE_FILES:
         text = (source / name).read_text(encoding='utf-8')
-        old = target / name
-        if not old.is_file() or old.read_text(encoding='utf-8') != text:
-            write_atomic(old, text)
+        if _own_text(target / name) != text:
+            write_atomic(target / name, text)
             written.append(name)
     return written
 
 
-def dashboard_data(board: dict | None, error: str | None, now: datetime) -> dict:
+def dashboard_data(board: dict | None, error: str | None, now: datetime, next_in: timedelta = TICK,
+                   notices: Sequence[dict] = (), requests: Sequence[dict] = ()) -> dict:
     """The mod's DashboardData (mods/coordinator/hooks/board.ts) with nothing of the mod's own: no usage reading of
-    its own (the page reads the board's), no wakes, notices or requests."""
+    its own (the page reads the board's), no wakes; `notices`, `requests`: a beat's own."""
     return {'board': board, 'error': error, 'usage': {'fiveHour': None, 'sevenDay': None, 'readAt': None},
-            'mod': {'writtenAt': _stamp(now), 'nextTickAt': _stamp(now + TICK), 'lastWake': None, 'holdUntil': None,
-                    'log': [], 'notices': [], 'requests': []}}
+            'mod': {'writtenAt': _stamp(now), 'nextTickAt': _stamp(now + next_in), 'lastWake': None, 'holdUntil': None,
+                    'log': [], 'notices': list(notices), 'requests': list(requests)}}
+
+
+def read_board(root: Path, caller: Caller, env: Mapping[str, str], now: datetime,
+               state_of: Callable[[int, int | None], State]) -> dict:
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    return board_data(root, caller, directory, load_session_files(caller.root), now, state_of, env)
 
 
 def _publish(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
@@ -62,8 +77,7 @@ def _publish(root: Path, env: Mapping[str, str], now: datetime, state_of: Callab
     copy_page(source, target)
     board, error = None, None
     try:
-        directory = build_directory(root, env, now, state_of, caller=caller)
-        board = board_data(root, caller, directory, load_session_files(caller.root), now, state_of, env)
+        board = read_board(root, caller, env, now, state_of)
     except Refusal as refusal:
         error = str(refusal)
     except store.StoreBusy:  # another writer holds the database: the next tick tries again
@@ -92,29 +106,33 @@ def _parse_board_data(text: str) -> dict | None:
 
 
 def patch_roles(root: Path, main_tree: Path, env: Mapping[str, str], now: datetime,
-                state_of: Callable[[int, int | None], State]) -> str | None:
+                state_of: Callable[[int, int | None], State], caller: Caller | None = None) -> str | None:
     """After a role write commits (once_saved): the main tree's published board-data.js gets fresh `roles` and
     `rolesVersion`, every other field kept as parsed; whole new text, then one atomic replace (write_atomic), so a
     write racing the mod's leaves one writer's whole file. Target = the main tree, never a worktree's folder. No file
     -> None, nothing written; unparsable, an error board (null board) or roles unreadable -> nothing written, the note
-    line returned; any exception caught here. Not a fenced power: the fence's `publish` is the release publish.
+    line returned, as for a file that is a link or no plain one; any exception caught here. Not a fenced power: the fence's `publish` is the release publish.
     Roles computed, then the file read, parsed and written, all under ROLES_PATCH_LOCK: a patch whose roles predate
-    another verb's commit writes before that verb's patch computes, never after it (R3's race is the mod's alone)."""
+    another verb's commit writes before that verb's patch computes, never after it (R3's race is the mod's alone).
+    `caller`: from a program that may not ask who calls, nor start another (Sinter's tool for Codex)."""
     try:
         target = main_tree / FILES_DIR / 'dashboard' / 'board-data.js'
-        if not target.is_file():
+        try:
+            read_own(target)  # a link in its place would bring another folder's board in here
+        except FileNotFoundError:
             return None
         with file_lock(main_tree / FILES_DIR / ROLES_PATCH_LOCK, ROLES_BUSY):
+            main = main_tree if caller is not None else None
             try:
-                caller = find_caller(root, env)
+                caller = caller or find_caller(root, env)
             except RecordsUnavailable:  # role lines read unreadable records as such (holders not gone)
                 caller = find_caller(root, env, need_records=False)
             if caller.root != main_tree:
                 caller = dataclasses.replace(caller, root=main_tree)
-            roles = role_lines.board_roles(root, caller, None, now, state_of, env)
+            roles = role_lines.board_roles(root, caller, None, now, state_of, env, None, None, main)
             if not roles:
                 return ROLES_NOT_REFRESHED.format(why='the roles could not be read')
-            data = _parse_board_data(target.read_text(encoding='utf-8'))  # read after the compute: newest mod fields
+            data = _parse_board_data(read_own(target).decode('utf-8'))  # read after the compute: newest mod fields
             if data is None:
                 return ROLES_NOT_REFRESHED.format(why='its file does not parse')
             board = data.get('board')

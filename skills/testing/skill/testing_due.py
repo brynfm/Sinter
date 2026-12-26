@@ -4,7 +4,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+import git_start
+
 GIT_SECONDS = 20
 
 
@@ -13,8 +14,7 @@ def due_line(root: Path, head: str | None) -> str | None:
     if not head:
         return None
     try:
-        done = subprocess.run(['git', 'rev-list', '--count', f'{head}..main'], cwd=root, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=GIT_SECONDS, creationflags=NO_WINDOW)
+        done = git_start.git(root, 'rev-list', '--count', f'{head}..main', seconds=GIT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return None
     count = int(done.stdout) if done.returncode == 0 and done.stdout.strip().isdigit() else 0

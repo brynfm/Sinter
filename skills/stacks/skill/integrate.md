@@ -18,4 +18,4 @@ By hand, with the user; how this works is revisited after the first batch.
    Tools for a stack: into its `## Tools`, same status words; one that failed -> `declined`, with why and month.
 4. Check the entry again for confidential detail before it lands (`contribute.md` step 3).
 5. Update `INDEX.md`; run Sinter's `skills/stacks/tests` (pytest); commit by pathspec; close the issue with the commit
-   (`gh issue close <number> --comment "<hash>"`); push.
+   (`gh issue close <number> --comment "<hash>"`); push by the project's rule.

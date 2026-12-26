@@ -20,7 +20,7 @@
       <time class="clock" id="clock"></time>
     </div>
     <div class="stale-row" id="stale-row" role="status" hidden>
-      <span class="stale-flag" id="stale-flag" title="The coordinator mod has missed two updates: check that the coordinator session is open and the mod is enabled."></span>
+      <span class="stale-flag" id="stale-flag"></span>
     </div>
     <p class="head-line" id="sinter-update" hidden></p>
     <p class="head-line" id="coordinator"></p>
@@ -41,15 +41,21 @@
     </figure>
   </section>
 
-  <section class="w-needs" id="needs" aria-labelledby="needs-title">
-    <div class="section-head">
-      <h2 class="label" id="needs-title">Needs you</h2>
-      <button class="ctl" id="needs-toggle" type="button" aria-expanded="true" aria-controls="needs-rows" hidden>Collapse</button>
-    </div>
-    <p class="ask-summary muted" id="needs-summary" hidden></p>
-    <ul class="relayed muted" id="needs-relayed" hidden></ul>
-    <ul class="rows" id="needs-rows"></ul>
-  </section>
+  <div class="needs-area">
+    <section class="w-needs" id="needs" aria-labelledby="needs-title">
+      <div class="section-head">
+        <h2 class="label" id="needs-title">Needs you</h2>
+        <button class="ctl" id="needs-toggle" type="button" aria-expanded="true" aria-controls="needs-rows" hidden>Collapse</button>
+      </div>
+      <p class="ask-summary muted" id="needs-summary" hidden></p>
+      <ul class="relayed muted" id="needs-relayed" hidden></ul>
+      <ul class="rows" id="needs-rows"></ul>
+    </section>
+    <details class="fold" id="reports-box" hidden>
+      <summary id="reports-title">Reports for the coordinator</summary>
+      <ul class="gone" id="reports-rows"></ul>
+    </details>
+  </div>
 
   <section class="w-sessions" id="sessions" aria-labelledby="sessions-title">
     <div id="roles" hidden></div>

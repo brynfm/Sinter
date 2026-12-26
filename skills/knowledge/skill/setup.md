@@ -1,5 +1,12 @@
 # setup: give a project the knowledge core
 
+Where Codex is the tool (`setup` makes no rule file and its last line says so):
+- Every command here is `python "$HOME/.codex/sinter/run.py" knowledge/knowledge.py ...` (`python3` where `python` is absent).
+- A chat's rules are Sinter's block in the project's `AGENTS.md`; the user writes it from their own terminal:
+  `python "$HOME/.codex/sinter/run.py" sessions/sessions.py setup`.
+- Steps 2 to 4 say `.claude/rules/knowledge.md`: there is none, use `AGENTS.md`, outside Sinter's two marks. The table goes
+  there with the user's yes, and an old routing doc points there. Steps 1 and 5 are the same.
+
 1. `knowledge.py setup --dry-run`, then `knowledge.py setup`. Existing files stay untouched.
 2. Draft the project part (below the `<!-- knowledge project part -->` marker in `.claude/rules/knowledge.md`):
    read the project guide defined in SKILL.md and the README, list the stores that exist besides the core (local docs, vendored or library source,

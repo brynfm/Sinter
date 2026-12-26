@@ -178,21 +178,18 @@ def test_a_failed_version_append_leaves_no_part_file(tmp_path, monkeypatch):
 
 
 def test_every_git_call_goes_through_the_bounded_runner(tmp_path, monkeypatch):
-    """Review M5: one helper for pack and doctor (no window, no prompt, a timeout that kills the process tree)."""
+    """Review M5: one helper (no window, no prompt); what may start a filter has a timeout that kills the process tree."""
     from sinterlib import process
     folder = repo(tmp_path)
-    calls = []
-    real = process.run_bounded
-
-    def recording(args, **kwargs):
-        calls.append(list(args))
-        return real(args, **kwargs)
-
-    monkeypatch.setattr(process, 'run_bounded', recording)
+    asked, bounded = [], []
+    run_git, run_bounded = process.run_git, process.run_bounded
+    monkeypatch.setattr(process, 'run_git', lambda *args, **named: asked.append(args[:2]) or run_git(*args, **named))
+    monkeypatch.setattr(process, 'run_bounded', lambda args, **named: bounded.append(args) or run_bounded(args, **named))
     pack.pack(folder, tmp_path / 'out', NOW)
     # j207: one rev-parse after status, one after archive: each names-list lookup (no own list here)
-    assert [args[3] for args in calls] == ['rev-parse', 'status', 'rev-parse', 'archive', 'rev-parse']
-    assert all(args[:3] == ['git', '-C', str(folder)] for args in calls)
+    assert asked == [(folder, verb) for verb in ('rev-parse', 'status', 'rev-parse', 'archive', 'rev-parse')]
+    start = ['git', '-C', str(folder), *process.GIT_OFF]
+    assert [args[:len(start) + 1] for args in bounded] == [[*start, verb] for verb in ('status', 'archive')]
 
 
 def test_a_folder_that_is_no_clone_refuses(tmp_path):

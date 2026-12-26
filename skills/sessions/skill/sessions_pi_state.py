@@ -24,8 +24,8 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from outside_hook_process import pid_view
 from sessions_base import REPLACE_PAUSE_SECONDS, REPLACE_TRIES, Refusal, State, process_creation_time, process_state
-from sessions_land_state import pid_view
 from sessions_state import env_value, state_dir as resolve_state_dir
 
 if TYPE_CHECKING:
@@ -468,19 +468,21 @@ def _release(path: Path, mine: dict[str, Any]) -> None:
 def _take(path: Path, mine: dict[str, Any], busy_text: str, wait_seconds: float) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + wait_seconds
+    refused = 0  # in a row, with no file there
     while True:
         try:
             handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | BINARY)
             break
         except FileExistsError:
-            holder = _busy(path)
-        except PermissionError:  # Windows: the last holder's lock still being deleted
-            if not os.path.lexists(path):
-                raise
+            refused, holder = 0, _busy(path)
+        except PermissionError:  # Windows: the last holder's lock still being deleted, and maybe gone since
+            refused = 0 if os.path.lexists(path) else refused + 1
+            if refused > (RELEASE_RETRIES if sys.platform == 'win32' else 0):
+                raise  # the folder itself takes no file
             holder = 'its lock is being removed'
         if holder is None:
             continue
-        if time.monotonic() >= deadline:
+        if not refused and time.monotonic() >= deadline:  # refused: its own count ends it
             raise Refusal(busy_text.format(holder=holder, path=path)) from None
         time.sleep(LOCK_PAUSE_SECONDS)
     try:

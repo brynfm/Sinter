@@ -11,7 +11,7 @@ from typing import Any, Sequence
 
 import testing_sizes
 from testing_shape import (WAY_OUT, Change, CodeShape, _blobs, _read, _testing, duplicate_flags, job_changes, measure,
-                           parse_shape, sort_flags, worktree_changes)
+                           new_test_flags, parse_shape, sort_flags, worktree_changes)
 
 
 def _exempt_entries(data: Any) -> list[tuple[Any, Any, Any]]:
@@ -52,6 +52,10 @@ def flag_text(flag: dict[str, Any]) -> str:
             text += ': standing, not this change' if status == 'STANDING' else ''
     elif measure_name == 'function':
         text = f'{status} shape function {path} {flag["name"]}: {flag["lines"]} lines (was {flag["basis"]})'
+    elif measure_name == 'tests':
+        text = (f'{status} shape tests: {flag["tests"]} new tests for {flag["modules"]} new code files (limit '
+                f'{flag["limit"]}): keep those that name a fault nothing else catches; more only for risky work: '
+                f'`land` refuses them without a line `New-tests: <why>` in a commit message')
     elif measure_name == 'history':
         text = f'{status} shape history {path}:{flag["line"]}: {flag["text"]}'
     else:
@@ -61,7 +65,7 @@ def flag_text(flag: dict[str, Any]) -> str:
 
 def summary_text(flags_found: Sequence[dict[str, Any]], measured: int) -> str:
     if not measured:
-        return 'code shape: not measured (no checked code file in a measured language)'
+        return 'code shape: comments and functions not measured (no checked code file in a measured language)'
     counts = Counter(flag['status'] for flag in flags_found)
     return (f'code shape: {measured} files measured: {counts["FAIL"]} FAIL, {counts["WARN"]} WARN, '
             f'{counts["STANDING"]} STANDING')
@@ -82,12 +86,15 @@ def _tree(root: Path, limits: testing_sizes.FileLines, at_head: bool) -> dict[st
     return {path: text for path in paths if (text := _read(root, path)) is not None}
 
 
-def judge(root: Path, changes: Sequence[Change], shape: CodeShape, limits: testing_sizes.FileLines, at_head: bool
-          ) -> tuple[list[dict[str, Any]], int]:
+def judge(root: Path, changes: Sequence[Change], shape: CodeShape, limits: testing_sizes.FileLines, at_head: bool,
+          only_tests: bool = False) -> tuple[list[dict[str, Any]], int]:
     """(flags, files measured) with duplicates against the tree; the tree is read only when lines were added."""
     checked = testing_sizes.checked_paths(root, [change.path for change in changes], limits,
                                           source='HEAD' if at_head else None)
+    if only_tests:
+        return new_test_flags(changes, shape, checked), 0
     found, measured = measure(changes, shape, checked)
+    found = sort_flags(found + new_test_flags(changes, shape, checked))
     if any(change.added for change in changes if change.path in checked):
         found = sort_flags(found + duplicate_flags(changes, shape, checked, _tree(root, limits, at_head)))
     return found, measured
@@ -122,6 +129,7 @@ def add_parser(commands: Any) -> None:
     pick.add_argument('--since', metavar='REF', help='the working tree against REF (default HEAD)')
     pick.add_argument('--job', metavar='ID', help="the job's own commits (subject names it); the working tree unread")
     pick.add_argument('--all', action='store_true', help='every code file: standing figures only, exit 0')
+    shape.add_argument('--only', choices=['tests'], help='the count of new tests alone (land asks it)')
     shape.add_argument('--json', action='store_true', help='a JSON object on stdout: {flags, measured, exempt}')
 
 
@@ -168,7 +176,8 @@ def command(args: argparse.Namespace) -> int:
         job = args.job if args.job.startswith('j') else f'j{args.job}'
         changes = job_changes(root, job)
         if changes is None:
-            print(f'not measured: no commit names {job}')
+            print(f'not measured: no commit names {job} first in its subject (`{job}: ...`): its code shape is unchecked; '
+                  '`testing.py shape --since BASE` measures it')
             return 0
     elif args.all:
         paths = testing._listed_paths(root, untracked=True) or []
@@ -182,7 +191,7 @@ def command(args: argparse.Namespace) -> int:
             return 2
         changes = worktree_changes(root, base, changed.paths)
         exempt = exempt_added(root, base)
-    found, measured = judge(root, changes, shape, limits, at_head=bool(args.job))
+    found, measured = judge(root, changes, shape, limits, bool(args.job), args.only == 'tests')
     if args.all:
         found = [flag for flag in found if flag['status'] == 'STANDING']
     if args.json:

@@ -18,10 +18,11 @@ from xml.etree import ElementTree
 
 import testing_budget
 import testing_job
+import testing_leftovers
 from testing_argv import env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
 from testing_peak import wait_with_peak
-from testing_records import now_utc
+from testing_records import BEHIND_ENV, now_utc
 
 WINDOWS = os.name == 'nt'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # a console child never opens a window (full-screen programs)
@@ -166,11 +167,12 @@ def junit_all_skipped(path: Path) -> bool:
 
 class Running:
     """A started unit. wait() (any one thread) gives its Outcome, killing the tree at the timeout counted from the
-    start; kill() ends the tree from any thread, once."""
+    start, or when it is interrupted; kill() ends the tree from any thread, once."""
 
     def __init__(self, name: str, proc: subprocess.Popen[Any], counter: Any, started: datetime, clock: float,
-                 timeout: float, junit_path: Path | None, log_path: Path) -> None:
+                 timeout: float, junit_path: Path | None, log_path: Path, leftovers: Sequence[Path] = ()) -> None:
         self.name, self.proc, self._counter = name, proc, counter
+        self._leftovers = leftovers  # of its last run: deleted when this one has ended
         self._started, self._clock, self._timeout = started, clock, timeout
         self._junit_path, self._log_path = junit_path, log_path
         self._kill_lock = threading.Lock()
@@ -194,9 +196,13 @@ class Running:
         except subprocess.TimeoutExpired:
             self.kill()  # taskkill /T or killpg, then reaps it
             code = None
+        except BaseException:  # Ctrl+C never reaches the tests: their own console or session
+            self.kill()
+            raise
         finally:
             if self._counter:
                 self._counter.close()
+            testing_leftovers.delete_behind(self._leftovers)
         seconds = round(time.monotonic() - self._clock, 3)
         junit_path = self._junit_path
         test_seconds, slowest = junit_times(junit_path) if junit_path is not None else (None, [])
@@ -225,16 +231,20 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
 
 def start_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool,
                   env: Mapping[str, str] | None = None, workers: int | None = None,
-                  threaded: bool = False) -> Running | Outcome:
+                  threaded: bool = False, copy: str | None = None) -> Running | Outcome:
     """run_command's start: the Running unit, or its CANNOT RUN Outcome. threaded: other threads run beside this
-    launch (no preexec_fn)."""
+    launch (no preexec_fn). copy: the lock it holds (testing_copies), which names its temp folder."""
     started = now_utc()
     stem = f'{name}-{os.getpid()}-{int(time.time() * 1000)}'  # one file per run: parallel runs never share one
     junit_path = work / 'junit' / f'{stem}.xml' if junit else None
     # Per target, under the system temp folder: tests guarding real data accept only temp paths (sessions_files).
-    basetemp = Path(tempfile.gettempdir()) / 'sinter-tests' / work.name / name
+    # A behind pass keeps its own locks, so its own folder too.
+    project = work.name + ('-behind' if os.environ.get(BEHIND_ENV) else '')
+    basetemp = Path(tempfile.gettempdir()) / 'sinter-tests' / project / (copy or name)
+    leftovers: Sequence[Path] = ()
     if any('{basetemp}' in element for element in argv):
         basetemp.parent.mkdir(parents=True, exist_ok=True)  # pytest makes --basetemp without parents
+        leftovers = testing_leftovers.set_aside(basetemp)
     resolved = resolve_argv(argv, os.environ, junit_path, root, basetemp)
     if resolved is None:
         return Outcome(name, 'CANNOT RUN', None, 0.0, started, _cannot_start_reason(argv, os.environ))
@@ -254,7 +264,7 @@ def start_command(name: str, argv: Sequence[str], root: Path, work: Path, timeou
             return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot start {command[0]}: {err}')
     if threaded and not WINDOWS and _lowered(os.environ):
         _lower_after_start(proc)
-    return Running(name, proc, counter, started, clock, timeout, junit_path, log_path)
+    return Running(name, proc, counter, started, clock, timeout, junit_path, log_path, leftovers)
 
 
 def _log_lines(path: Path | None) -> list[str]:

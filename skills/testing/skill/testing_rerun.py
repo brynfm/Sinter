@@ -1,6 +1,8 @@
 """`run --failed`: what the job's one targeted run failed, plus what the fix newly touches: the `always` targets, and
 what a changed file picks that no failed test reaches. The line it writes is the job's proof (`covered`). Left open: a
-changed file that a failed test does reach may break others too; the first run's passes stand for those."""
+changed file that a failed test does reach may break others too; the first run's passes stand for those, except where
+the map calls the file `risky`: then all it picks runs again. A map changed since that run: the targets it judges by
+other rules, or picks only now, run again for the whole range (`map_changes`)."""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -17,6 +19,7 @@ import testing_lanes
 import testing_once
 import testing_select
 import testing_turn
+from testing_config import MAP_PATH, ConfigError, parse_config
 from testing_launch import PAUSED_EXIT, Outcome
 from testing_records import _append_lines, _who, now_utc, rebuild_status, stamp
 
@@ -30,15 +33,17 @@ class Extra:
     unproven: str | None = None    # why the rerun cannot prove the fix, whatever passes
     outcomes: dict[str, Outcome] = field(default_factory=dict)
     lines: list[dict[str, Any]] = field(default_factory=list)  # their run lines
+    mapped: tuple[str, ...] = ()   # added because the map changed
+    map_known: bool = False        # the map was compared: what it changed is in the plan
 
 
 def _names(text: bytes) -> list[str]:
     return [name for name in text.decode('utf-8', 'surrogateescape').split('\0') if name]
 
 
-def _new_commits(root: Path, job: str, start: str, end: str) -> list[str] | None:
+def _new_commits(root: Path, job: str, start: str, end: str, every: bool = False) -> list[str] | None:
     """The job's own commits on one side of start...end: not one the other side holds under another sha (a rebase; same
-    patch id), not one whose subject names another job (`covered` asks that job's run for it). None: git failed."""
+    patch id), not one whose subject names another job (`every`: that one too). None: git failed."""
     listed = testing_covered._git(root, 'log', '--format=%H%x09%s', f'{start}..{end}')
     if listed.returncode != 0:
         return None
@@ -53,7 +58,7 @@ def _new_commits(root: Path, job: str, start: str, end: str) -> list[str] | None
         named = testing_once.covered_jobs(subject)
         return own_only and bool(named) and job not in named
 
-    return [sha for sha, _, subject in rows if patches.get(sha, sha) not in held and not others(subject)]
+    return [sha for sha, _, subject in rows if patches.get(sha, sha) not in held and (every or not others(subject))]
 
 
 def fix_paths(root: Path, job: str, failed_head: str, hooks: Any) -> tuple[str, ...] | None:
@@ -68,13 +73,59 @@ def fix_paths(root: Path, job: str, failed_head: str, hooks: Any) -> tuple[str, 
         for sha in [sha for side in sides for sha in side or ()]:
             # -c: of a merge, only what differs from every parent (its own resolution)
             shown = testing_covered._git(root, 'diff-tree', '-c', '-r', '--root', '--no-commit-id', '--name-only',
-                                         '--no-renames', '-z', sha)
+                                         '--no-renames', '--ignore-submodules=none', '-z', sha)
             if shown.returncode != 0:
                 return None
             touched.update(_names(shown.stdout))
     except (OSError, subprocess.TimeoutExpired):
         return None
     return tuple(sorted(touched & set(changed)))
+
+
+def _asks_every(root: Path, job: str, last: Mapping[str, Any]) -> bool:
+    """Whether the job's range, rerun, still had every commit asked, so its line may speak for another job's commits:
+    the run before did, and since then no commit of another job came in or went (fix_paths leaves those out)."""
+    start = str(last.get('head'))
+    sides = [(_new_commits(root, job, *side, every=True), _new_commits(root, job, *side))
+             for side in ((start, 'HEAD'), ('HEAD', start))]
+    return last.get('any_job') is True and all(every is not None and every == own for every, own in sides)
+
+
+def map_changes(config: Any, root: Path, commit: str, base: str, hooks: Any) -> tuple[str, ...] | None:
+    """The targets of base..HEAD whose pass under the map at `commit` says nothing under this one: their entry differs
+    (a note, a budget or a raised time limit does not count), or only this map picks them. None: every target may be
+    judged otherwise (another part of the map differs), or the old map cannot be read."""
+    if hooks._same_map(root, commit):
+        return ()
+    text, changed = hooks._git(root, 'show', f'{commit}:{MAP_PATH}'), hooks._changed_since(root, base)
+    try:
+        before = parse_config(text or '')
+    except ConfigError:
+        return None
+    def shared(which: Any) -> Any:  # the hashes and `covers` follow the entries, which are compared one by one
+        return replace(which, targets=(), hashes={}, full=replace(which.full, covers=None))
+
+    if changed is None or shared(before) != shared(config):
+        return None
+    picked, was = hooks.select(config, changed), hooks.select(before, changed)
+    if picked.full or was.full or picked.uncovered:
+        return None
+
+    def judged_otherwise(name: str) -> bool:
+        if name not in was.targets:
+            return True
+        rules = [replace(each.target(name), timeout_seconds=None, budget_seconds=None) for each in (before, config)]
+        return rules[0] != rules[1] or hooks._timeout(config, name) < hooks._timeout(before, name)
+    return tuple(name for name in picked.targets if judged_otherwise(name))
+
+
+def merged(first: Any, last: Any) -> Any:
+    """One plan of two on the same tree; a unit both chose runs as `last` has it."""
+    first.units = [*(unit for unit in first.units if unit not in last.units), *last.units]
+    for part in ('narrowed', 'picks', 'reused'):
+        kept = {unit: said for unit, said in getattr(first, part).items() if unit not in last.units}
+        setattr(first, part, kept | {unit: said for unit, said in getattr(last, part).items() if unit in last.units})
+    return first
 
 
 def _rerun_whole(config: Any, failed: Mapping[str, Sequence[str]]) -> set[str]:
@@ -86,52 +137,72 @@ def _rerun_whole(config: Any, failed: Mapping[str, Sequence[str]]) -> set[str]:
 def _unreached(config: Any, root: Path, paths: Sequence[str], failed: Mapping[str, Sequence[str]],
                hooks: Any) -> tuple[str, ...]:
     """The paths that pick a target and that nothing rerun reads: no failed test's file reaches them, no target they
-    pick reruns whole (an `always` or outbid `fallback` target is not picked: it is no test of the path). The full
-    command rerun: only what picks a target beside it."""
+    pick reruns whole (an `always` or outbid `fallback` target is not picked: it is no test of the path). The map's
+    `risky` ones: until every target they pick reruns whole. The full command rerun: only what picks a target beside
+    it."""
     picks = {path: set(hooks._category(config, path)[1]) for path in paths}
     if 'full' in failed:
         return tuple(path for path in paths if picks[path] & set(config.beside))
     whole = _rerun_whole(config, failed)
-    asked = [path for path in paths if picks[path] and not picks[path] & whole]
+    risky = {path for path in paths if picks[path] - whole and hooks.matches(config.risky, path)}
+    asked = [path for path in paths if path not in risky and picks[path] and not picks[path] & whole]
     tests = {test.split('::')[0] for ids in failed.values() for test in ids}
-    return tuple(sorted(set(asked) - testing_select.reached(root, asked, tests))) if asked else ()
+    return tuple(sorted(risky | (set(asked) - testing_select.reached(root, asked, tests) if asked else set())))
 
 
 def extra_work(config: Any, root: Path, job: str, last: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
                failed: Mapping[str, Sequence[str]], args: argparse.Namespace, hooks: Any) -> Extra:
-    """What to run beside the failed tests. Nothing when no rerun can prove the job (its first run did not, its map
-    changed, uncommitted edits): the --fix run its note names then selects the whole range."""
+    """What to run beside the failed tests. Nothing when no rerun can prove the job (its first run did not, uncommitted
+    edits, a map that may judge every target otherwise): the --fix run its note names then selects the whole range."""
     if last.get('committed_tree') is not True or last.get('only_failed') is not True or last.get('gone') \
-            or not last.get('base') or not hooks._same_map(root, str(last.get('head'))) \
-            or hooks._git(root, 'status', '--porcelain', '--untracked-files=no') != '':
+            or not last.get('base') or hooks._git(root, 'status', '--porcelain', '--untracked-files=no') != '':
         return Extra()
-    if 'full' in failed and not config.beside:  # the full command covers every target
+    if 'full' in failed and (not config.beside or not hooks._same_map(root, str(last.get('head')))):
+        return Extra()  # the full command covers every target; under another map, others than it ran
+    if not {name for name in failed if name != 'full'} <= {target.name for target in config.targets}:
         return Extra()
     paths = fix_paths(root, job, str(last['head']), hooks)
     if paths is None:
         return Extra(unproven=testing_once.FIX_UNKNOWN)
-    if not paths:
-        return Extra()
+    mapped = map_changes(config, root, str(last['head']), str(last['base']), hooks)
+    if mapped is None:
+        return Extra(unproven=testing_once.OTHER_MAP)
+    if not paths and not mapped:
+        return Extra(map_known=True)
     if hits := [path for path in paths if hooks.matches(config.full_on, path)]:
         return Extra(unproven=f'the fix changed {hits[0]}, which selects every target')
     new_work = _unreached(config, root, paths, failed, hooks)
-    asked = argparse.Namespace(**{**vars(args), 'failed': False, 'full': False, 'since': None, 'fresh': False,
-                                  'files': [str(root / path) for path in paths], 'new_work': new_work})
-    plan = hooks.plan_run(config, root, records, asked, now_utc())
-    if plan.error is not None:
+
+    def planned(**asked: Any) -> Any:
+        return hooks.plan_run(config, root, records, argparse.Namespace(
+            **{**vars(args), 'failed': False, 'full': False, 'since': None, 'fresh': False, **asked}), now_utc())
+
+    plans = [*([planned(files=[str(root / path) for path in paths], new_work=new_work)] if paths else []),
+             *([planned(since=last['base'], select_since=last['base'], only=list(mapped))] if mapped else [])]
+    if any(plan.error is not None for plan in plans):
         return Extra(unproven=testing_once.FIX_UNKNOWN)
+    plan = plans[-1]
+    if len(plans) == 2:  # the whole range's pick of a target stands for the fix's
+        plan = merged(plans[0], plan)
+    for unit in mapped:  # the same content under the same command, but slower than this map allows
+        if (plan.reused.get(unit, {}).get('seconds') or 0) > hooks._timeout(config, unit):
+            del plan.reused[unit]
     plan.units = [unit for unit in plan.units if unit not in _rerun_whole(config, failed)]  # once is enough
-    return Extra(plan if plan.units else None)
+    return Extra(plan if plan.units else None, mapped=mapped, map_known=True)
 
 
-def added_text(config: Any, extra: Extra) -> str:
+def added_text(config: Any, extra: Extra, hooks: Any) -> str:
     """The output's one line: what the rerun added, and why."""
     def why(unit: str) -> str:
+        if unit in extra.mapped:
+            return 'the map changed for it'
         if config.target(unit).always:
             return 'runs on any change'
         paths = extra.plan.picks.get(unit, [])
         more = f' and {len(paths) - SHOWN_PATHS} more' if len(paths) > SHOWN_PATHS else ''
-        return f'the fix changed {", ".join(paths[:SHOWN_PATHS])}{more}, which no failed test reads'
+        reason = 'risky in the map' if any(hooks.matches(config.risky, path) for path in paths) \
+            else 'which no failed test reads'
+        return f'the fix changed {", ".join(paths[:SHOWN_PATHS])}{more}, {reason}'
     return 'added for the fix: ' + '; '.join(f'{unit} ({why(unit)})' for unit in extra.plan.units)
 
 
@@ -215,17 +286,19 @@ def run_failed(config: Any, root: Path, args: argparse.Namespace, report: Any, r
     pause = None
     if extra.plan is not None:
         report.data.update(selected=list(dict.fromkeys([*failed, *extra.plan.units])), added=list(extra.plan.units))
-        report.say(added_text(config, extra))
+        report.say(added_text(config, extra, hooks))
         pause = _take_turn(config, root, records, extra, report, turn, hooks)
     unit_paused = next((u for u in extra.plan.units if u not in extra.plan.reused), None) if pause else None
     if pause is None:
-        with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
+        with tempfile.TemporaryDirectory(prefix='sinter-tests-', ignore_cleanup_errors=True) as temp:  # a log still
+            # held by a stopped test process never costs the result
             work = Path(temp)
             for sub in ('logs', 'junit'):
                 (work / sub).mkdir(exist_ok=True)
             words, still, gone = _rerun(config, root, failed, last, report, work, turn, hooks)
             if extra.plan is not None:
                 stopped = _run_added(config, root, records, extra, report, args, folder, work, turn, hooks)
+                extra.lines = [{**line, 'job': job} for line in extra.lines]
                 if stopped is not None:
                     pause, unit_paused = (stopped[0], stopped[2]), stopped[1]
             for unit, tests in _still_failing(extra).items():  # []: the whole target, wider than any list
@@ -249,7 +322,7 @@ def run_failed(config: Any, root: Path, args: argparse.Namespace, report: Any, r
         why = testing_once.NOT_HEAD  # the fix was committed while the tests ran: nothing was added for it
     if why is None and (last.get('committed_tree') is not True or base is not None and changed is None):
         why = testing_once.FIRST_RUN  # its passes count too, however many reruns lie between
-    if why is None and not hooks._same_map(root, str(last.get('head'))):
+    if why is None and not extra.map_known and not hooks._same_map(root, str(last.get('head'))):
         why = testing_once.OTHER_MAP
     proven = why is None
     # `covered` trusts a fixed job (the failures all pass on this rerun) only when the first run had nothing but
@@ -262,7 +335,8 @@ def run_failed(config: Any, root: Path, args: argparse.Namespace, report: Any, r
              and bool(words) and all(word == 'PASS' for word in words))
     line = {'kind': testing_once.JOB_KIND, 'job': job, 'head': head,
             'time': stamp(now_utc()), 'failed': still, 'who': _who(), 'base': base, 'committed_tree': proven,
-            'only_failed': last.get('only_failed') is True, 'clean': fixed, **({'gone': gone} if gone else {}),
+            'only_failed': last.get('only_failed') is True, 'clean': fixed,
+            'any_job': _asks_every(root, job, last), **({'gone': gone} if gone else {}),
             **({'fix': True} if last.get('fix') is True else {})}  # the fix lineage stays marked
     if not args.no_record and not _append_lines(folder, [*extra.lines, line]):
         report.note(f'not recorded: the record folder cannot be written ({folder})')
@@ -274,6 +348,7 @@ def run_failed(config: Any, root: Path, args: argparse.Namespace, report: Any, r
         report.note(testing_once.gone_text(gone))
     if base is not None and not still and why:
         report.note(testing_once.unproven_note(why))
+    hooks.say_repeated(config, records, list(still), report)
     return report.finish(1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words
                          else PAUSED_EXIT if 'PAUSED' in words else 0)
 

@@ -145,6 +145,18 @@ def _git(folder, *args):
     assert done.returncode == 0, done.stderr
 
 
+def test_the_main_tree_by_files_is_the_folder_itself_or_none(tmp_path, privacy_git):
+    """Fault: another folder's role store than git would name; a `.git` file followed with no git to refuse it."""
+    main, tree, inner = tmp_path / 'main', tmp_path / 'tree', tmp_path / 'main' / 'inner'
+    inner.mkdir(parents=True)
+    _git(main, 'init', '-q')
+    _git(main, 'commit', '-q', '--allow-empty', '-m', 'start')
+    _git(main, 'worktree', 'add', '-q', '-b', 'side', str(tree))
+    assert lines._main_by_files(main) == sessions_role.main_tree(main) == main.resolve()
+    for folder in (tree, inner):  # git is asked
+        assert lines._main_by_files(folder) is None and sessions_role.main_tree(folder) == main.resolve()
+
+
 def test_role_lines_from_a_worktree_equal_the_main_tree(tmp_path, privacy_git):
     """T6b: a caller in a linked worktree gets the main tree's states, modes and continues (store, agreement and
     session files read from the main tree, never the worktree)."""
@@ -272,11 +284,13 @@ def test_script_path_outside_the_rule_builds_no_lines(path):
 
 def test_exact_key_sets(board):
     for entry in board:
-        assert list(entry) == ['role', 'revision', 'since', 'reservedFor', 'state', 'fenceOff', 'holder', 'members']
+        assert list(entry) == ['role', 'revision', 'since', 'reservedFor', 'state', 'fenceOff', 'holder',
+                               'openJobs', 'sharedWith', 'shownAs', 'members']
         assert entry['holder'] is None or list(entry['holder']) == ['member', 'harness', 'harnessLabel', 'label',
                                                                      'legacy']
         for member in entry['members']:
-            assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'tag', 'chat', 'continue']
+            assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'tag', 'chat', 'continue',
+                                    'chatName', 'standby', 'ownJobs']
             assert list(member['chat']) == ['harness', 'label', 'mode']
             assert member['chat']['mode'] in lines.CHAT_MODES and member['continue'] in (*lines.HOWS, None)
         assert entry['state'] in lines.STATES

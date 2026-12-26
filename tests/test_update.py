@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from helpers import installer
+from helpers import installer, trap
 from sinterlib import config, update
 from sinterlib.config import Refusal
 from update_repos import Repos, environment, git, isolated_git, write_record  # noqa: F401  (isolated_git: autouse)
@@ -55,7 +55,7 @@ def test_unborn_head_refuses(tmp_path):
 
 def test_no_record_refuses_not_installed(repos):
     clone = repos.clone()
-    assert refused(clone) == 'Refused: Sinter is not installed here yet: python sinter.py install --machine <name>'
+    assert refused(clone) == update.NOT_INSTALLED
 
 
 def test_record_of_another_folder_refuses_naming_it(repos):
@@ -77,28 +77,29 @@ def test_record_differing_only_in_case_passes(repos):
 # Step 2 guards
 
 
-def test_detached_head_refuses(repos):
+def test_a_clone_that_is_not_clean_refuses_naming_why(repos):
     clone = installed(repos)
-    git(clone, 'switch', '-q', '--detach')
-    assert 'detached' in refused(clone)
 
+    def write(name):
+        (clone / name).write_text('mine\n', encoding='utf-8')
 
-def test_branch_topic_refuses(repos):
-    clone = installed(repos)
-    git(clone, 'switch', '-q', '-c', 'topic')
-    assert 'topic' in refused(clone)
-
-
-def test_dirty_tracked_refuses(repos):
-    clone = installed(repos)
-    (clone / 'first.txt').write_text('edited\n', encoding='utf-8')
-    assert '1 changed file(s)' in refused(clone)
-
-
-def test_untracked_refuses(repos):
-    clone = installed(repos)
-    (clone / 'mine.txt').write_text('mine\n', encoding='utf-8')
-    assert '1 untracked file(s)' in refused(clone)
+    def hidden():
+        git(clone, 'config', 'status.showUntrackedFiles', 'no')
+        write('notes.txt')
+    for spoil, words, mend in (
+            (lambda: git(clone, 'switch', '-q', '--detach'), 'detached', lambda: git(clone, 'switch', '-q', 'main')),
+            (lambda: git(clone, 'switch', '-q', '-c', 'topic'), 'topic', lambda: git(clone, 'switch', '-q', 'main')),
+            (lambda: write('first.txt'), '1 changed file(s)', lambda: git(clone, 'checkout', '-q', '--', 'first.txt')),
+            (lambda: write('mine.txt'), '1 untracked file(s)', lambda: (clone / 'mine.txt').unlink()),
+            (lambda: plant(clone, 'MERGE_HEAD'), 'a merge is under way',
+             lambda: (clone / '.git' / 'MERGE_HEAD').unlink()),
+            (lambda: plant(clone, 'rebase-apply', folder=True), 'a rebase is under way',
+             lambda: (clone / '.git' / 'rebase-apply').rmdir()),
+            (hidden, '1 untracked file(s)', lambda: (clone / 'notes.txt').unlink())):  # hidden by the user's config
+        spoil()
+        assert words in refused(clone), words
+        mend()
+    assert update.survey(clone, environment())[0].kind == 'current'  # each was mended: none answered for another
 
 
 def plant(clone, name, folder=False):
@@ -107,18 +108,6 @@ def plant(clone, name, folder=False):
         path.mkdir()
     else:
         path.write_text(git(clone, 'rev-parse', 'HEAD') + '\n', encoding='utf-8')
-
-
-def test_merge_head_refuses(repos):
-    clone = installed(repos)
-    plant(clone, 'MERGE_HEAD')
-    assert 'a merge is under way' in refused(clone)
-
-
-def test_rebase_apply_refuses(repos):
-    clone = installed(repos)
-    plant(clone, 'rebase-apply', folder=True)
-    assert 'a rebase is under way' in refused(clone)
 
 
 def test_cherry_pick_in_linked_worktree_refuses(repos):
@@ -131,20 +120,14 @@ def test_cherry_pick_in_linked_worktree_refuses(repos):
     assert 'a cherry-pick is under way' in refused(linked)
 
 
-def test_main_in_another_worktree_refuses(repos):
+@pytest.mark.parametrize('here, elsewhere', [('good', 'main'), ('main', 'good')])
+def test_the_other_branch_in_another_worktree_refuses(repos, here, elsewhere):
     repos.set_good(repos.first)
     clone = installed(repos)
-    git(clone, 'switch', '-q', 'good')
-    git(clone, 'worktree', 'add', '-q', str(repos.root / 'side'), 'main')
+    git(clone, 'switch', '-q', here)
+    git(clone, 'worktree', 'add', '-q', str(repos.root / 'side'), elsewhere)
     message = refused(clone)
-    assert 'branch main is checked out in another worktree' in message and 'side' in message
-
-
-def test_good_in_another_worktree_refuses(repos):
-    repos.set_good(repos.first)
-    clone = installed(repos)
-    git(clone, 'worktree', 'add', '-q', str(repos.root / 'side'), 'good')
-    assert 'branch good is checked out in another worktree' in refused(clone)
+    assert f'branch {elsewhere} is checked out in another worktree' in message and 'side' in message
 
 
 # Steps 3-5: seen set, fetch, target
@@ -185,21 +168,33 @@ def test_current(repos, capsys):
                                                     ROLLBACK]
 
 
-def test_forward_lists_subjects_and_count(repos):
+def test_forward_lists_subjects_and_count_and_the_steps(repos, capsys):
     clone = installed(repos)
     for subject in ('second', 'third', 'fourth'):
         repos.commit(subject)
     situation, _ = update.survey(clone, environment())
     assert situation.kind == 'forward' and situation.incoming_count == 3
     assert situation.incoming == ['fourth', 'third', 'second']
+    assert sinter.main(['update'], env=environment(), sinter_dir=clone) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f'Folder: {config.posix(clone)}'
+    assert lines[-3:] == [THEN, ROLLBACK, RUN]
+    assert '  - second' in lines
+    write_record(clone, config.ANTIGRAVITY)
+    situation, harnesses = update.survey(clone, environment())
+    assert harnesses == [config.CLAUDE, config.ANTIGRAVITY]
+    assert f'{THEN} --harness antigravity' in update.plan_lines(situation, harnesses)
 
 
-def test_replaced(repos):
+def test_replaced_plan_names_new_history_and_backup(repos):
     clone = installed(repos)
     repos.replace_history('fresh one', 'fresh two')
-    situation, _ = update.survey(clone, environment())
+    situation, harnesses = update.survey(clone, environment())
     assert situation.kind == 'replaced' and situation.incoming_count is None
     assert situation.incoming == ['fresh two', 'fresh one'] and not situation.own
+    text = '\n'.join(update.plan_lines(situation, harnesses))
+    assert 'a new history' in text and 'sinter-before-update-' in text
+    assert f'git switch -C main {situation.target[:7]}' in text
 
 
 def test_shallow_clone_replaced_with_no_own_commits(repos):
@@ -278,15 +273,35 @@ def test_single_branch_clone_of_good_after_prune_replaced(repos):
 # Step 8 and the plan
 
 
-def test_ignored_file_the_target_tracks_refuses(repos):
-    repos.commit('ignore list', name='.gitignore')
-    (repos.seed / '.gitignore').write_text('local.cfg\n', encoding='utf-8')
-    git(repos.seed, 'commit', '-q', '-am', 'ignore local.cfg')
-    git(repos.seed, 'push', '-q', 'origin', 'HEAD:main')
+def test_ignored_files_the_target_would_overwrite_refuse_naming_each(repos):
+    """A file it tracks, a file where it has a folder, a folder where it has a file, a file in a folder it fills."""
+    repos.ship('ignore', {'.gitignore': 'local.cfg\ncache\nout/\nreports/\nMixed.cfg\n'})
     clone = installed(repos)
-    (clone / 'local.cfg').write_text('mine\n', encoding='utf-8')
-    repos.commit('ship local.cfg', name='local.cfg')
-    assert 'move or delete local.cfg; the update would overwrite it' in refused(clone)
+    for name in ('local.cfg', 'cache', 'out/log.txt', 'reports/report.txt', 'reports/other.txt', 'Mixed.cfg'):
+        (clone / name).parent.mkdir(exist_ok=True)
+        (clone / name).write_text('mine\n', encoding='utf-8')
+    repos.ship('ship them', {'local.cfg': 'x\n', 'cache/x.txt': 'x\n', 'out': 'x\n', 'reports/report.txt': 'x\n',
+                             'mixed.cfg': 'x\n'})
+    hits = ['cache', 'local.cfg', 'out/log.txt', 'reports/report.txt']
+    if git(clone, 'config', '--bool', '--default', 'false', 'core.ignorecase') == 'true':  # one file on this disk
+        hits.append('Mixed.cfg')
+    message = refused(clone)
+    named = message.partition('move or delete ')[2].partition('; the update would overwrite')[0]
+    assert sorted(named.split(', ')) == sorted(hits), message
+
+
+@pytest.mark.parametrize('answer', [None, update.process.Ran(128, '', 'fatal: bad config line 3')])
+def test_an_unanswered_question_on_name_case_refuses(repos, monkeypatch, answer):
+    """Fault caught: taken for "not set", the target's Notes.txt replaced a person's ignored notes.txt unseen."""
+    repos.ship('ignore', {'.gitignore': 'notes.txt\n'})
+    clone = installed(repos)
+    (clone / 'notes.txt').write_text('mine\n', encoding='utf-8')
+    repos.ship('ship it', {'Notes.txt': 'theirs\n'})
+    original = update.process.run_bounded
+    monkeypatch.setattr(update.process, 'run_bounded', lambda args, **named: answer if 'core.ignorecase' in args else
+                        original(args, **named))
+    message = refused(clone)
+    assert message.startswith('Refused: git config gave no answer here: ') and message.endswith('Nothing changed.')
 
 
 def refs(clone):
@@ -302,86 +317,13 @@ def test_plan_leaves_remotes_and_branches_unchanged(repos):
     assert refs(clone) == before
 
 
-def test_fetch_env_holds_no_prompt(repos, monkeypatch):
-    clone = installed(repos)
-    repos.commit('second')
-    calls = []
-    original = update.process.run_bounded
-
-    def recording(args, **named):
-        calls.append((args, named.get('env') or {}))
-        return original(args, **named)
-
-    monkeypatch.setattr(update.process, 'run_bounded', recording)
-    update.survey(clone, environment())
-    fetches = [(args, env) for args, env in calls if 'fetch' in args or 'ls-remote' in args]
-    assert any('fetch' in args for args, _ in fetches) and any('ls-remote' in args for args, _ in fetches)
-    assert all(env.get('GIT_TERMINAL_PROMPT') == '0' for _, env in fetches)
-    assert all('--no-write-fetch-head' in args for args, _ in fetches if 'fetch' in args)
-
-
-def test_plan_exact_lines_through_sinter_py(repos, capsys):
-    clone = installed(repos)
-    repos.commit('second')
-    assert sinter.main(['update'], env=environment(), sinter_dir=clone) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == f'Folder: {config.posix(clone)}'
-    assert lines[-3:] == [THEN, ROLLBACK, RUN]
-    assert '  - second' in lines
-
-
-def test_replaced_plan_names_new_history_and_backup(repos):
-    clone = installed(repos)
-    repos.replace_history('fresh')
-    situation, harnesses = update.survey(clone, environment())
-    text = '\n'.join(update.plan_lines(situation, harnesses))
-    assert 'a new history' in text and 'sinter-before-update-' in text
-    assert f'git switch -C main {situation.target[:7]}' in text
-
-
 def test_refusal_exits_one_through_sinter_py(repos, capsys):
     clone = repos.clone()
     assert sinter.main(['update'], env=environment(), sinter_dir=clone) == 1
     assert capsys.readouterr().out.startswith('Refused: Sinter is not installed here yet')
 
 
-def test_antigravity_record_adds_its_install_line(repos):
-    clone = installed(repos)
-    write_record(clone, config.ANTIGRAVITY)
-    repos.commit('second')
-    situation, harnesses = update.survey(clone, environment())
-    assert harnesses == [config.CLAUDE, config.ANTIGRAVITY]
-    assert f'{THEN} --harness antigravity' in update.plan_lines(situation, harnesses)
-
-
 # Review A fixes: ignored files by path shape, pull reflog remote, hidden edits, plan lines matching apply
-
-
-def test_ignored_file_where_the_target_has_a_folder_refuses(repos):
-    repos.ship('ignore cache', {'.gitignore': 'cache\n'})
-    clone = installed(repos)
-    (clone / 'cache').write_text('mine\n', encoding='utf-8')
-    repos.ship('ship a cache folder', {'cache/x.txt': 'x\n'})
-    assert 'move or delete cache; the update would overwrite it' in refused(clone)
-
-
-def test_ignored_folder_where_the_target_has_a_file_refuses(repos):
-    repos.ship('ignore out', {'.gitignore': 'out/\n'})
-    clone = installed(repos)
-    (clone / 'out').mkdir()
-    (clone / 'out' / 'log.txt').write_text('mine\n', encoding='utf-8')
-    repos.ship('ship an out file', {'out': 'tracked\n'})
-    assert 'move or delete out/log.txt; the update would overwrite it' in refused(clone)
-
-
-def test_ignored_file_differing_in_case_refuses_on_a_case_blind_disk(repos):
-    repos.ship('ignore Local.cfg', {'.gitignore': 'Local.cfg\n'})
-    clone = installed(repos)
-    if git(clone, 'config', '--bool', '--default', 'false', 'core.ignorecase') != 'true':
-        pytest.skip('case-sensitive disk: Local.cfg and local.cfg are two files')
-    (clone / 'Local.cfg').write_text('mine\n', encoding='utf-8')
-    repos.ship('ship local.cfg', {'local.cfg': 'shipped\n'})
-    assert 'move or delete Local.cfg; the update would overwrite it' in refused(clone)
 
 
 def test_fast_forward_pull_from_another_remote_is_own(repos):
@@ -425,13 +367,6 @@ def test_skip_worktree_edit_refuses(repos):
     git(clone, 'update-index', '--skip-worktree', 'settings.json')
     (clone / 'settings.json').write_text('MY EDIT\n', encoding='utf-8')
     assert 'git update-index --no-skip-worktree settings.json' in refused(clone)
-
-
-def test_untracked_file_hidden_by_config_still_refuses(repos):
-    clone = installed(repos)
-    git(clone, 'config', 'status.showUntrackedFiles', 'no')
-    (clone / 'notes.txt').write_text('mine\n', encoding='utf-8')
-    assert '1 untracked file(s)' in refused(clone)
 
 
 def plan_text(clone) -> str:
@@ -479,6 +414,21 @@ def test_on_good_at_main_after_good_was_pruned_still_switches_to_main(repos):
     assert 'Update: switch from good to main; same commit, nothing lost.' in update.plan_lines(situation, [])
 
 
+def test_an_unreadable_ref_and_a_second_remote_leave_the_seen_set_right(repos):
+    """Fault: one ref git cannot read empties every reflog's answer, or a pull counts by a remote git does not take."""
+    clone = installed(repos)
+    pulled = repos.commit('second')
+    git(clone, 'pull', '-q')
+    (clone / '.git/refs/remotes/origin/main').write_text(repos.first + '\n', encoding='utf-8')
+    (clone / '.git/logs/refs/remotes/origin/main').unlink(missing_ok=True)  # only main's own pull names it now
+    (clone / '.git/refs/remotes/origin/good').write_text('ab' * 20 + '\n', encoding='utf-8')
+    git(clone, 'config', '--unset-all', 'branch.main.remote')
+    for remote, counts in (('fork', False), ('origin', True)):  # the last value set is git's
+        git(clone, 'config', '--add', 'branch.main.remote', remote)
+        settings = update._settings(clone, environment(), update.SETTINGS)
+        assert (pulled in update.seen_upstream(clone, environment(), settings)) is counts
+
+
 def ignored_lists(monkeypatch):
     """Every ls-files -o -i call: (args, kind)."""
     calls, original = [], update.git
@@ -505,16 +455,6 @@ def test_ignored_folders_listed_collapsed_with_the_fetch_timeout(repos, monkeypa
     assert calls == [(('ls-files', '-z', '-o', '-i', '--exclude-standard', '--directory'), 'list')]
 
 
-def test_ignored_folder_holding_a_path_the_target_ships_still_refuses(repos):
-    repos.ship('ignore out', {'.gitignore': 'out/\n'})
-    clone = installed(repos)
-    (clone / 'out').mkdir()
-    (clone / 'out' / 'report.txt').write_text('mine\n', encoding='utf-8')
-    (clone / 'out' / 'other.txt').write_text('mine too\n', encoding='utf-8')
-    repos.ship('ship a report', {'out/report.txt': 'shipped\n'})
-    assert 'move or delete out/report.txt; the update would overwrite it' in refused(clone)
-
-
 def test_ignored_listing_past_its_time_refuses_naming_it(repos, monkeypatch):
     clone = installed(repos)
     repos.commit('second')
@@ -526,30 +466,26 @@ def test_ignored_listing_past_its_time_refuses_naming_it(repos, monkeypatch):
     assert 'a very large ignored folder' in message and message.endswith('Nothing changed.')
 
 
-def fetch_envs(repos, monkeypatch, env):
+def test_a_fetch_asks_nothing_and_keeps_the_users_ssh_command(repos, monkeypatch):
     clone = installed(repos)
     repos.commit('second')
     calls, original = [], update.process.run_bounded
 
     def recording(args, **named):
-        calls.append((args, named.get('env') or {}))
+        if 'fetch' in args or 'ls-remote' in args:
+            calls.append((args, named.get('env') or {}))
         return original(args, **named)
 
     monkeypatch.setattr(update.process, 'run_bounded', recording)
-    update.survey(clone, env)
-    return [found for args, found in calls if 'fetch' in args or 'ls-remote' in args]
-
-
-def test_fetch_env_turns_off_askpass_and_ssh_prompts(repos, monkeypatch):
-    envs = fetch_envs(repos, monkeypatch, {**environment(), 'GIT_ASKPASS': 'some-dialog', 'SSH_ASKPASS': 'ksshaskpass'})
-    assert len(envs) == 2
-    for env in envs:
-        assert (env['GIT_ASKPASS'], env['SSH_ASKPASS'], env['GIT_SSH_COMMAND']) == ('', '', 'ssh -o BatchMode=yes')
-
-
-def test_fetch_env_keeps_the_users_ssh_command(repos, monkeypatch):
-    envs = fetch_envs(repos, monkeypatch, {**environment(), 'GIT_SSH_COMMAND': 'ssh -i mykey'})
-    assert envs and all(env['GIT_SSH_COMMAND'] == 'ssh -i mykey' for env in envs)
+    update.survey(clone, {**environment(), 'GIT_ASKPASS': 'some-dialog', 'SSH_ASKPASS': 'ksshaskpass'})
+    assert sorted('fetch' if 'fetch' in args else 'ls-remote' for args, _ in calls) == ['fetch', 'ls-remote']
+    assert all('--no-write-fetch-head' in args for args, _ in calls if 'fetch' in args)
+    for _, env in calls:
+        assert [env[name] for name in ('GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SSH_COMMAND')] == [
+            '0', '', '', 'ssh -o BatchMode=yes']
+    calls.clear()
+    update.survey(clone, {**environment(), 'GIT_SSH_COMMAND': 'ssh -i mykey'})
+    assert calls and all(env['GIT_SSH_COMMAND'] == 'ssh -i mykey' for _, env in calls)
 
 
 def test_sparse_checkout_refuses_with_one_line(repos):
@@ -558,3 +494,11 @@ def test_sparse_checkout_refuses_with_one_line(repos):
     git(clone, 'sparse-checkout', 'set', '--no-cone', '/first.txt')
     assert refused(clone) == ('Refused: update does not handle sparse checkouts; update it with git pull.'
                               ' Nothing changed.')
+
+
+def test_the_list_of_ignored_files_starts_nothing_the_config_names(repos, tmp_path):
+    """Fault: the daily check, which nobody asked for, runs a program of the clone's config."""
+    clone = installed(repos)
+    trap(clone, tmp_path / 'started')
+    ran = update.git(clone, 'ls-files', '-z', '-o', '-i', '--exclude-standard', env=environment(), kind='list')
+    assert ran.code == 0 and not (tmp_path / 'started').exists()

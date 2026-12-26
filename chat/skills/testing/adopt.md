@@ -2,7 +2,7 @@
 
 `<skill folder>` = the testing skill's folder.
 
-Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, CLAUDE.md naming the tiers.
+Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, the project's guide (`AGENTS.md` or `CLAUDE.md`, the one with the text) naming the tiers.
 
 1. Read the stack's layout, not the code: packages, crates, plugins, modules, each test folder, the gate scripts.
 2. Targets: one per package/crate/plugin/module with tests. `command` = argv list, run from the project root, no
@@ -31,6 +31,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    `.gitattributes`, CI): a change forces the full tier and joins every reuse id. `shared_inputs`: files every target
    reads (a shared conftest, a toolchain pin).
    `tool_versions` / `env_keys`: tool versions and env values a result depends on (joins every reuse id).
+   `first_look` (optional): list of argvs, a few seconds of cheap checks (lists, pins, copies) that often fail a
+   job's run: go before a heavy run queues; a failure ends it, unrecorded. Its tests stay in their targets too.
    `fileLines` (optional): `{"soft": N, "hard": N, "exempt": [globs]}` replaces the `sizes` command's line limits
    (defaults: `SOFT_LINES`, `HARD_LINES` in testing_sizes.py); `exempt` adds to its tests, generated, vendored globs.
    `codeShape` (optional): the `shape` command's limits (defaults: constants in testing_shape.py); `exempt`:
@@ -47,8 +49,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    `full.budget_minutes` = 1.25 x measured minutes, rounded up (no measurement: 5). Each target's `budget_seconds`
    the same from its time. Compiled project: the measured time = this run's tests + the median compile over several runs
    that changed source, never one run's compile (a Rust project 2026-10-30: 23 s measured, 20-56 s that day: OVER BUDGET from
-   compile alone). A gate reporting per binary logs each as it ends: a timeout keeps what ran. Timeouts catch a hang: default max(5 x budget, 300 s) per target, max(2 x budget, 600 s)
-   for the full tier (a timeout FAIL names itself). Set `timeout_seconds` only for a run that can pass slower than
+   compile alone). A gate reporting per binary logs each as it ends: a timeout keeps what ran. Timeouts catch a hang: the default is a multiple of the budget with a floor
+   (testing.py `TIMEOUT_FLOOR_SECONDS`, `FULL_TIMEOUT_FLOOR_SECONDS`; a timeout FAIL names itself). Set `timeout_seconds` only for a run that can pass slower than
    that on a loaded machine, or a known hang to kill sooner. A target slower than a minute: tier it (cheap targeted
    part, slow part in the full tier only) or record why.
    Each target may carry `one`: an argv with `{test}` (pytest: `... -m pytest {test} -q`), so `run --one TARGET TEST`
@@ -63,8 +65,14 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    every docs-only commit too.
    Seams first: a target per module seam (its interface tests); internals' tests in their own target with
    `tier: full` once stable.
-9. CLAUDE.md "Done" and gates lines: targeted per task (the testing skill's `run --since <BASE>`), full at key gates
-   (its `run --full`); a REUSED line replaces a re-run.
+9. The project guide's "Done" and gates lines: targeted once per job (the testing skill's `run --since <BASE>`);
+   the main run (`run --main`; no target marked `main: true`: `run --full`) for a publish, a playtest, what the
+   project guide names, before irreversible work, or when the user asks;
+   the full run (`run --full --fresh`) only before production; a REUSED line replaces a re-run.
+   From day one: `"junit": true` on every target whose tool can write a report. A test starts a program only where
+   that start, or the program's own behaviour, is its subject; else it calls in process. Set-up is made once per file and
+   copied, never a whole install, database or repository per test. The shared set-up file names only what every test
+   needs: what it names decides what a change runs.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate
-    scripts as targets, or CLAUDE.md records why not.
+    scripts as targets, or the project's guide records why not.
 11. Commit the map by pathspec. A CANNOT RUN target here (no node, no tool) stays in the map: say so in the report.

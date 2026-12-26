@@ -5,7 +5,7 @@ description: Drive a project's design phase (p<id> design) across domains (netwo
 
 # project-design: the chosen option, across domain sessions, to ordered build tasks
 
-Not for a feature or piece of code one session builds (superpowers:brainstorming does that, in that session).
+Not for a feature or piece of code one session builds (brainstorming does that, in that session).
 
 Run by the project's lead session; the coordinator never runs it.
 Before it: `/project-analysis`. Handover shapes: `handovers.md`. Doc
@@ -20,7 +20,7 @@ project's docs folder, `project p<id>` shows it). Unset (design came first): pro
 - Re-entrant: read the doc and `project p<id>`, say where it stands in one line, advance one thing (two closed
   decisions beat six half-asked).
 - Every section stays; nothing yet reads `—`. The header carries `Task: j<id>`; close it by handle,
-  `job j<task> done`, never bare. Never run superpowers:brainstorming or writing-plans in the lead's tasks:
+  `job j<task> done`, never bare. Never run brainstorming or writing-plans in the lead's tasks:
   brainstorming runs per build piece, in the session that builds it.
 - No effort, hours or per-task dates. Decisions are people's: put each to the user with a recommendation; never
   decide one the analysis deferred to a person. Draft first, then one round of asks per step; never ask cold.

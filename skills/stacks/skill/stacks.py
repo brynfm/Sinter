@@ -50,6 +50,55 @@ def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -
     return previous if previous.is_dir() else current
 
 
+def has_record(folder: Path) -> bool:
+    """Whether config folder `folder` holds an install record: `sinter`'s, or an old install's in `cide` until the state
+    move marked it left. Unreadable, or a link whose target is away -> OSError: never read as "no record", which would
+    move the root."""
+    def there(*parts: str) -> bool:
+        try:
+            os.stat(folder.joinpath(*parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    if there('sinter', 'installed.json') or (there('cide', 'installed.json') and not there('sinter', '.migrated')):
+        return True
+    if os.path.lexists(folder) and not os.path.exists(folder):
+        raise OSError(f'{folder} is a link whose target cannot be reached')
+    return False
+
+
+def account_folders(home: Path) -> list[Path]:
+    """Each account's `.claude-<name>` in the home folder with a record, by name. Lists it; unreadable -> OSError."""
+    names = sorted(name for name in os.listdir(home) if os.path.normcase(name).startswith('.claude-'))
+    return [home / name for name in names if has_record(home / name)]
+
+
+def own_root(home: Path) -> Path | None:
+    """Home's `.sinter` when Sinter is recorded there and in no Claude folder, else None."""
+    own = home / '.sinter'
+    return own if config_root({}, home) == own else None
+
+
+def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """The folder Sinter works from: CLAUDE_CONFIG_DIR; home's `.sinter` when only it has a record; else home's
+    `.claude`, also when an account's `.claude-<name>` has a record (it may be a hand copy: never picked here) or a
+    folder is unreadable. Copied into every script that runs alone (source: sinterlib/roots.py);
+    tests/test_sinter_data_dir.py keeps the copies equal."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value is None and os.name == 'nt' and env is not os.environ:  # a plain dict may hold the name in another case
+        value = next((found for name, found in env.items() if name.upper() == 'CLAUDE_CONFIG_DIR'), None)
+    if value:
+        return Path(value)
+    home = Path.home() if home is None else home
+    claude, own = home / '.claude', home / '.sinter'
+    try:  # the home folder is listed last: only a machine with an own record pays for it
+        alone = not has_record(claude) and has_record(own) and not account_folders(home)
+    except OSError:
+        return claude
+    return own if alone else claude
+
+
 @dataclass
 class Source:
     kind: str  # ENV_SOURCE or LIST_SOURCE
@@ -72,13 +121,8 @@ class TooLarge(Exception):
     """An entry over MAX_ENTRY_BYTES."""
 
 
-def config_dir(env: Mapping[str, str]) -> Path:
-    value = env.get('CLAUDE_CONFIG_DIR')
-    return Path(value) if value else Path.home() / '.claude'
-
-
 def machine_list_path(env: Mapping[str, str]) -> Path:
-    return state_dir(config_dir(env)) / LIST_NAME
+    return state_dir(config_root(env)) / LIST_NAME
 
 
 def inside_sinter_checkout(path: Path) -> bool:
@@ -99,7 +143,7 @@ def expand(value: str) -> Path | None:
 
 def _listed_folder(env: Mapping[str, str]) -> tuple[Path | None, str | None, list[str]]:
     """The machine list's folder, its text as written, warnings. Absent list = none."""
-    path = config_dir(env) / STATE_NAME / LIST_NAME  # named in the warning when resolving the state folder fails
+    path = config_root(env) / STATE_NAME / LIST_NAME  # named in the warning when resolving the state folder fails
     try:
         path = machine_list_path(env)  # state_dir stats: 3.10-3.12 raise on EACCES
         if not path.is_file():
@@ -169,9 +213,9 @@ def refused(folder: Path, env: Mapping[str, str]) -> str | None:
     """Why an organisation folder may not be used (resolved inside <config>, a Sinter checkout or the tree this script
     was installed in), else None."""
     resolved = folder.resolve()
-    config = config_dir(env).resolve()
+    config = config_root(env).resolve()
     if resolved == config or config in resolved.parents:
-        return f'inside the Claude config folder {config.as_posix()}'
+        return f'inside the folder Sinter works from, {config.as_posix()}'
     if inside_sinter_checkout(resolved):
         return 'inside a Sinter checkout'
     tree = installed_tree()
@@ -583,7 +627,7 @@ def register(folder: str, env: Mapping[str, str]) -> tuple[int, str]:
         return 2, f'{path.as_posix()} refused: {reason}'
     if not path.is_dir():
         return 2, f'{path.as_posix()} is not a folder on this machine'
-    target = config_dir(env) / STATE_NAME / LIST_NAME  # named in the failure when resolving the state folder fails
+    target = config_root(env) / STATE_NAME / LIST_NAME  # named in the failure when resolving the state folder fails
     try:
         target = machine_list_path(env)
         write_atomic(target, json.dumps({'org': folder}, indent=2) + '\n')
@@ -605,7 +649,7 @@ def _env_note(env: Mapping[str, str]) -> str:
 
 def forget(env: Mapping[str, str]) -> tuple[int, str]:
     """(exit, message). Removes the machine list; none there = exit 0, nothing registered."""
-    target = config_dir(env) / STATE_NAME / LIST_NAME  # named in the failure when resolving the state folder fails
+    target = config_root(env) / STATE_NAME / LIST_NAME  # named in the failure when resolving the state folder fails
     try:
         target = machine_list_path(env)
         if not target.is_file():

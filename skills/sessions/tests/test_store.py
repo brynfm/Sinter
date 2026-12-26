@@ -32,7 +32,8 @@ def test_a_new_database_has_the_schema_version_and_the_delete_journal(tmp_path):
 
 
 def test_a_database_left_in_wal_is_put_back_to_delete_on_opening(tmp_path):
-    conn = made(tmp_path)
+    made(tmp_path).close()
+    conn = sqlite3.connect(db(tmp_path))
     conn.execute('PRAGMA journal_mode = WAL')
     conn.close()
     again = store.connect(db(tmp_path))

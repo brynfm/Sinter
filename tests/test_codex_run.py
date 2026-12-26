@@ -101,6 +101,9 @@ def test_only_a_skill_script_runs(home):
     for word in ('../x.py', absolute, 'echo/echo/echo.py', 'echo\\echo.py', 'echo/../x.py', 'echo/echo', 'echo.py', ''):
         refused(run(home, word), 'two plain names', repr(word))
     refused(run(home), 'two plain names')
+    for word in ('codex_server', 'codex_server_child', 'codex_server_table', 'Codex_Server_Child'):
+        refused(run(home, f'sessions/{word}.py'), 'Codex starts it itself')
+    refused(run(home, 'server-child', '--x'), 'takes no arguments')
     refused(run(home, 'echo/missing.py'), 'no script echo/missing.py', str(own))
     refused(run(home, 'echo/echo.py', CLAUDE_CONFIG_DIR=str(home / 'empty')), 'no Sinter install', str(home / 'empty'))
     one, two = install(home / '.claude-one'), install(home / '.claude-two')
@@ -123,7 +126,9 @@ OPEN = [  # (command, PowerShell's reading)
     (f'python3 {POSIX_HOME}/.codex/sinter/run.py {WORDS[0]}', False),
     (f'Python.EXE "{WIN_HOME}/.codex/sinter/run.py" {WORDS[0]}', True),
     (f'python C:\\Users\\x\\.codex\\sinter\\run.py {WORDS[2]} --files tests\\a.py', True),
-    (f'python $env:USERPROFILE/.codex/sinter/run.py {WORDS[0]}', True)]
+    (f'python $env:USERPROFILE/.codex/sinter/run.py {WORDS[0]}', True),
+    *((f'{work} skills/sessions/skill/codex_server_child.py', False) for work in (  # work on Sinter itself
+        'cat', 'git add', 'python -m pytest -k codex_server', 'python tools/lint.py'))]
 WIN_RUN = 'C:\\Users\\x\\.codex\\sinter\\run.py'
 CLOSED = [  # refused in both readings
     # two readings of one line: quotes, stop-parsing, comments, breaks, typographic quotes
@@ -155,6 +160,9 @@ CLOSED = [  # refused in both readings
     f'python -c 1 {RUN} a/b.py', f'{FIND}; cat ~/.codex/auth.json', f"echo '{FIND}' x | sh; cp evil {RUN}",
     f'python(){{ cp evil "$1"; }}; {FIND}', f'bash -c "{FIND}"', f'{FIND} $(rm x)', f'{FIND} `rm x`',
     f'{FIND} # {RUN}',
+    f'python {QUOTED} server', f'python {RUN} server', f'python {QUOTED} server-child', f'python {RUN} server-child',
+    'python ~/.claude/skills/sessions/codex_server_child.py', 'python -I skills/sessions/skill/codex_server.py x',
+    'sudo python3 -Im codex_server_child', "bash -c 'cd skills/sessions/skill; ./codex_server_child.py < request'",
     f'xargs {FIND}', f'{FIND} | xargs rm', f'python "~{RUN[1:]}" a/b.py']
 
 
@@ -190,4 +198,4 @@ def test_guard_judges_a_sessions_command_through_run_as_directly():
                       'sessions/sessions.py pi land', 'sessions/Sessions.py push-main'):
             assert (judge(f'python {QUOTED} {words}', windows) or '').split('`')[0] == (
                 judge(f'python ~/.claude/skills/{words}', windows) or '').split('`')[0], words
-        assert judge(f'python {QUOTED} sessions/sessions.py push-main', windows).startswith('guard G7')
+        assert judge(f'python {QUOTED} sessions/sessions.py push-rights', windows).startswith('guard G7')

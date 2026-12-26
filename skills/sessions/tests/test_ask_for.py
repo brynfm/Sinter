@@ -114,7 +114,7 @@ def test_a_closed_session_is_refused_as_the_board_shows_none_of_its_asks(project
     def guns_closed(pid, start):
         return sessions.State.GONE if pid == 100 else sessions.State.RUNNING
 
-    with pytest.raises(sessions.Refusal, match=r'guns is not running, and the board shows no asks of a closed session'):
+    with pytest.raises(sessions.Refusal, match=r'guns is not running, so nobody there would read the answer'):
         ask(project, why=QUESTION, state_of=guns_closed)
     assert asks(project, SID_A) == []
 

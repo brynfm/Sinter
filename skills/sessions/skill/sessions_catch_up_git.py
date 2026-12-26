@@ -191,15 +191,16 @@ def only_this_job(repo: Repo, branch: str, number: int) -> bool | None:
 
 
 def session_branch(repo: Repo, cwd: str) -> str:
-    """The branch a session's folder is on, when that is a branch of this repository other than the main one."""
-    if not cwd or not Path(cwd).is_dir():
+    """The branch of the worktree a session's folder lies in, other than the main one. Asked in the main tree: git started
+    in that folder would follow the settings it finds there, and any chat may be the one that asks."""
+    if not cwd:
         return ''
-    ran = _git(Path(cwd), 'symbolic-ref', '--quiet', '--short', 'HEAD')
-    name = ran.stdout.strip() if ran.returncode == 0 else ''
-    if not name or name == repo.into:
-        return ''
-    known = _git(repo.main, 'rev-parse', '--verify', '--quiet', f'refs/heads/{name}')
-    return name if known.returncode == 0 else ''
+    folder = Path(os.path.realpath(cwd))
+    around = [(Path(os.path.realpath(block['worktree'])), _short(block.get('branch')))
+              for block in _blocks(_git(repo.main, 'worktree', 'list', '--porcelain').stdout) if 'worktree' in block]
+    holding = [each for each in around if folder.is_relative_to(each[0])]
+    name = max(holding, key=lambda each: len(each[0].parts))[1] if holding else ''  # one worktree may lie in another
+    return name if name and name != repo.into else ''
 
 
 def counted(repo: Repo, number: int, owner_branch: str = '') -> tuple[list[str], list[str]]:

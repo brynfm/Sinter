@@ -9,6 +9,9 @@
     "state": "reserved",
     "fenceOff": false,
     "holder": null,
+    "openJobs": null,
+    "sharedWith": [],
+    "shownAs": "waiting for guns",
     "members": [
      {
       "member": "1",
@@ -22,7 +25,10 @@
        "label": "Claude Code",
        "mode": "running"
       },
-      "continue": "claim"
+      "continue": "claim",
+      "chatName": "guns",
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "999",
@@ -36,7 +42,10 @@
        "label": "Claude Code",
        "mode": "unknown"
       },
-      "continue": "owner-takeover"
+      "continue": "owner-takeover",
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "codex-0a1b2c3d",
@@ -50,7 +59,10 @@
        "label": "Codex",
        "mode": "picker"
       },
-      "continue": "owner-takeover"
+      "continue": "owner-takeover",
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      }
     ]
    },
@@ -68,6 +80,9 @@
      "label": "coordinator (before roles)",
      "legacy": true
     },
+    "openJobs": null,
+    "sharedWith": [],
+    "shownAs": null,
     "members": [
      {
       "member": "2",
@@ -81,7 +96,10 @@
        "label": "Claude Code",
        "mode": "running"
       },
-      "continue": "setup"
+      "continue": "setup",
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "3",
@@ -95,7 +113,10 @@
        "label": "Claude Code",
        "mode": "resume"
       },
-      "continue": "setup"
+      "continue": "setup",
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      }
     ]
    },
@@ -107,6 +128,9 @@
     "state": "vacant",
     "fenceOff": false,
     "holder": null,
+    "openJobs": null,
+    "sharedWith": [],
+    "shownAs": "nobody holds it",
     "members": [
      {
       "member": "3",
@@ -120,7 +144,10 @@
        "label": "Claude Code",
        "mode": "resume"
       },
-      "continue": "claim"
+      "continue": "claim",
+      "chatName": "weapons",
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "ag-builder",
@@ -134,7 +161,10 @@
        "label": "Antigravity",
        "mode": "none"
       },
-      "continue": "none"
+      "continue": "none",
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      }
     ]
    },
@@ -152,6 +182,9 @@
      "label": "x",
      "legacy": false
     },
+    "openJobs": 2,
+    "sharedWith": [],
+    "shownAs": null,
     "members": [
      {
       "member": "1",
@@ -165,7 +198,10 @@
        "label": "Claude Code",
        "mode": "running"
       },
-      "continue": "holds"
+      "continue": "holds",
+      "chatName": "guns",
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "4",
@@ -179,7 +215,10 @@
        "label": "Claude Code",
        "mode": "recover"
       },
-      "continue": "owner-takeover"
+      "continue": "owner-takeover",
+      "chatName": "lost",
+      "standby": true,
+      "ownJobs": 1
      },
      {
       "member": "codex-0a1b2c3d",
@@ -193,7 +232,10 @@
        "label": "Codex",
        "mode": "picker"
       },
-      "continue": "owner-takeover"
+      "continue": "owner-takeover",
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "pi-mapper",
@@ -207,7 +249,10 @@
        "label": "Pi",
        "mode": "picker"
       },
-      "continue": null
+      "continue": null,
+      "chatName": null,
+      "standby": false,
+      "ownJobs": 0
      }
     ]
    },
@@ -225,6 +270,9 @@
      "label": "x",
      "legacy": false
     },
+    "openJobs": 0,
+    "sharedWith": [],
+    "shownAs": null,
     "members": [
      {
       "member": "1",
@@ -238,7 +286,10 @@
        "label": "Claude Code",
        "mode": "running"
       },
-      "continue": null
+      "continue": null,
+      "chatName": "guns",
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "3",
@@ -252,7 +303,10 @@
        "label": "Claude Code",
        "mode": "resume"
       },
-      "continue": "holds"
+      "continue": "holds",
+      "chatName": "weapons",
+      "standby": false,
+      "ownJobs": 0
      },
      {
       "member": "4",
@@ -266,7 +320,10 @@
        "label": "Claude Code",
        "mode": "recover"
       },
-      "continue": "claim"
+      "continue": "claim",
+      "chatName": "lost",
+      "standby": false,
+      "ownJobs": 0
      }
     ]
    },
@@ -284,6 +341,9 @@
      "label": "ghost-1",
      "legacy": false
     },
+    "openJobs": null,
+    "sharedWith": [],
+    "shownAs": null,
     "members": []
    }
   ],

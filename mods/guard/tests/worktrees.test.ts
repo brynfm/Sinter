@@ -4,8 +4,8 @@ import { driveCaseHint } from '../hooks/worktrees.ts'
 
 // A project with agent worktrees: the Agent tool answers, and `sessions.py worktrees --brief` prints `brief` (a list:
 // one per run, in turn). `runs` lists each command the guard ran, `agents` each Agent call that reached the tool.
-// agreement: the text of `<root>/.claude/rules/sessions.md` (none: unreadable).
-type World = { folder?: boolean; brief?: string | string[]; exitCode?: number; runFails?: boolean; answer?: string;
+// entries: the names in the project's `.claude/worktrees`. agreement: the text of `<root>/.claude/rules/sessions.md` (none: unreadable).
+type World = { folder?: boolean; entries?: string[]; brief?: string | string[]; exitCode?: number; runFails?: boolean; answer?: string;
   agreement?: string }
 
 // A Windows-style path is relative on a POSIX engine (the fs hook would see it under the mod's folder), so the fixtures take the
@@ -18,13 +18,16 @@ const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
 
 const LINE = 'Agent worktrees here: 3 (2 removable now). Once ...: python sessions.py worktrees --clean'
 
-const world = (on: On, { folder = true, brief = LINE, exitCode = 0, runFails = false, answer, agreement }: World = {}) => {
+const world = (on: On, { folder = true, entries = ['agent-a1'], brief = LINE, exitCode = 0, runFails = false, answer, agreement }: World = {}) => {
   const runs: { argv: readonly string[]; cwd?: string }[] = []
   const agents: string[] = []
   const briefs = Array.isArray(brief) ? [...brief] : null
   mock.env(on, { USERPROFILE: ROBIN_HOME.split('/').join(SEP), OS: 'Windows_NT' })
   on('session.root', () => ({ value: ROOT.split('/').join(SEP) }))
   on('fs.exists', ($, e) => ({ value: folder && e.path.split(BACKSLASH).join('/') === `${ROOT}/.claude/worktrees` }))
+  on('fs.list', ($, e) => e.path.split(BACKSLASH).join('/') === `${ROOT}/.claude/worktrees`
+    ? { value: entries.map(name => ({ name, kind: 'directory' as const })) as never }
+    : { deny: 'ENOENT' })
   on('fs.read', ($, e) =>
     agreement !== undefined && e.path.split(BACKSLASH).join('/') === `${ROOT}/.claude/rules/sessions.md`
       ? { value: agreement }
@@ -76,6 +79,15 @@ test('no agent folder: no command runs, nothing is added', async ($, on) => {
   const result = await $.tool.call(AGENT as never)
   expect(runs).toEqual([])
   expect(result.context ?? []).toEqual([])
+})
+
+// The script skips trees of other kinds.
+test("only other trees in the folder: a plain Agent call runs no command, one asking for a worktree does", async ($, on) => {
+  const { runs } = world(on, { entries: ['pi-helper', 'push-a'] })
+  expect((await $.tool.call(AGENT as never)).context ?? []).toEqual([])
+  expect(runs).toEqual([])
+  expect((await $.tool.call({ ...AGENT, isolation: 'worktree' } as never)).context).toEqual([`${LINE} (guard mod)`])
+  expect(runs.length).toBe(1)
 })
 
 // j232 (design D3): a workspace's agent trees sit in its inner repositories, so the workspace root may have no
@@ -131,6 +143,8 @@ test('j175: a refusal that differs only in the drive letter case is explained, w
   expect(hint).toContain(`git worktree unlock "c:/Dev/App/.claude/worktrees/${NAME}"`)
   expect(hint).toContain(`worktrees --clean ${NAME}`)
   expect(driveCaseHint(refusal(`c:/Dev/App/.claude/worktrees/${NAME}`, `C:/Dev/Other/.claude/worktrees/${NAME}`))).toBe('')
+  for (const name of ['a";id;"', 'a$(id)', 'a`id`', '--all'])
+    expect(driveCaseHint(refusal(`c:/Dev/App/${name}`, `C:/Dev/App/${name}`))).toBe('')
   expect(driveCaseHint('Agent finished.')).toBe('')
   expect(driveCaseHint(undefined)).toBe('')
 })

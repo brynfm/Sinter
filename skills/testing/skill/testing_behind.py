@@ -11,18 +11,21 @@ import argparse
 import json
 import os
 import secrets
+import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+import git_start
 import testing_covered
 import testing_once
 import testing_turn
 from testing_launch import NO_WINDOW, PAUSED_EXIT
+from testing_leftovers import _long
 from testing_queue import HELD_ERRNOS, Queue
 from testing_records import BEHIND_ENV, SHARED_ENV, now_utc, stamp
 
@@ -38,6 +41,7 @@ UNPROVEN_EXIT = 3               # something selected was not proven (no run, CAN
 SCRUBBED = ('SINTER_TEST_TURN', 'SINTER_JOB', 'SINTER_PI_RUN', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID')
 GIT_LOCATION = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
                 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX')
+NAME_SURROGATE = 0x20000000    # the reparse tag bit of a junction, a symlink, a volume mounted in a folder
 NO_SUCH_TARGET = 'names no such target'  # testing.py's error for a target the map lacks
 
 Runner = Callable[[Path, Sequence[str]], dict]  # (tree, testing.py words) -> its --json object
@@ -49,6 +53,14 @@ class Paused(Exception):
 
 class BehindError(Exception):
     pass
+
+
+class NoAnswer(Exception):
+    """A rerun died without a report: neither green nor failed. The next pass asks again."""
+
+
+class CannotRun(Exception):
+    """A rerun cannot run at this commit (a tool is missing there): asking again changes nothing."""
 
 
 def checkouts_base(env: Mapping[str, str]) -> Path:
@@ -71,13 +83,17 @@ def child_env(env: Mapping[str, str], folder: Path) -> dict[str, str]:
 
 
 def parsed(stdout: str, stderr: str, code: int) -> dict:
-    """The run's --json object; an exit 2 with no report (usage, map error) carries stderr as its error."""
+    """The run's --json object. No object (killed, crashed, cut off) = `died` and an error, whatever the exit code:
+    never a report that names nothing."""
     start = stdout.find('{')
     try:
-        found, _ = json.JSONDecoder().raw_decode(stdout[start:]) if start >= 0 else ({}, 0)
+        found, _ = json.JSONDecoder().raw_decode(stdout[start:]) if start >= 0 else (None, 0)
     except ValueError:
-        found = {}
-    found = found if isinstance(found, dict) else {}
+        found = None
+    if not isinstance(found, dict):
+        said = stderr.strip()
+        last = f': {said.splitlines()[-1].strip()}' if said else ''
+        return {'exit': code, 'died': True, 'error': said if code == 2 and said else f'exit {code}, no report{last}'}
     found.setdefault('exit', code)
     if code == 2 and 'error' not in found and 'scope' not in found:
         found['error'] = stderr.strip() or 'exit 2'
@@ -97,8 +113,7 @@ def real_runner(env: Mapping[str, str], folder: Path) -> Runner:
 # --- git --------------------------------------------------------------------------------------------------------
 
 def _git_run(folder: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(['git', '-C', str(folder), *args], capture_output=True, stdin=subprocess.DEVNULL,
-                          env=git_env(os.environ), creationflags=NO_WINDOW)
+    return git_start.git(folder, *args, env=git_env(os.environ), seconds=None, own=True)
 
 
 def _git(folder: Path, *args: str, check: bool = True) -> str:
@@ -124,24 +139,108 @@ def checkout(main: Path, tree: Path, sha: str) -> None:
     away); a stale index.lock (a pass killed mid-checkout) goes: the pass lock says no git of ours runs there."""
     off = _hooks_off(tree)
     if not (tree / '.git').exists():
+        if os.path.lexists(tree):  # gone before git looks: git follows a junction and deletes what is behind it
+            try:
+                tree.rmdir()  # an empty folder, or a junction itself
+            except OSError:
+                raise BehindError(f'{tree} is in the way: not a checkout of this repository') from None
         _git(main, 'worktree', 'remove', '--force', str(tree), check=False)
-        if tree.exists() and any(tree.iterdir()):
-            raise BehindError(f'{tree} is in the way: not a checkout of this repository')
         _git(main, *off, 'worktree', 'add', '--detach', str(tree), sha)
         return
     gitdir = _git(tree, 'rev-parse', '--absolute-git-dir', check=False)
     if gitdir:
         with suppress(OSError):
             (Path(gitdir) / 'index.lock').unlink()
+    looks = sys.platform == 'win32'  # elsewhere git leaves what a symlink leads to alone
+    if looks:
+        _links_aside(tree, sha)
     _git(tree, *off, 'checkout', '--force', '--detach', sha)
+    if looks:
+        _loose_links_aside(tree)  # judged by the new commit's .gitignore
     _git(tree, 'clean', '-fd')
+
+
+def _links_aside(tree: Path, sha: str) -> None:
+    """Git for Windows enters a link a test left in the checkout and deletes or overwrites the files behind it. Before
+    the checkout: each link at, over or under a path of the commit there or of `sha` goes."""
+    tracked = {path.casefold() for path in (*_listed(tree, 'ls-files', '-z'),
+                                            *_listed(tree, 'ls-tree', '-r', '-z', '--name-only', sha))}
+    over = {above for path in tracked for above in _folders_of(path)}
+    _take_away(tree, [link for link in _links_in(tree, over) if link.name.casefold() in over
+                      or not tracked.isdisjoint([link.name.casefold(), *_folders_of(link.name.casefold())])])
+
+
+def _loose_links_aside(tree: Path) -> None:
+    """Before `git clean`, which enters a link with an ignored file behind it: each link git neither tracks nor ignores
+    goes. The ignored ones stay (a package folder's own): clean leaves those alone."""
+    if not (links := _links_in(tree)):
+        return
+    asked = git_start.git(tree, 'check-ignore', '-z', '--stdin', env=git_env(os.environ), seconds=None, own=True,
+                          data='\0'.join(link.name for link in links).encode(errors='replace'))  # it cannot say: none is ignored
+    kept = {name.casefold() for name in (*asked.stdout.decode('utf-8', 'replace').split('\0'),
+                                         *_listed(tree, 'ls-files', '-z'))}  # a folder may keep an older name's case
+    _take_away(tree, [link for link in links if link.name.casefold() not in kept])
+
+
+def _listed(tree: Path, *args: str) -> list[str]:
+    """Paths by a git command with -z, as they are: `_git` would strip a leading space."""
+    done = _git_run(tree, *args)
+    if done.returncode != 0:
+        raise BehindError(f'git {" ".join(args)}: {done.stderr.decode("utf-8", "replace").strip()}')
+    return [path for path in done.stdout.decode('utf-8', 'replace').split('\0') if path]
+
+
+def _folders_of(path: str) -> list[str]:
+    parts = path.split('/')
+    return ['/'.join(parts[:count]) for count in range(1, len(parts))]
+
+
+class _Link(NamedTuple):
+    path: str
+    name: str  # from the checkout's folder, as git writes it
+    is_folder: bool
+
+
+def _links_in(tree: Path, needed: Collection[str] = ()) -> list[_Link]:
+    """Windows: every junction, symlink and mounted volume in the checkout, none entered. A folder that cannot be listed is
+    passed over, as git cannot list it either; one in `needed` holds a path git knows by name: an error."""
+    root = _long(str(tree))
+    folders, found = [root], []
+    while folders:
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and info.st_reparse_tag & NAME_SURROGATE:
+                        found.append(_Link(entry.path, os.path.relpath(entry.path, root).replace(os.sep, '/'),
+                                           bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)))
+                    elif stat.S_ISDIR(info.st_mode):
+                        folders.append(entry.path)
+        except FileNotFoundError:
+            continue  # gone since its parent was read
+        except OSError as error:
+            if folder == root or os.path.relpath(folder, root).replace(os.sep, '/').casefold() in needed:
+                raise BehindError(f'{folder}: could not be looked at for links ({error})') from None
+    return found
+
+
+def _take_away(tree: Path, links: Sequence[_Link]) -> None:
+    for link in links:
+        try:
+            (os.rmdir if link.is_folder else os.unlink)(link.path)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise BehindError(f'{tree}: the link {link.name} is in the way and could not be taken away ({error}): '
+                              'take it away by hand') from None
 
 
 def culprit_fields(main: Path, sha: str) -> dict[str, Any]:
     """sha, subject, and the job its subject (a merge: its merged commits') names."""
     subject = _git(main, 'log', '-1', '--format=%s', sha, check=False)
     subjects = _git(main, 'log', '--format=%s', f'{sha}^1..{sha}', check=False).splitlines() or [subject]
-    jobs = [a or b for line in subjects for a, b in testing_once.SUBJECT_JOB.findall(line)]
+    jobs = [job for line in subjects for job in sorted(testing_once.covered_jobs(line))]
     return {'culprit': sha, 'subject': subject, 'job': jobs[0] if jobs else None}
 
 
@@ -193,6 +292,8 @@ def open_failures(folder: Path) -> list[dict]:
 
 def failure_text(line: Mapping[str, Any]) -> str:
     what = f'{line.get("target")}' + (f' {line["test"]}' if line.get('test') else ' (whole target)')
+    if line.get('why'):
+        return f'{what}: no culprit: {line["why"]}'
     if not line.get('culprit'):
         return f'{what}: fails at {str(line.get("from"))[:10]} too (environment or an older break): no culprit'
     job = f' ({line["job"]})' if line.get('job') else ''
@@ -251,20 +352,30 @@ class Pass:
             self.sleep(WAIT_SECONDS)
         raise Paused('the machine stayed busy')
 
+    def _answer(self, words: Sequence[str], yield_first: bool = True) -> dict:
+        found = self._call(words, yield_first)
+        if found.get('died'):
+            raise NoAnswer(str(found.get('error')))
+        if found.get('exit') == UNPROVEN_EXIT:
+            why = [r.get('reason') for r in found.get('results') or [] if isinstance(r, dict) and r.get('reason')]
+            at = _git(self.tree, 'rev-parse', 'HEAD', check=False)[:10]
+            raise CannotRun(f'cannot run at {at}: {why[0] if why else "the run gave no reason"}')
+        return found
+
     def passes(self, target: str, test: str | None, absent_ok: bool = True) -> bool:
         """Green at the checked-out commit. A target the map there lacks is absent: good. One test goes through --one
         (absent there: good, unless `absent_ok` is off: a failure just seen proves it is there), else the whole
-        target (no `one` command)."""
+        target (no `one` command). NoAnswer when it died, CannotRun."""
         targets = map_targets(self.tree)
         if targets is not None and target not in targets:
             return True
         if test and (targets is None or targets[target]):
             if absent_ok and not testing_once.still_there(self.tree, test):
                 return True
-            found = self._call(['run', '--one', target, test], yield_first=False)
+            found = self._answer(['run', '--one', target, test], yield_first=False)
             if not found.get('error'):
                 return found.get('exit') == 0
-        found = self._call(['run', '--target', target, '--job', 'none'])
+        found = self._answer(['run', '--target', target, '--job', 'none'])
         return found.get('exit') == 0 or NO_SUCH_TARGET in str(found.get('error') or '')
 
     def range_run(self, start: str) -> dict:
@@ -280,21 +391,25 @@ class Pass:
                 if isinstance(written.get('full'), dict) and written['full'].get('command') else ''
             self.say(f'behind: the range touches what the full tier covers: every target runs{command}')
             return self._per_target(names, [], lambda name: ['run', '--target', name, '--job', 'none'])
-        return self._per_target([str(unit) for unit in plan.get('selected') or []],
+        if not isinstance(plan.get('selected'), list):  # not the same as an empty list: it would read as a pass
+            return {'exit': 2, 'error': f'the plan lists no targets (exit {plan.get("exit")})'}
+        return self._per_target([str(unit) for unit in plan['selected']],
                                 [r.get('name') if isinstance(r, dict) else r for r in plan.get('reused') or []],
                                 lambda name: ['run', '--since', start, '--only', name, '--job', 'none'])
 
     def _per_target(self, selected: list[str], reused: Sequence[Any], words: Callable[[str], list[str]]) -> dict:
         """The range's targets one per call, so a run queued for the slots gets them between two targets (a push waits
         for one target, not the whole range). The calls' reports join: results, reused and selected lists; the worst
-        exit. An error stops the rest; the results so far stay in the report."""
+        exit. A call that ends in an error is said and leaves its target without a result, which keeps `from`; the rest
+        still runs, so a failure beside it is recorded."""
         skip = {str(unit) for unit in reused}
         joined: dict = {'exit': 0, 'results': [], 'reused': [name for name in selected if name in skip],
                         'selected': selected}
         for name in (unit for unit in selected if unit not in skip):
             found = self._call(words(name))
             if found.get('error'):
-                return {**joined, 'error': found['error'], 'exit': found.get('exit', 2)}
+                self.say(f'behind: {name}: no result ({found["error"]})')
+                continue
             joined['exit'] = max(int(joined['exit']), int(found.get('exit') or 0))
             joined['results'] += found.get('results') or []
             joined['reused'] += found.get('reused') or []
@@ -303,7 +418,13 @@ class Pass:
     def _close_green(self, to: str) -> None:
         """Each pass reruns the open failures at `to`; green (or its target gone from the map) closes them."""
         for line in open_failures(self.folder):
-            if self.passes(str(line.get('target')), line.get('test'), absent_ok=False):
+            try:
+                green = self.passes(str(line.get('target')), line.get('test'), absent_ok=False)
+            except (NoAnswer, CannotRun) as err:
+                self.say(f'behind: still open, its rerun gave no answer ({err}): {failure_text(line)}')
+                self.unproven = True
+                continue
+            if green:
                 _append(self.folder, {'kind': 'closed', 'id': line.get('id'), 'time': stamp(now_utc()), 'at': to})
                 self.say(f'behind: green again: {failure_text(line)}')
 
@@ -334,7 +455,13 @@ class Pass:
                 self.say(f'behind: unverified: {name} cannot run here ({result.get("reason")})')
         failed = {name: r for name, r in results.items() if r.get('outcome') == 'FAIL'}
         if failed:
-            self._failures(failed, start, to)
+            try:
+                self._failures(failed, start, to)
+            except NoAnswer as err:  # what is recorded so far stays; the next pass skips it
+                self.say(f'behind: {span}: {", ".join(failed)} failed, but a rerun to find the cause gave no answer '
+                         f'({err}); the next pass tries again')
+                self.unproven = True
+                return False
         elif found.get('exit') not in (0, 2, UNPROVEN_EXIT):  # 2: paths no target covers; 3: CANNOT RUN, said above
             self.say(f'behind: {span}: exit {found.get("exit")} (nothing proven); the next pass tries again')
             self.unproven = True
@@ -344,7 +471,7 @@ class Pass:
             self.unproven = True
             return False
         if not failed:
-            self.say(f'behind: {span}: PASS')
+            self.say(f'behind: {span}: PASS (a push still needs a job run of it: `covered`)')
         return True
 
     def _failures(self, failed: Mapping[str, Mapping[str, Any]], start: str, to: str) -> None:
@@ -357,14 +484,23 @@ class Pass:
             if targets is not None and not targets.get(target, True):
                 tests = []
             cases += [(target, test, log) for test in (tests or [None]) if (target, test) not in known]
-        cases = [case for case in cases if not self._flaky(case, to)]
+
+        def ask(case: tuple[str, str | None, Any], check: Callable[..., Any], *words: Any) -> Any:
+            """None: it cannot run there, so the failure is recorded without a culprit and the others go on."""
+            try:
+                return check(*words)
+            except CannotRun as err:
+                self._record(*case, start, to, None, str(err))
+                return None
+        cases = [case for case in cases if ask(case, self._flaky, case, to) is False]
         checkout(self.main, self.tree, start)
-        older = [case for case in cases if not self.passes(case[0], case[1])]
-        for target, test, log in older:
-            self._record(target, test, log, start, to, None)
+        at_start = [(case, ask(case, self.passes, case[0], case[1])) for case in cases]
+        for case in (case for case, good in at_start if good is False):
+            self._record(*case, start, to, None)
         commits = _git(self.main, 'rev-list', '--first-parent', '--reverse', f'{start}..{to}').split()
-        for target, test, log in (case for case in cases if case not in older):
-            self._record(target, test, log, start, to, self._bisect(commits, target, test))
+        for case in (case for case, good in at_start if good):
+            if culprit := ask(case, self._bisect, commits, case[0], case[1]):
+                self._record(*case, start, to, culprit)
         checkout(self.main, self.tree, to)
 
     def _flaky(self, case: tuple[str, str | None, Any], to: str) -> bool:
@@ -387,10 +523,12 @@ class Pass:
                 bad = middle
         return commits[bad]
 
-    def _record(self, target: str, test: str | None, log: Any, start: str, to: str, culprit: str | None) -> None:
+    def _record(self, target: str, test: str | None, log: Any, start: str, to: str, culprit: str | None,
+                why: str | None = None) -> None:
         line = {'kind': 'open', 'id': secrets.token_hex(4), 'target': target, 'test': test, 'log': log,
                 'from': start, 'to': to, 'time': stamp(now_utc()),
-                **(culprit_fields(self.main, culprit) if culprit else {'culprit': None})}
+                **(culprit_fields(self.main, culprit) if culprit else {'culprit': None}),
+                **({'why': why} if why else {})}
         _append(self.folder, line)
         self.say(f'behind FAIL {failure_text(line)}')
 

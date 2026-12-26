@@ -154,7 +154,7 @@ def test_pending_answer_and_relay_history_survive_queue_writes(tmp_path, version
         assert store.version(conn) == store.SCHEMA_VERSION
         [record] = store.read_sessions(conn)
         assert record['sessionId'] == SID_A and record['askLast'] == 7
-        assert record['asks'] == [dict(pending, answer='Blue', answeredAt=LATER)]
+        assert record['asks'] == [dict(pending, answer='Blue', answeredAt=LATER, by=SID_C)]
         [answer] = conn.execute('SELECT session, id, text, at, by FROM ask_answers')
         assert tuple(answer) == (owner, 7, 'Blue', LATER, SID_C)
         log = relay.relay_log(conn, datetime(2026, 12, 12, 12, tzinfo=timezone.utc))
@@ -191,7 +191,7 @@ def test_lazy_reexports_match_the_typed_imports():
     typed = {(alias.name, node.module) for block in tree.body if isinstance(block, ast.If)
              and isinstance(block.test, ast.Name) and block.test.id == 'TYPE_CHECKING'
              for node in block.body if isinstance(node, ast.ImportFrom) for alias in node.names}
-    assert typed == set(store._REEXPORTS.items()) and len(typed) == 18
+    assert typed == set(store._REEXPORTS.items()) and len(typed) == 19
     assert all(getattr(store, name).__module__ == module for name, module in typed)
     with pytest.raises(AttributeError):
         store.no_such_name

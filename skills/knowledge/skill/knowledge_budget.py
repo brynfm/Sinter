@@ -26,6 +26,7 @@ from pathlib import Path
 from knowledge_budget_files import BudgetFilesError, NoGit, NotUtf8, Unreadable, file_list, ignored_start_files, \
     inside, read_inside
 from knowledge_budget_imports import resolve
+from knowledge_links import leads_to_network
 from knowledge_notes import classified, load_rules, parse_frontmatter, read_text, rule_from_text
 
 CHARS_PER_TOKEN = 3.5  # markdown thick with code names: shorter tokens than prose's ~4
@@ -58,6 +59,7 @@ MEMORY_FILES = ('CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md')  # per fold
 FALLBACK_FILES = ('AGENTS.md', '.claude/AGENTS.md')  # Claude reads these when no MEMORY_FILES at the root or above
 GUIDE_FILE = 'AGENTS.md'
 GUIDE_OVERRIDE = 'AGENTS.override.md'  # read in place of AGENTS.md where present
+LINK_LINE = '@AGENTS.md'  # a CLAUDE.md holding nothing else has no text of its own
 
 
 def tokens(text: str) -> int:
@@ -212,7 +214,7 @@ class _Scope:
     folder: str  # root-relative; '' = root
     rules: list[_Rule]
     memory: list[tuple[str, int]]  # CLAUDE.md-family files and their in-root imports: (path, tokens)
-    claude_text: str = ''  # its CLAUDE.md, for the index
+    guide: tuple[str, str] = ('CLAUDE.md', '')  # (name in the folder, text), for the index: _guide
     own_memory: bool = True  # a MEMORY_FILES name exists here: no chain through this folder falls back
     fallback: list[tuple[str, int]] = field(default_factory=list)  # FALLBACK_FILES + imports, when it may fall back
 
@@ -222,6 +224,39 @@ def _chain_memory(chain: list[_Scope]) -> list[tuple[str, int]]:
     AGENTS.md fallback (no MEMORY_FILES in any chain folder, none above the root) the chain's FALLBACK_FILES."""
     fallback = not any(scope.own_memory for scope in chain)
     return [part for scope in chain for part in (scope.fallback if fallback else scope.memory)]
+
+
+def _guide(names: list[str], read: Callable[[str], str | None], may_fall_back: Callable[[], bool]) -> tuple[str, str]:
+    """(name, text) of a folder's guide: its CLAUDE.md, else `.claude/CLAUDE.md`, the first with text of its own;
+    AGENTS.md when CLAUDE.md is only the link line, or under the fallback. `names`: the MEMORY_FILES present. None of
+    them: ('CLAUDE.md', '')."""
+    claude, text, only_links = None, '', False
+    for name in MEMORY_FILES[:2]:
+        if name not in names:
+            continue
+        found = read(name) or ''
+        # Twin of only_links in the sessions skill's instruction_files: this skill runs alone, so no import.
+        if name == 'CLAUDE.md' and found.strip() == LINK_LINE:
+            only_links = True
+        elif found.strip():
+            return name, found
+        if claude is None:
+            claude, text = name, found
+    if only_links or (not names and may_fall_back()):
+        agents = read(GUIDE_FILE)
+        if agents is not None:
+            return GUIDE_FILE, agents
+    return claude or 'CLAUDE.md', text
+
+
+def _root_guide(root: Path) -> tuple[str, str]:
+    """The project's guide as check reads it: whole, comments kept. A link to another host is never followed: Windows
+    would offer it the login."""
+    def there(name: str) -> bool:
+        return not leads_to_network(root / name, root) and (root / name).is_file()
+    return _guide([name for name in MEMORY_FILES if there(name)],
+                  lambda name: read_text(root / name)[0] if there(name) else None,
+                  lambda: _no_memory_above(root))
 
 
 def _field(text: str) -> str:
@@ -241,12 +276,9 @@ def _index_count(text: str, rules: Iterable) -> int:
 
 
 def index_lines(root: Path, rules: list) -> int:
-    """CLAUDE.md's index part: its lines naming a `paths:` rule file or the folder holding one. Per-section
+    """The guide's index part: its lines naming a `paths:` rule file or the folder holding one. Per-section
     indexes reached 120 lines (11.7 KB) loaded into every session; the area files load by `paths:` already."""
-    claude_md = root / 'CLAUDE.md'
-    if not claude_md.is_file():
-        return 0
-    return _index_count(read_text(claude_md)[0], rules)
+    return _index_count(_root_guide(root)[1], rules)
 
 
 # --- pricing shared by report() and items() ----------------------------------------------------------------------
@@ -283,8 +315,9 @@ def _cheap_items(chain: list[_Scope], kinds: Iterable[str], limit: Limits) -> li
                           '\n'.join(f'{_field(path)}\t{size}\t{_field(problem)}' for path, size, problem in parts),
                           label))
     if 'index' in kinds and not scope.folder:
-        found.append(Item('index', 'CLAUDE.md', _index_count(scope.claude_text, scope.rules), limit.index,
-                          'CLAUDE_INDEX_LINES', (), '', label))
+        name, text = scope.guide
+        found.append(Item('index', name, _index_count(text, scope.rules), limit.index, 'CLAUDE_INDEX_LINES', (), '',
+                          label))
     return found
 
 
@@ -364,14 +397,13 @@ def project_files(root: Path) -> list[str]:
 def report(root: Path, rule_tokens: int | None = None, read_tokens: int | None = None,
            always_tokens: int | None = None) -> list[str]:
     """One line per rule file over its budget, the worst file reads over theirs, then the always-loaded total.
-    check's narrow set: root CLAUDE.md and `.claude/rules/` as knowledge_notes loads them; `budget` prices more."""
+    check's narrow set: the root guide and `.claude/rules/` as knowledge_notes loads them; `budget` prices more."""
     limit = limits(rule=RULE_FILE_TOKENS if rule_tokens is None else rule_tokens,
                    read=READ_TOKENS if read_tokens is None else read_tokens,
                    always=ALWAYS_TOKENS if always_tokens is None else always_tokens)
     rules = [_rule(rule.path, '', read_text(root / rule.path)[0]) for rule in load_rules(root)]
-    claude_md = root / 'CLAUDE.md'
-    claude_text = read_text(claude_md)[0] if claude_md.is_file() else ''
-    scope = _Scope('', rules, [('CLAUDE.md', tokens(claude_text))] if claude_md.is_file() else [], claude_text)
+    guide, guide_text = _root_guide(root)
+    scope = _Scope('', rules, [(guide, tokens(guide_text))], (guide, guide_text))
     cheap = _cheap_items([scope], KINDS, limit)
     lines = [f'{item.subject}: ~{item.size:,} tokens, over the {item.limit:,} one rule file may hold: rules only '
              '(history to docs/evidence/), split by subsystem' for item in cheap if item.kind == 'rule-file' and item.over]
@@ -385,10 +417,10 @@ def report(root: Path, rule_tokens: int | None = None, read_tokens: int | None =
     for item in cheap:
         if item.kind == 'always' and item.over:
             noun = 'rule file' if len(item.rule_files) == 1 else 'rule files'
-            lines.append(f'always loaded: CLAUDE.md + {len(item.rule_files)} {noun} without paths:, '
+            lines.append(f'always loaded: {guide} + {len(item.rule_files)} {noun} without paths:, '
                          f'~{item.size:,} tokens, over {item.limit:,}')
         if item.kind == 'index' and item.size > CLAUDE_INDEX_LINES:
-            lines.append(f'CLAUDE.md: {item.size} index lines pointing into rule files, over CLAUDE_INDEX_LINES '
+            lines.append(f'{item.subject}: {item.size} index lines pointing into rule files, over CLAUDE_INDEX_LINES '
                          f'({CLAUDE_INDEX_LINES}): one line per topic folder of .claude/rules/areas/, never one per '
                          'area file or section')
     return lines
@@ -418,7 +450,7 @@ def _rule_paths(root: Path, folder: str, linked_out: list[str]) -> list[str]:
     """`<folder>/.claude/rules/**/*.md`, root-relative, sorted; a confined walk: folders linked out never entered,
     named in `linked_out`."""
     rules_folder = root / folder / '.claude' / 'rules'
-    if not rules_folder.is_dir():
+    if not leads_to_network(rules_folder, root) and not rules_folder.is_dir():
         return []
     if not inside(rules_folder, root):
         linked_out.append(_relative(root, rules_folder))
@@ -434,6 +466,9 @@ def _rule_paths(root: Path, folder: str, linked_out: list[str]) -> list[str]:
         except OSError:
             raise _Unpriced(f'rules folder unreadable: {_relative(root, current)}') from None
         for entry in entries:
+            if leads_to_network(entry.path, root):  # is_dir and is_file follow a link
+                linked_out.append(_relative(root, entry.path))
+                continue
             try:
                 is_folder, is_file = entry.is_dir(), entry.is_file()
             except OSError:
@@ -488,7 +523,7 @@ def _no_memory_above(root: Path) -> bool:
         names = ['CLAUDE.md', 'CLAUDE.local.md']
         if os.path.normcase(str(current)) != home:
             names.append('.claude/CLAUDE.md')
-        if any(os.path.isfile(current / name) for name in names):
+        if any(not leads_to_network(current / name, root) and os.path.isfile(current / name) for name in names):
             return False
     return True
 
@@ -523,27 +558,23 @@ def without_block_comments(text: str) -> str:
 
 
 def _memory_parts(root: Path, prefix: str, names: Iterable[str], limit: Limits,
-                  outside: list[str], comments_stripped: bool = True) -> tuple[list[tuple[str, int]], str]:
-    """(the named files present + their in-root imports as (path, tokens), CLAUDE.md's text). `comments_stripped`:
-    CLAUDE.md-family files lose their block-level HTML comments before pricing (AGENTS.md fallback: not stated, kept;
-    imports: kept)."""
+                  outside: list[str], comments_stripped: bool = True) -> list[tuple[str, int]]:
+    """The named files present + their in-root imports as (path, tokens). `comments_stripped`: CLAUDE.md-family files
+    lose their block-level HTML comments before pricing (AGENTS.md fallback: not stated, kept; imports: kept)."""
     parts: list[tuple[str, int]] = []
     seen: set[str] = set()
-    claude_text = ''
     for name in names:
         got = _read(root, prefix + name, limit.cap)
         if got is None:
             continue
         text, size, priced = got
         if comments_stripped and size <= limit.cap:
-            text = without_block_comments(text)
-            priced = tokens(text)
+            priced = tokens(without_block_comments(text))
         seen.add(prefix + name)
         parts.append((prefix + name, priced))
-        claude_text = text if name == 'CLAUDE.md' else claude_text
     for path, _ in list(parts):
         parts += _imports(root, path, limit, seen, outside)
-    return parts, claude_text
+    return parts
 
 
 def _scope(root: Path, folder: str, limit: Limits, outside: list[str], linked_out: list[str],
@@ -557,21 +588,34 @@ def _scope(root: Path, folder: str, limit: Limits, outside: list[str], linked_ou
             continue
         rules.append(_rule(path, folder, got[0], got[1], limit.cap))
     prefix = f'{folder}/' if folder else ''
-    names = [name for name in MEMORY_FILES if os.path.isfile(root / folder / name)]
-    memory, claude_text = _memory_parts(root, prefix, names, limit, outside)
+    names = [name for name in MEMORY_FILES
+             if not leads_to_network(root / folder / name, root) and os.path.isfile(root / folder / name)]
+    memory = _memory_parts(root, prefix, names, limit, outside)
     fallback: list[tuple[str, int]] = []
     if not names and may_fall_back():
-        fallback = _memory_parts(root, prefix, FALLBACK_FILES, limit, outside, comments_stripped=False)[0]
-    return _Scope(folder, rules, memory, claude_text, bool(names), fallback)
+        fallback = _memory_parts(root, prefix, FALLBACK_FILES, limit, outside, comments_stripped=False)
+    sizes: dict[str, int] = {}
+
+    def read(name: str) -> str | None:
+        got = _read(root, prefix + name, limit.cap)
+        if got is None:
+            return None
+        sizes[name] = got[1]
+        return got[0]
+    name, text = _guide(names, read, may_fall_back)
+    if name != GUIDE_FILE and sizes.get(name, 0) <= limit.cap:
+        text = without_block_comments(text)
+    return _Scope(folder, rules, memory, (name, text), bool(names), fallback)
 
 
 def _folders_of(paths: Iterable[str]) -> set[str]:
-    """Start folders the paths show: below the root, holding CLAUDE.md, CLAUDE.local.md or `.claude/rules/`."""
+    """Start folders the paths show: below the root, holding CLAUDE.md, CLAUDE.local.md, AGENTS.md or
+    `.claude/rules/`."""
     found: set[str] = set()
     for path in paths:
         parts = path.split('/')
         folder: list[str] | None = None
-        if parts[-1] in ('CLAUDE.md', 'CLAUDE.local.md'):
+        if parts[-1] in ('CLAUDE.md', 'CLAUDE.local.md', GUIDE_FILE):
             folder = parts[:-1]
             if folder and folder[-1] == '.claude':
                 folder = folder[:-1]
@@ -617,8 +661,6 @@ def _start_scopes(root: Path, files: list[str], limit: Limits, outside: list[str
     """Priced start folders, shallowest first. Skip-list and git-ignored ones counted in a note; past the cap a counted
     note (ruling R3: a pricing limit, gate on or off); one that cannot be priced goes to `not_priced` (unpriced under
     the gate, else notes)."""
-    candidates = _folders_of(files)
-    skipped = {folder for folder in candidates if _skipped(folder)}
     ignored: list[str] | None
     try:
         ignored = ignored_start_files(root, GIT_SECONDS)
@@ -626,7 +668,18 @@ def _start_scopes(root: Path, files: list[str], limit: Limits, outside: list[str
         ignored = []
     except BudgetFilesError:
         ignored = None
-    skipped |= _folders_of(ignored or []) - candidates
+    with_memory = _folders_of(path for path in [*files, *(ignored or [])]
+                              if path.rpartition('/')[2] in ('CLAUDE.md', 'CLAUDE.local.md'))
+
+    def loadable(paths: list[str]) -> list[str]:
+        # A CLAUDE.md in the folder or any above it: Claude Code reads no AGENTS.md there, so one alone starts nothing.
+        def shadowed(path: str) -> bool:
+            above = path.split('/')[:-1]
+            return not may_fall_back() or any('/'.join(above[:end + 1]) in with_memory for end in range(len(above)))
+        return [path for path in paths if path.rpartition('/')[2] != GUIDE_FILE or not shadowed(path)]
+    candidates = _folders_of(loadable(files))
+    skipped = {folder for folder in candidates if _skipped(folder)}
+    skipped |= _folders_of(loadable(ignored or [])) - candidates
     if skipped or ignored is None:
         notes.append(f'start folders skipped: {len(skipped)}' + (', git-ignored ones unknown' if ignored is None else ''))
     scopes: dict[str, _Scope] = {}
@@ -676,6 +729,9 @@ def items(root: Path, kinds: frozenset[str], files: list[str] | None, deadline: 
     if files is not None and 'guide' in kinds:
         in_always = {path for chain in [[root_scope]] + list(chains.values())
                      if not any(scope.own_memory for scope in chain) for path, _ in _chain_memory(chain)}
+        # A CLAUDE.md that only links its AGENTS.md: the always item prices it as the import.
+        in_always |= {f'{scope.folder}/{GUIDE_FILE}' if scope.folder else GUIDE_FILE
+                      for scope in [root_scope, *scopes.values()] if scope.own_memory and scope.guide[0] == GUIDE_FILE}
         try:
             found += _guide_items(root, files, in_always, limit, outside)
         except _Unpriced as error:

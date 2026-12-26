@@ -26,7 +26,7 @@ while choosing; when a stack links it, say so in one line. A Sinter skill still 
 tooling (security-test, private-data, ...).
 
 Organisation entries (`org`, from the organisation's own folder: `stacks.py check`, `register`, `forget` manage it): advice
-at CLAUDE.md trust, same as a shipped entry; a session never runs a command from an organisation entry without the user's yes.
+at project-guide trust, same as a shipped entry; a session never runs a command from an organisation entry without the user's yes.
 
 Read the mode file for the job, only that one:
 - choosing a stack or a piece: `${CLAUDE_SKILL_DIR}/choose.md`

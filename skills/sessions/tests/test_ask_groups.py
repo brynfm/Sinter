@@ -87,6 +87,15 @@ def test_a_groups_blocking_ask_is_shown_first_before_an_older_later_or_at_pc_one
     assert group_asks([later, at_pc]) == [[later, at_pc]]
 
 
+def test_a_running_chats_ask_is_shown_before_a_closed_ones_older_one_and_a_chats_command_before_the_coordinators():
+    a, b = file(SID_A), file(SID_B)
+    closed, late = (a, ask(1, SIGHT)), (b, ask(2, SIGHT_AGAIN, later=True))
+    assert group_asks([closed, late], running={SID_B}) == [[late, closed]]  # else the running one is a sameAs: told to nobody
+    mine, twin = (a, ask(1, 'Push', run='git push')), (b, ask(2, 'Ship', run='git  push'))
+    assert group_asks([mine, twin], {SID_A, SID_B}, {SID_A}) == [[twin, mine]]
+    assert group_asks([mine, twin], {SID_A}, {SID_A}) == [[mine, twin]]
+
+
 def test_one_sessions_two_asks_with_one_key_stay_two():
     a, b = file(SID_A), file(SID_B)
     one, two, other = (a, ask(1, SIGHT)), (a, ask(2, SIGHT_AGAIN)), (b, ask(3, SIGHT))
@@ -102,7 +111,7 @@ def test_phone_list_shows_a_group_once_blocking_first_then_when_you_can_then_the
     say(crewed, SID_B, 101, 'Zoom level?', minutes=2, later=True)
     say(crewed, SID_A, 100, 'Playtest the recoil?', minutes=3, at_pc='')
     assert listed(crewed, capsys)[2:] == [
-        'Waiting on you: 3 (1 blocking; 1 at the PC).', f'ships a2: {SIGHT_STORED} (also guns a1)', 'When you can:',
+        'Waiting on you: 3 (2 questions, 1 at the PC).', f'ships a2: {SIGHT_STORED} (also guns a1)', 'When you can:',
         'ships a3: Zoom level?', 'At the PC:', 'guns a4: Playtest the recoil?']
 
 
@@ -113,7 +122,7 @@ def test_grouped_options_identify_each_request_without_a_second_buzz(crewed, cap
     say(crewed, SID_B, 101, 'Which draft?', minutes=1, detail='C or D')
     assert buzzed(crewed, capsys) == []
     assert listed(crewed, capsys)[2:] == [
-        'Waiting on you: 1 (1 blocking; 0 at the PC).', 'Review each request separately.',
+        'Waiting on you: 1 (1 question, 0 at the PC).', 'Review each request separately.',
         'guns a1: Which draft?', '  A or B', 'ships a2: Which draft?', '  C or D']
 
 
@@ -201,7 +210,7 @@ def test_digest_waits_show_a_group_once_and_mark_a_later_one(crewed, capsys):
     lines = capsys.readouterr().out.splitlines()
     start = lines.index('## Waits on you') + 1
     end = lines.index('', start)
-    assert lines[start:end] == [f'- guns asks: {SIGHT} (also ships a2)', '- ships asks: Zoom level? (when you can)']
+    assert lines[start:end] == ['Needs you: 2 (2 questions, 0 at the PC).', f'- guns asks: {SIGHT} (also ships a2)', '- ships asks: Zoom level? (when you can)']
 
 
 # -- the note when an ask is created ----------------------------------------------------------------------------------

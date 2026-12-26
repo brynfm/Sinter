@@ -73,7 +73,8 @@ const records = (value: unknown, kind: 'sessions' | 'jobs' | 'needs'): Row[] => 
       safe(row.detail, 1600) && safe(row.state, 160) && !seen.has(row.key))
     if (kind === 'sessions') expect(/^s[\da-f]{24}$/.test(row.key) && row.ref === '')
     if (kind === 'jobs') expect(/^j[1-9]\d*$/.test(row.ref) && row.key === row.ref)
-    if (kind === 'needs') expect(/^a[1-9]\d*$/.test(row.ref) && /^s[\da-f]{24}:a[1-9]\d*$/.test(row.key) && row.key.endsWith(':' + row.ref))
+    // An outside chat's question has no ask number: an empty ref, its key ends in `:stuck` (projection.py).
+    if (kind === 'needs') expect(/^(a[1-9]\d*)?$/.test(row.ref) && /^s[\da-f]{24}:(a[1-9]\d*|stuck)$/.test(row.key) && row.key.endsWith(':' + (row.ref || 'stuck')))
     seen.add(row.key)
   }
   return value as Row[]
@@ -128,8 +129,8 @@ const stamp = (target: string, file = false): string => {
 
 // Python that starts the packaged runtime and planner: only python.org's installer folders (per user, then all
 // users), then its install manager's; the first place holding a usable one wins, newest 3.NN (NN >= 13) there,
-// only builds this host runs (its own architecture first), and only a file the stamp check accepts. Never PATH, the py launcher or a project file: board.ts sessionsScript()
-// returns bare `python` for a PATH lookup, not safe for this start.
+// only builds this host runs (its own architecture first), and only a file the stamp check accepts. Never PATH,
+// the py launcher or a project file.
 const pythonMissing = 'Python 3.13 or newer was not found. Install it from python.org, then try again.'
 const pythonUnusable = 'Python was found but cannot be used from this location (linked or redirected folder).'
 type PythonFiles = { list(folder: string): string[]; check(file: string): void }

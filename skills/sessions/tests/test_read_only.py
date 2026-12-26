@@ -10,7 +10,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import (FOLDER_MODES, NOT_ROOT, SID_A, START, SYMLINKS, cli, jsonl, patch_all, project, put_json_file,
+from helpers import (FOLDER_MODES, NOT_ROOT, SID_A, START, SYMLINKS, cli, jsonl, patch_all, project, put_file,
                      title, write_record, write_transcript)
 
 
@@ -37,7 +37,7 @@ def a_session(root, capsys):
     """A session with a status written, so the database exists."""
     write_record(root, 100, SID_A)
     write_transcript(root, SID_A, jsonl(title(SID_A, 'guns')))
-    put_json_file(root, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
+    put_file(root, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
     assert doing(root, 'one') == 0
     capsys.readouterr()
 

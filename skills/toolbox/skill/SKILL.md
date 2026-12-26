@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: "Outside tools: binary, APK, firmware -> REA; drive a page -> Playwright CLI; Claude Code automations -> claude-code-setup; code diagram -> archify; brand diagram -> diagram-design; isometric figure -> anatomy; non-AI page -> Hallmark; blender-skills; video -> OpenMontage; code graph -> Graphify."
+description: "Outside tools. Binary, APK: REA; drive a page: Playwright CLI; automations: claude-code-setup; diagram: archify, diagram-design, isometric anatomy; non-AI page: Hallmark; blender-skills; video: OpenMontage; code graph: Graphify; rebuild an app: replica-skill; site access, speed, SEO: website-pack."
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -20,6 +20,8 @@ Sinter lists it so a session that meets the need proposes it. Installing one is 
 | blender-skills | a project makes or checks 3D assets in Blender with no pipeline of its own: headless scripts, mesh checks before delivery, exports to Unreal, Unity, Godot, Roblox or the web | [tools/blender-skills.md](tools/blender-skills.md) |
 | OpenMontage | a video made by agents (trailer, explainer, short, demo, animation) from scripts, stills, footage or code, run in its own folder beside the project; paid providers only on the user's yes per call | [tools/openmontage.md](tools/openmontage.md) |
 | Graphify | narrow questions about code asked often in a project of some size: where a name is defined, what calls it, what imports a file, which tests cover it, what a change reaches | [tools/graphify.md](tools/graphify.md) |
+| replica-skill | the user wants their own version of an app that exists: a map of its features and flows, a score of what is still missing, what its users complain about, a sweep for the original's name; features only, never its code, design or texts | [tools/replica.md](tools/replica.md) |
+| website-pack | a live or running site has questions the `website` skill does not answer: access for people with disabilities, slow pages, lost search traffic, being cited in AI answers, visitors who leave without acting | [tools/website-pack.md](tools/website-pack.md) |
 
 Steps:
 1. Match: the task fits a row's "Use when" and not the entry's "Not for". The project's own source and tools come
@@ -33,7 +35,7 @@ Steps:
    this machine; nothing committed, no plugin or skill user-wide; a program or a workspace beside the project only
    on that yes). Then the session restarts (VS Code: reload the window) to load it; run the entry's "Check" in the
    new session before relying on it (a workspace: in a new session opened in its folder).
-6. Note it in the project the way its knowledge rules say (CLAUDE.md or its knowledge base): which tool is on, for
+6. Note it in the project the way its knowledge rules say (the project's guide or its knowledge base): which tool is on, for
    what, and the entry's "Remove" line.
 7. Work finished and not coming back: offer "Remove".
 

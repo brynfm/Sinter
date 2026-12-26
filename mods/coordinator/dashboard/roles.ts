@@ -26,8 +26,25 @@ const roleSinceText = (iso: string | null, now: number): string | null => {
   return new Date(at).toDateString() === new Date(now).toDateString() ? clockOf(at) : dayClockOf(at)
 }
 
-// The role's line: `<role>: <holder label> (<harness label>), since <time>, <state>`, or `vacant` / `reserved for <label>`.
+// A chat's name now; else the label it joined with (older data, or no name to show).
+const chatNameOf = (member: RoleMember): string => shown(member.chatName, shown(member.label, member.member))
+
+// `3 open jobs`, `3 open jobs, shared with rivers` (one list for two roles); '' for none, no count, and older data.
+const roleJobsText = (role: RoleLine): string => {
+  const count = role.openJobs
+  if (!Number.isSafeInteger(count) || (count as number) <= 0) return ''
+  const others = Array.isArray(role.sharedWith) ? role.sharedWith.filter(name => typeof name === 'string' && ROLE_ID.test(name)) : []
+  return `${count} open job${count === 1 ? '' : 's'}${others.length ? `, shared with ${others.join(' and ')}` : ''}`
+}
+// sessions.py's own words for a role without a holder; '' when held, for a role with powers, and in older data.
+const noHolderText = (role: RoleLine): string =>
+  role.holder || typeof role.shownAs !== 'string' ? '' : shown(role.shownAs, '')
+
+// The role's line: `<role>: <holder label> (<harness label>), since <time>, <state>`, or `nobody holds it` / `waiting for
+// <chat>` (older data: `vacant` / `reserved for <label>`); then its open jobs.
 const roleLineText = (role: RoleLine, now: number): string => {
+  const jobs = roleJobsText(role), noHolder = noHolderText(role)
+  if (noHolder) return `${role.role}: ${[noHolder, jobs].filter(Boolean).join(', ')}`
   if (role.state === 'vacant' || (!role.holder && role.state !== 'reserved')) return `${role.role}: vacant`
   if (role.state === 'reserved') {
     const member = (role.members || []).find(m => m && m.member === role.reservedFor)
@@ -36,10 +53,12 @@ const roleLineText = (role: RoleLine, now: number): string => {
   }
   const holder = role.holder as RoleHolder
   const harness = holder.harnessLabel && shown(holder.harnessLabel, holder.harness || '')
-  const parts = [`${shown(holder.label, holder.member || role.role)}${harness ? ` (${harness})` : ''}`]
+  const held = holder.member ? (role.members || []).find(m => m && m.member === holder.member) : undefined
+  const parts = [`${shown(held?.chatName, shown(holder.label, holder.member || role.role))}${harness ? ` (${harness})` : ''}`]
   const since = roleSinceText(role.since, now)
   if (since) parts.push(`since ${since}`)
   parts.push(role.state)
+  if (jobs) parts.push(jobs)
   return `${role.role}: ${parts.join(', ')}`
 }
 
@@ -47,7 +66,36 @@ const roleLineText = (role: RoleLine, now: number): string => {
 const roleMemberText = (member: RoleMember): string => {
   const harness = shown(member.chat?.label, member.chat?.harness || member.harness || '')
   const mode = member.chat?.mode || 'unknown'
-  return `${shown(member.label, member.member)}${harness ? ` (${harness})` : ''}: ${mode}${member.leftAt ? ', left' : ''}`
+  return `${chatNameOf(member)}${harness ? ` (${harness})` : ''}: ${mode}${member.leftAt ? ', left' : ''}`
+}
+
+// The chat an unheld role is kept for; never one in older data, whose lines stay as they were.
+const isAwaited = (member: RoleMemberChat, role?: RoleLine): boolean => Boolean(role && !role.holder
+  && role.reservedFor === member.member && typeof member.standby === 'boolean' && !member.leftAt)
+const AWAITED = 'takes over next'
+
+// A standby chat's line: `standby: <name> (<harness label>), running, 2 jobs of its own`; `lead` for the awaited one.
+const standbyText = (member: RoleMemberChat, lead = 'standby'): string => {
+  const harness = shown(member.chat?.label, member.chat?.harness || member.harness || '')
+  const mode = member.chat?.mode, state = member.state
+  const chat = state === 'closed' ? 'closed' : mode === 'running' || state === 'busy' || state === 'idle' ? 'running'
+    : state === 'quiet' ? 'quiet' : mode === 'resume' || mode === 'recover' ? 'closed' : 'unknown'
+  const own = Number.isSafeInteger(member.ownJobs) ? member.ownJobs as number : 0
+  return [`${lead}: ${chatNameOf(member)}${harness ? ` (${harness})` : ''}`, chat,
+    own > 0 ? `${own} job${own === 1 ? '' : 's'} of its own` : ''].filter(Boolean).join(', ')
+}
+
+// A member drawn as a line: a standby chat's; `member: <name> (holds <role>)` for one whose place is another role; else
+// as roleMemberText, with its state. Older data has no `standby` mark: always the last.
+const roleMemberLine = (member: RoleMemberChat, role?: RoleLine, roles: RoleLine[] = []): string => {
+  const awaited = isAwaited(member, role)
+  if (typeof member.standby === 'boolean' && !member.leftAt) {
+    const held = roles.filter(other => other.role !== role?.role && other.holder && !other.holder.legacy
+      && other.holder.member === member.member).map(other => other.role)
+    if (held.length) return `${awaited ? AWAITED : 'member'}: ${chatNameOf(member)} (holds ${held.join(' and ')})`
+    if (member.standby) return standbyText(member, awaited ? AWAITED : undefined)
+  }
+  return `${awaited ? `${AWAITED}: ` : ''}${roleMemberText(member)}${member.state ? `, ${member.state}` : ''}`
 }
 
 const renderRoles = (container: HTMLElement, board: Board | null): void => {
@@ -62,15 +110,16 @@ const renderRoles = (container: HTMLElement, board: Board | null): void => {
     roleLineText(role, now),
     h('ul.relayed.muted', {}, (role.members || [])
       .filter(member => member && typeof member.member === 'string' && ROLE_ID.test(member.member))
-      .map(member => h('li', {}, roleMemberText(member))))))))
+      .map(member => h('li', {}, roleMemberLine({ ...member, state: undefined }, role, roles))))))))
   container.hidden = false
 }
 
 // ---- Role rows (j614 S6 T3, n63): the Sessions list by role ------------------------------------------------------
 // The coordinator's role first; then one row per role by its holder's state group (GROUPS order), a vacant role by
 // its best member's; each with its chats' own rows (joined from sessions[], antigravity[], piSessions[],
-// codexSessions[] by `chats[].row`; a Codex chat through its member's `row`) and its other members as lines; then
-// No role: the chats in none, by tool. Null for older data (no chats[] or no roles): the page draws as before.
+// codexSessions[] by `chats[].row`; a Codex chat through its member's `row`), holder first, a line per standby chat with
+// its row folded behind it, and its other members as lines; then No role: the chats in none, by tool. Null for older
+// data (no chats[] or no roles): the page draws as before.
 
 const COORDINATOR_ROLE = 'coordinator'
 // A member state's GROUPS place: busy -> Working, idle -> No tasks, quiet -> Unknown; closed, then none, after all.
@@ -93,12 +142,12 @@ const codexChatRow = (chat: BoardChat): CodexBoardRow => ({ name: chat.row, id: 
 
 const roleTitle = (role: RoleLine, holder: RoleChat | undefined, held: RoleMemberChat | undefined,
   current: number, now: number): string => {
-  if (role.state === 'reserved' || (role.holder && role.holder.legacy)) return roleLineText(role, now)
+  if (noHolderText(role) || role.state === 'reserved' || (role.holder && role.holder.legacy)) return roleLineText(role, now)
   if (!role.holder || role.state === 'vacant') return `${role.role}: vacant, ${current} member${current === 1 ? '' : 's'}`
   const tool = role.holder.harnessLabel ? shown(role.holder.harnessLabel, role.holder.harness || '') : ''
-  const name = holder ? holder.name : shown(role.holder.label, role.holder.member || role.role)
+  const name = shown(held?.chatName, holder ? holder.name : shown(role.holder.label, role.holder.member || role.role))
   const state = held?.state || (role.state === 'holder-gone' ? 'closed' : 'unknown')
-  return `${role.role}: ${[tool, name, state].filter(Boolean).join(', ')}${role.state === 'holder-gone' ? ', holder gone' : ''}`
+  return `${role.role}: ${[tool, name, state, role.state === 'holder-gone' ? 'holder gone' : '', roleJobsText(role)].filter(Boolean).join(', ')}`
 }
 
 const roleRowOf = (role: RoleLine, chats: RoleChat[], now: number): RoleRow => {
@@ -110,8 +159,16 @@ const roleRowOf = (role: RoleLine, chats: RoleChat[], now: number): RoleRow => {
   const rank = holder ? holder.rank : held ? stateRank(held.state)
     : Math.min(stateRank(null), ...chats.map(c => c.rank), ...current.map(m => stateRank(m.state)))
   const rows = new Set(chats.map(c => c.chat.row)), joined = new Set(chats.map(c => c.chat.member).filter(Boolean))
-  return { role, title: roleTitle(role, holder, held, current.length, now), chats, rank,
-    members: members.filter(m => !joined.has(m.member) && !(typeof m.row === 'string' && rows.has(m.row))) }
+  const waiting = current.filter(m => m.standby === true && m.member !== holderId)
+  const isWaiting = (id: string | null | undefined): boolean => waiting.some(m => m.member === id)
+  const apart = members.filter(m => !joined.has(m.member) && !(typeof m.row === 'string' && rows.has(m.row)) && !isWaiting(m.member))
+  const first = apart.find(m => m === held && typeof m.standby === 'boolean') || null
+  return { role, title: roleTitle(role, holder, held, current.length, now), rank, first,
+    chats: chats.filter(c => !isWaiting(c.chat.member)),
+    standby: waiting.map(m => ({ key: `${role.role}:${m.member}`, name: chatNameOf(m),
+      text: standbyText(m, isAwaited(m, role) ? AWAITED : undefined),
+      chat: chats.find(c => c.chat.member === m.member) || null })),
+    members: apart.filter(m => m !== first) }
 }
 
 const roleBoard = (board: Board, query = ''): RoleBoard | null => {
@@ -152,13 +209,13 @@ const roleBoard = (board: Board, query = ''): RoleBoard | null => {
   const drawn = new Map<string, RoleChat[]>()
   for (const chat of chats) {
     const place = placeOf(chat)
-    if (!place || (co && chat.row === co.id)) continue
+    if (!place || (co && (chat.row === co.id || place.member === co.id))) continue // co.id outside Claude: the member's
     const found = join({ ...chat, ...place })
     if (found) drawn.set(place.role, [...(drawn.get(place.role) || []), found])
   }
   if (co && named.has(COORDINATOR_ROLE)) // the coordinator's row heads its role, running or not
-    drawn.set(COORDINATOR_ROLE, [{ chat: { row: co.id, tool: 'claude', role: COORDINATOR_ROLE, holder: true, open: co.running,
-      busy: coordinatorBusy(co), member: chats.find(c => c.row === co.id)?.member ?? null }, kind: 'coordinator',
+    drawn.set(COORDINATOR_ROLE, [{ chat: { row: co.id, tool: co.harness || 'claude', role: COORDINATOR_ROLE, holder: true, open: co.running,
+      busy: coordinatorBusy(co), member: isOutsideClaude(co) ? co.id : chats.find(c => c.row === co.id)?.member ?? null }, kind: 'coordinator',
       name: co.name || 'coordinator', rank: 0 },
     ...(drawn.get(COORDINATOR_ROLE) || []).map(c => ({ ...c, chat: { ...c.chat, holder: false } }))])
   const now = Date.now()
@@ -192,17 +249,42 @@ const parentName = (s: BoardSession, board: Board, near: Set<string>): string | 
   return parent ? nameOf(parent as BoardSession) : null
 }
 
-// A member drawn as a line: `<label> (<harness label>): <chat mode>, <state>`, `, left` once it left.
-const roleMemberLine = (member: RoleMemberChat): string => `${roleMemberText(member)}${member.state ? `, ${member.state}` : ''}`
-
 const roleChatItem = (c: RoleChat, board: Board, changed: Set<string>, showSpace: boolean, query: string): HTMLElement | null =>
   c.kind === 'session' ? sessionRow(c.session as BoardSession, board, changed, showSpace, 0,
     parentName(c.session as BoardSession, board, new Set()))
     : c.kind === 'coordinator' ? coordinatorItem(board, query)
       : outsideItem(c.kind, c.kind === 'pi' ? piEntry(c.outside as PiBoardRow) : outsideEntry(c.outside as AgBoardRow))
 
-const roleGroup = (r: RoleRow, board: Board, changed: Set<string>, showSpace: boolean, query: string): HTMLElement =>
-  h(`div.group.role${r.role.role === COORDINATOR_ROLE ? '.honorary' : ''}`, {},
+const openStandby = new Set<string>() // standby lines the viewer opened, by RoleStandby.key
+const toggleStandby = (key: string): void => {
+  if (!openStandby.delete(key)) openStandby.add(key)
+  renderSessions(data && data.board, new Set())
+}
+// Opens the standby line that `id`'s row is folded behind; false: none is.
+const openStandbyOf = (board: Board, id: string): boolean => {
+  const byRole = roleBoard(board)
+  const line = byRole && [byRole.coordinator, ...byRole.roles].flatMap(r => r?.standby || []).find(s => s.chat?.chat.row === id)
+  if (!line) return false
+  openStandby.add(line.key)
+  return true
+}
+const standbyItem = (s: RoleStandby, board: Board, changed: Set<string>, showSpace: boolean, query: string): HTMLElement => {
+  if (!s.chat) return h('li', {}, h('div.standby.muted', {}, s.text))
+  // A filter's matches, by text or by activity, are never behind a fold
+  const open = openStandby.has(s.key) || query.trim() !== '' || activityFilter !== 'all'
+  return h('li', {},
+    h('div.standby.muted', {}, h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), 'data-focus': `standby-fold:${s.key}`,
+      title: open ? `Fold ${s.name} to one line` : `Show all of ${s.name}`, onclick: () => toggleStandby(s.key) }, foldMark(open)), ' ', s.text),
+    open ? h('ul.group-rows', {}, roleChatItem(s.chat, board, changed, showSpace, query)) : null)
+}
+
+const roleGroup = (r: RoleRow, board: Board, changed: Set<string>, showSpace: boolean, query: string): HTMLElement => {
+  const lines = (members: RoleMemberChat[]): HTMLElement | null => members.length
+    ? h('ul.relayed.muted', {}, members.map(m => h('li', {}, roleMemberLine(m, r.role, rolesOf(board) || [])))) : null
+  return h(`div.group.role${r.role.role === COORDINATOR_ROLE ? '.honorary' : ''}`, {},
     h('h3.group-title', {}, r.title),
+    lines(r.first ? [r.first] : []),
     r.chats.length ? h('ul.group-rows', {}, r.chats.map(c => roleChatItem(c, board, changed, showSpace, query))) : null,
-    r.members.length ? h('ul.relayed.muted', {}, r.members.map(m => h('li', {}, roleMemberLine(m)))) : null)
+    r.standby.length ? h('ul.group-rows', {}, r.standby.map(s => standbyItem(s, board, changed, showSpace, query))) : null,
+    lines(r.members))
+}

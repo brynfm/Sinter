@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import subprocess
 from pathlib import Path
 from typing import Any
+
+import git_start
 
 STAGES = ('spec-review', 'build', 'feature-review', 'task-review', 'final-review', 'full-tier', 'install', 'use')
 COLUMNS = (*STAGES, 'other', 'escapes', 'commits')
 DEFAULT_MONTHS = 3
-NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 FIELD, RECORD = '\x1f', '\x1e'
 
 
@@ -36,7 +36,7 @@ def _months(text: str) -> int:
 
 def _git(cwd: Path, *args: str) -> str | None:
     try:
-        proc = subprocess.run(['git', *args], cwd=cwd, capture_output=True, creationflags=NO_WINDOW)
+        proc = git_start.git(cwd, *args, seconds=None)
     except OSError:
         return None
     return proc.stdout.decode('utf-8', 'replace') if proc.returncode == 0 else None

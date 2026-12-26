@@ -31,6 +31,7 @@ from sessions_base import DETACHED_PROCESS, NO_WINDOW, process_creation_time, pr
 from sessions_busy import busy_reasons, MACHINE_BUSY
 from sessions_state import state_dir
 import sessions_tokens_cache
+from sqlite_journal import foreign_journal, places_of, refuse_linked
 from sessions_tokens_read import (bucket_value, Contribution, JOB_COUNTS, JOB_VERSION, LONG_TEST_SECONDS, read_file,
                                   ReadState, Source, UNEXPLAINED, with_job_state)
 
@@ -164,6 +165,9 @@ def open_store(claude: Path) -> sqlite3.Connection:
     """The write path (the update only): WAL, so readers never wait on a scan; the schema made when absent."""
     path = db_path(claude)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if (journal := foreign_journal(path)) is not None:
+        raise StoreTooNew(f'{journal} was not written by Sinter, so the token store stays closed: move that file aside, '
+                          'then run this again.')
     connection = sqlite3.connect(path, isolation_level=None)  # transactions explicit: one per transcript
     connection.execute(f'PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}')
     layout = _check_layout(connection, path)
@@ -201,6 +205,7 @@ def read_store(claude: Path) -> sqlite3.Connection | None:
     if not path.is_file():
         return None
     from outside_hook_core import read_only_uri  # a share's empty authority (j570)
+    refuse_linked(places_of(path))
     connection = sqlite3.connect(read_only_uri(path.resolve()), uri=True)
     connection.execute('PRAGMA query_only = 1')
     connection.execute(f'PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}')

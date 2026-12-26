@@ -6,6 +6,9 @@ from datetime import timedelta
 import pytest
 
 import sessions
+import sessions_role_store as roles
+import sessions_role_work as work
+import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, directory, jsonl,
                      listing, me, project, put_file, title, write_record, write_transcript)
 
@@ -108,6 +111,17 @@ def test_forget_refuses_a_running_session_and_the_coordinators_holder(tmp_path):
     coordinator_file(tmp_path, SID_C, 102, None)
     with pytest.raises(sessions.Refusal, match=r"^lead holds this project's coordinator role"):
         forget(tmp_path, 'lead')
+    old_transcript(tmp_path, SID_D, 'decks')
+    put_file(tmp_path, SID_D, 'Decks.')
+    with sessions._writing(project(tmp_path)) as conn:  # it holds a role whose work moves with the seat
+        row = store.key_of(conn, SID_D)
+        roles.add_member(conn, roles.Member('rivers', str(row), row, 'claude', None, None, 'x', '2026', 'session', None))
+        roles.move_seat(conn, 'rivers', None, holder=str(row), reserved_for=None, fence_hash=None, claim_tip=None,
+                        since='2026')
+        store.new_job(conn, row, 'Slope', 'build', '2026-10-06T10:00:00Z', 'command', False)
+        work.make_shelf(conn, 'rivers')
+    with pytest.raises(sessions.Refusal, match=r'^decks has the work of rivers, 1 open job: first let another chat'):
+        forget(tmp_path, 'decks')
     assert mine.exists() and lead.exists()
 
 

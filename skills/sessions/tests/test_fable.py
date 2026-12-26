@@ -512,6 +512,7 @@ def test_main_loop_table(tmp_path, autonomous, lead, arguments, key, main_loop, 
     autonomous_project(tmp_path, lead, autonomous)
     result, _ = fable.verdict(tmp_path, me(tmp_path), NOW, arguments_of=lambda pid: arguments)
     assert (result['key'], result['mainLoop'], result['cause']) == (key, main_loop, cause)
+    assert result['keyMainLoop'] is True
 
 
 def test_key_session_main_loop_stays_opus(tmp_path):
@@ -521,6 +522,7 @@ def test_key_session_main_loop_stays_opus(tmp_path):
     result, _ = fable.verdict(tmp_path, me(tmp_path), NOW, arguments_of=lambda pid: ['claude.exe'])
     assert (result['key'], result['unattended'], result['verdict'], result['mainLoop']) == (True, True, 'fable', 'opus')
     assert fable.KEY_MAIN_LOOP_ON_FABLE is False
+    assert result['keyMainLoop'] is False  # the mod's main loop then rests its asking
 
 
 def test_board_marks_nothing_while_key_main_loops_stay_off_fable(tmp_path):

@@ -78,9 +78,9 @@ def names(vsix):
 
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == sorted([
-        'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json', 'packed.json',
-        'reopen.js', 'resources/necks-dark.svg', 'viewPlaces.js',
-        'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js', 'sinterLevel.js', 'sinterUpdate.js',
+        'CHANGELOG.md', 'README.md', 'archiveSetting.js', 'asks.js', 'atomic.js', 'board.js', 'boardBeat.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'offers.js', 'olderWindow.js', 'openrequests.js', 'ownfolder.js', 'package.json', 'packed.json',
+        'pythonProgram.js', 'reopen.js', 'resources/necks-dark.svg', 'viewPlaces.js',
+        'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'pressAsk.js', 'route.js', 'seatAsk.js', 'seatBackup.js', 'seatMove.js', 'seatPress.js', 'seen.js', 'sinterLevel.js', 'sinterUpdate.js', 'terminalEnv.js',
         'updateRun.js', *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
 
 
@@ -98,10 +98,10 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     vsix = tmp_path / 'board.vsix'
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
-        '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
-        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/packed.json', 'extension/waiting.js',
-        'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
-        'extension/sinterLevel.js', 'extension/sinterUpdate.js', 'extension/updateRun.js',
+        '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/boardBeat.js', 'extension/extension.js',
+        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/offers.js', 'extension/olderWindow.js', 'extension/openrequests.js', 'extension/ownfolder.js', 'extension/package.json', 'extension/packed.json', 'extension/waiting.js',
+        'extension/archiveSetting.js', 'extension/asks.js', 'extension/atomic.js', 'extension/pythonProgram.js', 'extension/reopen.js', 'extension/pressAsk.js', 'extension/route.js', 'extension/seatAsk.js', 'extension/seatBackup.js', 'extension/seatMove.js', 'extension/seatPress.js', 'extension/seen.js',
+        'extension/sinterLevel.js', 'extension/sinterUpdate.js', 'extension/terminalEnv.js', 'extension/updateRun.js',
         'extension/viewPlaces.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
@@ -460,13 +460,16 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},
         {'command': 'claudeBoard.openGuide'},
         {'command': 'claudeBoard.openInEditor', 'when': '!sinter.boardElsewhere'},
-        {'command': 'sinter.board.move', 'when': '!sinter.boardElsewhere'},
+        *({'command': f'sinter.{command}', 'when': '!sinter.boardElsewhere'} for command in ('seat.move', 'seat.backup', 'board.move')),
         {'command': 'sinter.sessions.move', 'when': enabled},
         {'command': 'sinter.views.reset'}]
     # j528: the board as an editor tab, VS Code's move picker for the board and the chats list, and a reset.
     assert {'command': 'claudeBoard.openInEditor', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
         contributes['menus']['view/title'])
-    for command, title in (('claudeBoard.openInEditor', 'Open Board in Editor Tab'), ('sinter.board.move', 'Move Board\u2026'),
+    assert {'command': 'sinter.seat.move', 'when': 'view == claudeBoard.view'} in contributes['menus']['view/title']
+    for command, title in (('claudeBoard.openInEditor', 'Open Board in Editor Tab'),
+                           ('sinter.seat.move', "Move the Coordinator's Seat\u2026"), ('sinter.seat.backup', 'Pick the Backup Coordinator\u2026'),
+                           ('sinter.board.move', 'Move Board\u2026'),
                            ('sinter.sessions.move', 'Move Chats and Roles\u2026'),
                            ('sinter.views.reset', 'Reset Sinter View Places')):
         entry = next(each for each in contributes['commands'] if each['command'] == command)
@@ -713,3 +716,12 @@ def test_a_failed_second_swap_puts_the_first_file_back(small, capsys, monkeypatc
     finally:
         os.chmod(small / 'package.json', 0o644)
     assert swaps == ['CHANGELOG.md', 'package.json']
+
+
+def test_asking_what_git_tracks_starts_nothing_the_config_names(small, tmp_path):
+    mark, command = tmp_path / 'started', ['git', '-C', str(tmp_path)]
+    subprocess.run([*command, 'config', 'core.fsmonitor', f"sh -c 'echo x >> {mark.as_posix()}'"], check=True)
+    subprocess.run(['git', '-C', str(tmp_path), 'ls-files'], check=True, capture_output=True)
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    assert install.untracked(small) == [] and not mark.exists()

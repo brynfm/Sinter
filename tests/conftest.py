@@ -8,7 +8,6 @@ Every other module runs as before. This file holds no product name token: the re
 from __future__ import annotations
 
 import contextlib
-import importlib
 import os
 import re
 import shlex
@@ -20,11 +19,12 @@ from pathlib import Path
 
 import pytest
 
-CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_',
-                     'test_rehearsal_seam', 'test_publish_scanner', 'test_publish_repo', 'test_publish_metadata',
+import helpers  # noqa: F401  (puts the repo root on sys.path)
+import shared_console
+
+CONFINED_PREFIXES = ('test_migrate', 'test_old_names', 'test_stub', 'test_rehearsal_seam',
+                     'test_publish_scanner', 'test_publish_repo', 'test_publish_metadata',
                      'test_update', 'test_profile_tier')
-NO_PROCESS_LIST_PREFIXES = ('test_publish_repo', 'test_publish_metadata')  # --config-changed's terminal gate (P5)
-SESSIONS_SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
 REFUSED_PROGRAMS = frozenset({'claude', 'code', 'code-insiders', 'agy', 'antigravity', 'schtasks'})
 SHELLS = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'dash'})  # their arguments are command text
@@ -40,6 +40,9 @@ TOOL_WORDS = re.compile(r'(?<![\w.-])(?:' + '|'.join(sorted(map(re.escape, REFUS
 ROOT_MOVING_NAMES = ('ACCOUNTS', 'AG_STATE', 'BACKUP_MACHINE', 'DESIGN_SYSTEMS_SHIPPED', 'PI_GUARD_CONFIG', 'PI_STATE',
                      'TESTS_DIR')
 FONT_KEY = r'Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+
+
+shared_console.share_console()
 
 
 class RefusedProgram(RuntimeError):
@@ -240,6 +243,24 @@ def confine_roots(request, monkeypatch, tmp_path_factory, font_registry):
         yield roots
 
 
+# A test file that names git's housekeeping or a variable git reads (not who commits, nor where configuration lies).
+READS_GIT_SETTINGS = re.compile(
+    r'maintenance|gc\.auto|auto-gc|\bGIT_(?!CONFIG_GLOBAL|CONFIG_NOSYSTEM|AUTHOR_|COMMITTER_|CEILING_)[A-Z]')
+
+
+@pytest.fixture(scope='module', autouse=True)
+def no_git_housekeeping(request):
+    """git starts itself once more after each commit, fetch and merge to look for housekeeping: none in a small
+    repository. A test file that names those settings or git's variables has git as it is."""
+    with pytest.MonkeyPatch.context() as patch:
+        if not READS_GIT_SETTINGS.search(request.path.read_text(encoding='utf-8-sig')):
+            given = int(os.environ.get('GIT_CONFIG_COUNT') or 0)  # a worker's own settings stay
+            entry = {'COUNT': str(given + 1), f'KEY_{given}': 'maintenance.auto', f'VALUE_{given}': 'false'}
+            for name, value in entry.items():
+                patch.setenv(f'GIT_CONFIG_{name}', value)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def no_harness_session_ids(monkeypatch):
     """The chat running the tests: its harness id never reaches any test (a test that needs one sets it)."""
@@ -256,18 +277,6 @@ def test_turn_folder(monkeypatch, tmp_path_factory):
     monkeypatch.setenv('SINTER_TEST_SLOTS', '1')  # one heavy run at a time, whatever this machine's slots
     for name in ('SINTER_TEST_WORKERS', 'SINTER_TEST_RESERVE_THREADS'):
         monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def no_process_list(request, monkeypatch):
-    """NO_PROCESS_LIST_PREFIXES modules: `sessions_directory._process_rows` reads none (unreadable -> the env test
-    alone), never the machine's process list; a test sets its own rows."""
-    if not request.path.name.startswith(NO_PROCESS_LIST_PREFIXES):
-        return
-    folder = str(SESSIONS_SKILL)  # last on sys.path, as the publish loader puts it: the one module object
-    if folder not in sys.path:
-        sys.path.append(folder)
-    monkeypatch.setattr(importlib.import_module('sessions_directory'), '_process_rows', lambda: None)
 
 
 @pytest.fixture
@@ -291,6 +300,17 @@ def no_defender_probe(monkeypatch):
     """j548: an install plan never starts PowerShell in a test; a test passes its own runner (devmachine seams)."""
     from sinterlib import devmachine
     monkeypatch.setattr(devmachine, 'run_powershell', lambda args: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_codex(monkeypatch):
+    """No test finds or starts this machine's codex: an install's apply would. A test sets its own two."""
+    from sinterlib import codex_mcp
+
+    def refused(argv, **options):
+        raise RefusedProgram(f'codex: {argv}')
+    monkeypatch.setattr(codex_mcp, 'program', lambda: None)
+    monkeypatch.setattr(codex_mcp, 'run_codex', refused)
 
 
 @pytest.fixture(autouse=True)

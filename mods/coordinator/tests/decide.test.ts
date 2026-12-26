@@ -156,6 +156,31 @@ describe('holding a place: cleared, idle, while another waits for one (j78)', ()
   })
 })
 
+describe('hung: a turn with no step for an hour', () => {
+  const quiet = (since: string) => ({ ...session('guns', { isBusy: true, idleMinutes: null }), quietSince: since })
+  const SINCE = '2026-10-13T18:30:00Z'
+
+  test('wakes the coordinator once per silence, and says since when; a busy session without it does not', () => {
+    const out = ticks(board([quiet(SINCE)]), 40)
+    expect(keys(out[0].wake)).toEqual(['hung:guns-0000'])
+    expect(out[0].wake![0].text).toContain('no step since')
+    expect(out.slice(1).some(d => d.wake !== null)).toBe(false)
+    const again = decide(inputs(board([quiet('2026-10-13T19:30:00Z')]), { memory: out[39].memory }))
+    expect(keys(again.wake)).toEqual(['hung:guns-0000'])
+    expect(decide(inputs(board([session('guns', { isBusy: true, idleMinutes: null })]))).wake).toBeNull()
+  })
+
+  test('none while the day is paused', () => {
+    expect(decide(inputs(board([quiet(SINCE)], { pausedUntil: new Date(NOW + 60 * MIN).toISOString() }))).wake).toBeNull()
+  })
+
+  test("the coordinator's own is a notice to the user", () => {
+    const b = board([])
+    const d = decide(inputs({ ...b, coordinator: { ...b.coordinator!, quietSince: SINCE } as typeof b.coordinator }))
+    expect(d.toasts.map(t => t.title)).toEqual(['coordinator may hang'])
+  })
+})
+
 describe('spent: clearance used up with no Done', () => {
   test('wakes once per grant', () => {
     const b = board([session('guns', { idleMinutes: 12, cleared: cleared(0) })])
@@ -993,6 +1018,9 @@ describe('day end', () => {
     const b = board([session('guns', { idleMinutes: 40, status: status({ stuck: 'q?' }) })], { working: 0, started: 2 })
     const out = ticks(b, 10)
     expect(out[8].toasts.map(t => t.text)).toEqual(['2 started, 1 question waiting'])
+    // The board's own number where the data has it, not what this tick raised.
+    const listed = ticks({ ...b, needs: { count: 4, questions: 3, atPc: 1, items: [] } }, 10)
+    expect(listed[8].toasts.map(t => t.text)).toEqual(['2 started, 4 things waiting on you'])
   })
 
   test('autonomous project: the wake says the roll opens tomorrow; attended: the day end text', () => {

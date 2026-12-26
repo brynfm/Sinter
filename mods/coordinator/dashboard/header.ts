@@ -89,7 +89,7 @@ const renderSinterUpdate = (board: Board | null | undefined): void => {
     onclick: () => vscode.postMessage({ type: 'updateSinter' }) }, 'Update Sinter')) : null] : null)
 }
 
-const renderHeader = (board: Board | null, needs: Need[]): void => {
+const renderHeader = (board: Board | null): void => {
   byId('project').textContent = board ? board.projectName : 'Session board'
 
   const roadmap = byId('roadmap')
@@ -136,7 +136,7 @@ const renderHeader = (board: Board | null, needs: Need[]): void => {
   testsEl.title = board && board.tests ? testsTitle(board.tests) : ''
 
   renderGauges(board)
-  renderGraph(board, needs)
+  renderGraph(board)
 }
 
 const trackPercent = (fraction: number): string => `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`
@@ -182,6 +182,14 @@ const totalChoices = (total: number | null, started: number): { label: string; t
       { label: 'unlimited', title: 'No total: the day may start any number of tasks', payload: { total: null } }]
     : [{ label: 'set', title: 'Set a total: what started plus five', payload: step('total', null, 0, started) }]
 
+// The board text's _places_text (sessions_board_text.py), said to the user: `2 of 2 in use, 1 more with you`.
+const placesText = (held: number, limit: number, spoken: number): string => {
+  const over = Math.max(0, held - limit)
+  const withUser = Math.min(over, spoken)
+  return `${held - over} of ${limit}${over ? ' in use' : ''}${withUser ? `, ${withUser} more with you` : ''}`
+    + (over > withUser ? `, ${over - withUser} over the limit` : '')
+}
+
 const renderGauges = (board: Board | null | undefined): void => {
   const rows: HTMLElement[] = []
   const now = Date.now()
@@ -199,7 +207,7 @@ const renderGauges = (board: Board | null | undefined): void => {
     // this row's title (the user, 2026-10-30: never in its text).
     const holders = placeHolders(board)
     rows.push(h('dt', {}, 'Places'), h('dd', { title: holders || null }, h('span.slots', { 'aria-hidden': 'true' }, slots),
-      `${day.working} of ${limit}${note ? ` (${note})` : ''}`,
+      `${placesText(day.working, limit, board.sessions.filter(s => s.place && s.spokenAt && !s.cleared).length)}${note ? ` (${note})` : ''}`,
       controls(control('−', 'Lower the limit', step('atOnce', base, -1)), control('+', 'Raise the limit', step('atOnce', base, 1)),
         control('pace', "Follow the week's pace: places scale with the pace the allowance left can keep until the resets",
           { pace: !pace }, pace))))
@@ -230,7 +238,7 @@ const renderGauges = (board: Board | null | undefined): void => {
   const system = document.getElementById('system') // an older index.html has none
   if (system && systemOpens(accountsNoteShown, note)) system.setAttribute('open', '')
   accountsNoteShown = note
-  if (vscode && pending > 0) rows.push(h('dt', {}), h('dd.warn', {}, 'pending: waiting for the coordinator mod'))
+  if (vscode && pending > 0) rows.push(h('dt', {}), h('dd.warn', {}, pendingText(board)))
   for (const r of recentResults(data && data.mod && data.mod.requests, now))
     rows.push(h('dt', {}), h(`dd${r.ok ? '.muted' : '.warn'}`, {}, r.said))
   const fableLine = gaugeFableText(accounts, board && board.fableGuard, now)
@@ -254,11 +262,13 @@ const WORK_WEEKS: [number, string, string][] = [[5, '5 d', 'Monday to Friday: a 
   [7, '7 d', 'Every day: a seventh of the week a day; even pace over all seven days'],
   [0, 'off', 'No daily budget; even pace over all seven days']]
 // The day's mode, by the work week at the bottom (j104): a pair of switches in the side bar, the word on a page.
-// Remote on (j631): " · remote" after the mode; with no day open the line is "Remote: on" alone.
-const remoteMark = (board: Board | null | undefined): string => board && board.remote ? ' · remote' : ''
+// Remote on (j631): " · remote" after the mode; with no day open the line is "Remote: on" alone. Each says so when remote
+// went on again over a prompt the user had typed: the coordinator can switch it on, and decides while it is.
+const awayAgainText = (board: Board): string => board.awayAgain ? `, away again since ${relayedWhen(board.awayAgain)}` : ''
+const remoteMark = (board: Board | null | undefined): string => board && board.remote ? ` · remote${awayAgainText(board)}` : ''
 const dayModeText = (board: Board | null | undefined, mode: string | undefined): string => {
   const day = board && board.day
-  if (!(day && day.open)) return board && board.remote ? 'Remote: on' : ''
+  if (!(day && day.open)) return board && board.remote ? `Remote: on${awayAgainText(board)}` : ''
   return `Day mode: ${mode === 'auto' ? 'autonomous' : 'manual'}${remoteMark(board)}`
 }
 const renderDayMode = (board: Board | null | undefined): void => {

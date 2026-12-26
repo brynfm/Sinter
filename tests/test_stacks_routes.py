@@ -1,6 +1,7 @@
 """j460: no skill text outside skills/stacks/ and chat/ tells a session to read the stacks INDEX.md or
 stacks/<name>.md directly: the stacks skill's script merges the organisation's entries and hides (spec
 docs/2026-12-11-j460-org-stacks-design.md, Privacy guards)."""
+# testing-select: reads agents/**/*.md, rules/**/*.md, skills/*/skill/**/*.md
 import re
 
 from helpers import ROOT

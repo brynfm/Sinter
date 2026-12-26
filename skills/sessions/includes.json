@@ -1,4 +1,5 @@
 {
+  "toast.ps1": "mods/coordinator/scripts/toast.ps1",
   "hardware/sinter_capacity.py": "mods/sinter-extension/workspace/sinter_capacity.py",
   "hardware/sinter_capacity_read.py": "mods/sinter-extension/workspace/sinter_capacity_read.py",
   "hardware/sinter_capacity_report.py": "mods/sinter-extension/workspace/sinter_capacity_report.py",

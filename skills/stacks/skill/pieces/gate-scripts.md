@@ -16,7 +16,8 @@ description: Test, lint/build and run-check scripts: exit non-zero, print only f
 - Quiet: failures + one summary line naming the log.
 - Minimum test count: a vanished suite fails the gate.
 - Run check proves the app starts: throwaway DB + page loads, or dedicated server + clients.
-- Two tiers: targeted tests while working (what a change can affect), the full suite at key gates. The runner
+- Three tiers: targeted tests once per job (what a change can affect), the main run (top seam tests) at key gates, the
+  full suite before production. The runner
   (`testing.py`, skill `testing`) is the default selector: it maps changed files to tests. (Sinter runner: tiers,
   record/reuse, budget and timing tried in a native desktop app, days not weeks, 2026-10-30.)
 - Record and reuse: a run is recorded against the code's id; the same code, same machine, within the age cap is

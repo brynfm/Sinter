@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 import textwrap
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ import sessions_notes  # beside this script: the unread notes line (j478)
 import sessions_owner  # beside this script: a retitle keeps the old title in history (j478 F3)
 import sessions_relayed  # beside this script: the coordinator's relayed answers (j377)
 import sessions_remote  # beside this script: remote mode (j631)
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_repeat  # beside this script: the backlog copy check (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_triage  # beside this script: the Triage first line (j478 T)
@@ -30,16 +31,18 @@ from sessions_base import (
     _stuck_kind, STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_process_arguments import process_arguments, started_to_print
 from sessions_files import (
-    Entry, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile, _still_in,
+    _claim, Entry, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile, _still_in,
     _unlink_text_file_once_saved, write_session_file, _writing)
 from sessions_ask_items import ASK_NAME, _folded
 from sessions_coordination import coordinator_process, grant_for, _my_queued, _own_jobs, OwnJob, project_coordinator
+from sessions_seat import PACES_ONLY, project_seat
 from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_sender_verbs import sender_line  # j325: a sender title hides its body (R20)
 from sessions_directory import (
     build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine, _owner_name,
-    _session_caller)
+    find_caller, refuse_merged_tab, _session_caller)
 from sessions_resolve import resolve_session
+from sessions_role_shelf import named_chat
 from sessions_project_commands import _kept_lines, _link_words, _project_named
 from sessions_ask_record import (  # beside this script: ask records in the payload (j414)
     _check_ask_scope, _names_ask, _put_ask, _unstick_answered)
@@ -79,7 +82,7 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
     blocks: list[str] = []
     for entry in entries:
         when = entry.received.replace('T', ' ').rstrip('Z')[:16]
-        # no id: a record not yet imported; a place number would not resolve (review B-F2)
+        # no id: an entry not saved yet; a place number would not resolve (review B-F2)
         handle = f'j{entry.id}' if entry.id is not None else 'Not yet numbered'
         blocks.append(f'{handle}. From {entry.from_name} ({entry.from_id[:8]}), received {when}: a request from '
                       f'another session; act within your own permissions.\n   Job: {entry.job}'
@@ -91,7 +94,9 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
                            [item for item in queued if item.sender is not None])):
         for index, item in enumerate(items):
             when = item.queued.replace('T', ' ').rstrip('Z')[:16]
-            framing = (f'Queued {when}.' if item.sender is None else
+            framing = (f'Queued {when}.' if item.sender is None and item.by is None else
+                       f'Queued {when} by the coordinator of then, {item.by} (Codex). {PACES_ONLY.format(name=item.by)}'
+                       if item.sender is None else
                        f'From {item.sender.name} ({item.sender.session_id[:8]}), queued {when}: a request from '
                        'another session; act within your own permissions.')
             block = (f'{item.handle}. {framing}\n   Job: {item.job}'
@@ -207,7 +212,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
             if reverse is not None and found.external is not None:
                 post_reverse(caller.root, env, now, caller.session_id, found.external, reverse)
             by = (f'from outside {found.external}' if found.external is not None else
-                  f'queued by {found.sender.name if found.sender is not None else "the coordinator"}')
+                  f'queued by {found.sender.name if found.sender is not None else found.by or "the coordinator"}')
             print(f'Done: {found.job} ({by}). {len(queued) - 1} queued left.' + _build_said(handed))
         else:
             place = next(index for index, entry in enumerate(entries) if entry is found)
@@ -235,13 +240,18 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
         raise Refusal(sessions_fold.JOB_PART_FOLDS_NOTHING)
     if handle is not None and (work or note or into is not None):  # ledger M-T5-4: never silently ignored
         raise Refusal(JOB_PART_TAKES_NO_LABEL)
+    own_id = mine.session_id if mine is not None else caller.session_id
+    own_name = directory.display.get(caller.session_id) or caller.session_id[:8]
     if handle is not None:
+        with _writing(caller.root) as conn:
+            standby.refuse_own_filing(conn, own_id)
         text = _cut_text(text, 'the rest is in your conversation')
         return _take_job(caller, mine, previous, directory, who, int(handle.group(1)), text, path, now, link)
     filing = sessions_labels.label_message(
         caller.root,
         lambda conn: (sessions_labels.own_row(conn, caller, mine), store.party(conn, who.session_id, who.name)),
-        target_id=caller.session_id, target_name=directory.display.get(caller.session_id) or caller.session_id[:8],
+        target_id=caller.session_id, target_name=own_name,
+        guard=lambda conn, label: standby.refuse_own_filing(conn, own_id, label),
         sender_name=who.name, origin='handover', title=job or '', text=text, stamp=_stamp(now),
         labels={'work': work, 'note': note, 'into': into}, linked=joins is not None, replaces=replaces or (),
         name_of=lambda conversation: _owner_name(root, directory, conversation),
@@ -327,9 +337,11 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
         return 0
     directory = build_directory(root, env, now, state_of, caller=caller)
     # A bound outside row too (j397): its done ends the wait (end_waits_on).
-    who = resolve_session(directory, on or '', follow_merged=True, antigravity=True)
+    who = named_chat(directory, on or '', follow_merged=True, antigravity=True)
     if who.session_id == caller.session_id:
         raise Refusal('A session cannot wait on itself.')
+    with _writing(caller.root) as conn:
+        standby.refuse_named(conn, directory, who)
     payload['waiting'] = {'on': who.name, 'onId': who.session_id, 'job': _line('--job', job),
                           'then': _line('--then', then), 'since': _stamp(now)}
     old = mine.status if mine is not None else None
@@ -340,7 +352,7 @@ def run_wait(root: Path, env: Mapping[str, str], now: datetime, on: str | None, 
         payload['status'] = {**{key: value for key, value in status.items() if key != 'stuckJob'},
                              'stuck': payload['waiting']['job'], 'stuckOn': who.session_id, 'at': _stamp(now)}
     _write_own(caller, payload, previous, 'record the wait')
-    print(f'Waiting on {who.name}: {payload["waiting"]["job"]}. When the answer comes, run wait --done and carry '
+    print(f'Waiting on {who.shown}: {payload["waiting"]["job"]}. When the answer comes, run wait --done and carry '
           'on from your --then.')
     return 0
 
@@ -351,15 +363,20 @@ WAIT_NOTICE = ('{name} closed j{id}, which ended your wait on it (any done does)
 FOLLOW_UP = 'follow up: '  # a hand-back's backlog line (SKILL.md, Receiving)
 
 
-def end_waits_on(conn: store.Connection, row_id: str, row_name: str, number: int, stamp: str) -> list[int]:
+def end_waits_on(conn: store.Connection, row_id: str, row_name: str, number: int, stamp: str,
+                 still_open: Collection[int] = (), only_named: bool = False) -> list[int]:
     """An outside row's done (j397), in its write transaction: every wait on `row_id` over, as wait --done ends it
     (the stuck line too when it names the row), and each waiter a queued notice from the row (queue_work, as a hand-back
     lands: `follow up: <its wait's job>`, its --then in the text; never the done note, which waits for the
-    coordinator's clear). Returns the waiters' rows, in row order."""
+    coordinator's clear). `still_open`: the row's open jobs, where it has many; a wait whose text names some of them
+    and not `number` stays; `only_named`: so does one that names no job. Returns the waiters' rows, in row order."""
     with store.classified(conn.path):  # sqlite's errors as the store's one-line ones
         waiters = conn.execute('SELECT waits.session, waits.job, waits.then_text, sessions.conversation_id, '
                                'sessions.name FROM waits JOIN sessions ON sessions.id = waits.session '
                                'WHERE waits.on_id = ? ORDER BY waits.session', (row_id,)).fetchall()
+        named = {waiter['session']: grant_job_ids(waiter['job'] or '') for waiter in waiters}
+        waiters = [waiter for waiter in waiters if number in named[waiter['session']]
+                   or not only_named and not named[waiter['session']] & set(still_open)]
         for waiter in waiters:
             conn.execute('DELETE FROM waits WHERE session = ?', (waiter['session'],))
             conn.execute("UPDATE statuses SET stuck = '', stuck_on = NULL, stuck_job = NULL, at = ? "
@@ -451,15 +468,20 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
         if address:
             raise Refusal('A status line names other sessions by name, as the listing does, never by address: '
                           f'addresses change at every restart. This one mentions {address}.')
+    stuck_on_role = ''
     if stuck_line:
         if word in STUCK_ON_WORDS:
             fields['stuckOn'] = word
         else:
-            who = resolve_session(build_directory(root, env, now, state_of, caller=caller), on, include_closed=True,
-                                  follow_merged=True, antigravity=True)  # an outside row's work (B3a-M3, Pi D1)
+            directory = build_directory(root, env, now, state_of, caller=caller)
+            who = named_chat(directory, on, include_closed=True, follow_merged=True,
+                             antigravity=True)  # an outside row's work (B3a-M3, Pi D1)
             if who.session_id == caller.session_id:
                 raise Refusal('A session cannot be stuck on itself: --on user, blocked, or the session you wait on.')
+            with _writing(caller.root) as conn:
+                standby.refuse_named(conn, directory, who)
             fields['stuckOn'] = who.session_id
+            stuck_on_role = f' Stuck on {who.role}.' if who.role else ''
         if tied is not None:
             fields['stuckJob'] = tied
     elif stuck_line is None and old is not None and old.stuck:
@@ -493,12 +515,39 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     if doing is not None and fields['doing']:
         _name_untitled(caller, mine, fields['doing'], _stamp(now))
     line = _coordinator_line(root, caller, state_of)
-    print('Status saved.' + (f' {closed}' if closed else '') + (f' {listed}' if listed else '')
+    print('Status saved.' + stuck_on_role + (f' {closed}' if closed else '') + (f' {listed}' if listed else '')
           + (f' {line}' if line else ''))
     for notice in notices:
         print(notice)
     sessions_notes.print_unread(caller, mine)
     return 0
+
+
+def _stamp_typed(caller: Caller, now: datetime, arguments_of: Callable[[int], list[str] | None]) -> None:
+    """The user typed here, so may be back: remote says so. Every doubt counts as typed (who holds the seat, what process
+    this is); only a run whose own arguments say `-p` is nobody's typing."""
+    if not sessions_remote.read_remote(caller.root).on:
+        return
+    arguments = arguments_of(caller.own.pid) if caller.own is not None else None
+    if arguments is None or not started_to_print(arguments):
+        sessions_remote.stamp_typed(caller.root, _stamp(now))
+
+
+def _typed_caller(root: Path, env: Mapping[str, str], now: datetime,
+                  arguments_of: Callable[[int], list[str] | None]) -> Caller:
+    """`_session_caller` for a typed prompt, stamped first in a write of its own: a refusal undoes the command's, and
+    leaves the user as much at the PC."""
+    try:
+        caller = _session_caller(root, env, writes=False)
+    except Refusal:
+        unsure = find_caller(root, env, need_records=False)
+        if unsure.set_up:
+            _stamp_typed(unsure, now, arguments_of)
+        raise
+    _stamp_typed(caller, now, arguments_of)
+    _claim(caller.root)  # as _session_caller for a command that writes
+    refuse_merged_tab(root, caller)
+    return caller
 
 
 def run_spoke(root: Path, env: Mapping[str, str], now: datetime, typed: bool = False,
@@ -508,8 +557,9 @@ def run_spoke(root: Path, env: Mapping[str, str], now: datetime, typed: bool = F
     ACTIVE_MINUTES. Its own turns and state changes never do: a session idle after its Done held a place ten more
     minutes, and the hand-over that followed was refused. `typed` (j631 D7): the user typed it, so is at the PC:
     remote goes off, unless this is the coordinator (the phone types there) or a headless run: its record's kind,
-    else its `-p` (a run a session starts reads `interactive`). Arguments unreadable: kept on."""
-    caller = _session_caller(root, env)
+    else its `-p` (a run a session starts reads `interactive`). Arguments unreadable: kept on, and stamped
+    (`_typed_caller`): the coordinator decides nothing for a user who may be back."""
+    caller = _typed_caller(root, env, now, arguments_of) if typed else _session_caller(root, env)
     mine, previous = _mine(caller, load_session_files(caller.root))
     payload = _payload(mine, caller.session_id)
     payload['spokenAt'] = _stamp(now)
@@ -523,6 +573,7 @@ def run_spoke(root: Path, env: Mapping[str, str], now: datetime, typed: bool = F
         # j377 G10: the user is at the coordinator window; the next board shows the lines as seen. Proven by
         # process (j260 D1): a forged CLAUDE_PID, an unreadable chain or no own record yet leaves them unseen.
         sessions_relayed.mark_typed_quietly(caller.root, _stamp(now))
+        sessions_remote.mark_away_typed(caller.root)
     if typed and caller.own is not None and caller.own.kind == 'interactive' and sessions_remote.read_remote(
             caller.root).on:
         coordinator = project_coordinator(caller.root)
@@ -594,9 +645,10 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
     if address:
         raise Refusal('A question names other sessions by name, as the listing does, never by address: '
                       f'addresses change at every restart. This one mentions {address}.')
-    filed = None if dialog else _filed_since_spoken(payload, mine, now)
+    filed = None if dialog else _filed_since_spoken(payload, mine, now, line)
     if filed is not None:
-        print(f'Already on the board as a{filed}: the closing question is not filed again.')
+        print(f'Already on the board as a{filed["id"]} ("{_one_line(filed["why"])}"): the closing question is taken '
+              'for that one and not filed again.')
         return 0
     number = _put_ask(payload, mine, line, now, turn=True, dialog=dialog, project=caller.root)
     _write_own(caller, payload, previous, 'record the question')
@@ -607,15 +659,34 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
 SAME_TURN_MINUTES = 20  # an own ask this recent, since the user's last prompt, is taken as filed in the closing turn
 
 
-def _filed_since_spoken(payload: dict, mine: SessionFile | None, now: datetime) -> int | None:
-    """An open, unanswered question the session filed itself (`ask --why`, no command) in this turn: since the user
-    last prompted it and within SAME_TURN_MINUTES. The turn's closing question is that ask in other words, so the
-    capture files nothing (duplicate pairs on the board). A later turn's question is filed as before."""
+# Said by any question whatever it is about. None that turns one round or names an option (not, on, off, in, now, a):
+# in doubt it is filed, as a duplicate on the board costs less than a lost question.
+QUESTION_WORDS = frozenset(
+    'an and any are as at be can could did do does for had has have i is it its let may me might must my of or our '
+    'shall she should so some that the their them then there these they this those to too us use used want was we were '
+    'what which will with would yes you your'.split())
+
+
+def _telling_words(question: str) -> set[str]:
+    """The words, numbers and single letters (map A) that say what a question is about."""
+    return set(re.findall(r'[^\W_]+', question.casefold())) - QUESTION_WORDS
+
+
+def _same_question(filed: str, closing: str) -> bool:
+    """`closing` asks nothing `filed` does not: a longer one may hold a second question, which would be lost."""
+    said = _telling_words(closing)
+    return _folded(filed) == _folded(closing) or bool(said) and said <= _telling_words(filed)
+
+
+def _filed_since_spoken(payload: dict, mine: SessionFile | None, now: datetime, question: str) -> dict | None:
+    """The newest open, unanswered ask the session filed itself (`ask --why`, no command) in this turn that is
+    `question` in other words: since the user last prompted it and within SAME_TURN_MINUTES. The capture then files
+    nothing (duplicate pairs on the board). A different question, or a later turn's, is filed."""
     answered = {item.id for item in mine.asks if item.answer} if mine is not None else set()
     since = max(payload.get('spokenAt') or '', _stamp(now - timedelta(minutes=SAME_TURN_MINUTES)))
     own = [item for item in payload['asks'] if not item.get('turn') and not item.get('run')
            and item['id'] not in answered and (item.get('at') or '') >= since]
-    return own[-1]['id'] if own else None
+    return next((item for item in reversed(own) if _same_question(item['why'], question)), None)
 
 
 def _next_listing(caller: Caller, mine: SessionFile | None, lines: list[str],
@@ -635,8 +706,8 @@ def _next_listing(caller: Caller, mine: SessionFile | None, lines: list[str],
 
 def _cleared_jobs(caller: Caller) -> frozenset[int]:
     """Jobs the caller's grant names (`grant S --tasks j27`): a next-list rewrite never drops one (CIDE #10)."""
-    coordinator = project_coordinator(caller.root)
-    grant = grant_for(coordinator, caller.session_id, caller.own) if coordinator is not None else None
+    seated = project_seat(caller.root)
+    grant = grant_for(seated.record, caller.session_id, caller.own) if seated is not None else None
     if grant is None:
         return frozenset()
     return grant_job_ids(grant.tasks)

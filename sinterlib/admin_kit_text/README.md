@@ -16,7 +16,7 @@ The requester or your IT places the mods in an admin-only folder on the machine.
 
 Do not create `strictKnownMarketplaces` for this: a new allowlist blocks every other marketplace, including the official one. Leave `prependPlugins` unset. That key replaces the built-in guard `cc-plugin-sec-default`, which should stay on.
 
-Sinter asks for no sandbox exception: no excluded command, no domain, no write path. Please keep `~/.claude` out of `filesystem.allowWrite`.
+Sinter asks you for no sandbox exception: no excluded command, no domain, no write path. Its install adds one write path in the user's own settings, a cache folder for tools such as uv and pip ([POLICY-EFFECTS.md](POLICY-EFFECTS.md), "Sandbox"). Please keep `~/.claude` out of `filesystem.allowWrite`.
 
 Console settings reach every member of the organization, and they hold one `path`, so they suit one system only. The documentation does not say what a member sees on a machine without the folder. To limit this to some machines, or to serve several systems, set `managedSourcesBehavior` to `merge` in the console and let each machine's managed settings file add the two keys. Merging lets lower sources add policy, so use it only where those files are admin-only.
 
@@ -71,7 +71,7 @@ Sessions read the folder through the stacks script. Under a block on reads outsi
 
 What to expect:
 
-- Entries are advice with the same standing as a project's CLAUDE.md. A session does not run a command written in one without the user's yes.
+- Entries are advice with the same standing as the project's guide (CLAUDE.md or AGENTS.md). A session does not run a command written in one without the user's yes.
 - `hide` in `org.json` is a deny list: a stack that a later Sinter update ships is offered until you add its name. Hiding stops a session proposing an entry; Sinter's own skills still read the entries they depend on.
 - A mistake in the folder never stops sessions. The listing shows Sinter's entries and a warning line.
 - Run `python3 ~/.claude/skills/stacks/stacks.py check <folder>` (`python` on Windows) to see every problem, from any machine with Sinter, or from your repository's CI with a Sinter clone. It exits 1 when it finds any. Lines starting `warning:`, such as a Sinter stack that links an entry you hide, are advice and do not fail it.

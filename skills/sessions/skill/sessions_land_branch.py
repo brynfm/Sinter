@@ -13,6 +13,7 @@ import shutil
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,16 +22,22 @@ import sessions_room
 import sessions_store as store
 from sessions_external import valid_name
 from sessions_files import _reading
+from sessions_land_escape import escape_note
+from sessions_land_hooks import tree_folders
+from sessions_land_ignored import FAST_FORWARD, nothing_in_the_way
+from sessions_land_new_tests import new_tests_checked
 from sessions_land_run import (Prepared, Runner, Wording, _dirty, _git_line, _listed_at, _messages_checked, _rebase,
-                               _tested, _tip, land_power, read_names, run_tests)
+                               _tested, _tip, land_power, read_names, run_tests, runner_path)
 from sessions_land_state import (NL, LandError, _discard, _retried, _text, common_dir, land_lock, read_record, run_git,
-                                 write_whole)
+                                 own_tree, write_whole)
 from sessions_land_tests import TESTS_OFF_TEXT, landing_tests_on, tests_shown
 from sessions_outside import PI_BRANCH
+from sessions_own_folder import LINKED, is_linked
 from sessions_outside_rows import PI_HARNESS
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB  # join's tree's values (sessions_pi_session)
 from sessions_pi_land import HEX_COMMIT, NO_AUTOSTASH, PROTECTED_BRANCH, _changed, _name, protected_paths
 from sessions_store import sanitize
+from sessions_worktrees_remove import LINK_STAYS, delete_folder, remove_worktree
 
 RECORD_FOLDER = 'sinter-land'  # under the git common dir: every worktree of the repo sees one record per Pi role
 RECORD_FILE = '{kind}-{role}.json'
@@ -65,13 +72,11 @@ MAIN_CHANGED = 'Main tree changed while the tests ran (git status): land again o
 MERGE_MOVED = 'Main moved during the merge to {head}, its tree changed or git said merged: stop for the owner. ' + CLEAR
 MERGE_REFUSED = '{branch}: merge into {target} refused: {why}'
 MERGE_LEFT = 'Main tree left changed by a failed merge: stop for the owner.'
-TREE_LEFT = ('Landing tree {tree} from an earlier run could not be removed: git worktree remove --force {tree}, then '
-             'land again.')
+TREE_LEFT = 'Landing tree {tree} from an earlier run could not be removed: {why}. Once it is gone, land again.'
 # sessions_room.check_room's refusal ends so; two causes (N-M3): the disk short of free space, or LFS files too large
 ROOM_FIX = ('nothing landed. Either free disk space, then land again, or, with LFS files too large for this disk (or '
             'over the cap), land from a machine with room or split the change.')
-TREE_KEPT = ('Landing tree {tree} could not be removed after this landing: the next landing removes it (else git '
-             'worktree remove --force {tree}).')
+TREE_KEPT = 'Landing tree {tree} could not be removed after this landing: {why}. The next landing tries again.'
 LANDED = '{branch}: landed {commit} on {target} as {base}..{head}; tests: {tests}'
 REBASE_AGAIN = 'rebase {branch} onto {target} in its own tree and land again.'  # dev change 1: no builder to resume
 TREE_CHANGED = 'the landing tree changed while its tests ran (a commit, or a file they left): stop for the owner.'
@@ -94,14 +99,21 @@ class BranchRecord:
     allowed: list[dict[str, Any]] | None = None  # {sha, ok, paths}: protected paths a worktree branch was let land
 
 
+def _land_folder(common: Path) -> Path:
+    folder = common / RECORD_FOLDER
+    if is_linked(folder):
+        raise LandError(2, LINKED.format(path=folder.as_posix()))
+    return folder
+
+
 def branch_record_path(common: Path, role: str, kind: str = 'pi') -> Path:
     """The branch's landing record: {`landed`: [sha], `pending`: {sha, head, base, at} | null[, `allowed`]}. kind:
     'pi' (role = the Pi role) or 'wt' (role = the worktree branch's name)."""
-    return common / RECORD_FOLDER / RECORD_FILE.format(kind=kind, role=role)
+    return _land_folder(common) / RECORD_FILE.format(kind=kind, role=role)
 
 
 def landing_tree_path(common: Path, role: str, kind: str = 'pi') -> Path:
-    return common / RECORD_FOLDER / TREE_FOLDER.format(kind=kind, role=role)
+    return _land_folder(common) / TREE_FOLDER.format(kind=kind, role=role)
 
 
 def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], now: datetime, protected_ok: bool,
@@ -123,7 +135,7 @@ def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], no
         if batch is not None:
             raise LandError(1, BATCH_OPEN.format(number=batch.number, plan=batch.plan))
         for each in ('pi', 'wt'):
-            for stray in (common / RECORD_FOLDER).glob(RECORD_FILE.format(kind=each, role='*') + '.*.tmp'):
+            for stray in _land_folder(common).glob(RECORD_FILE.format(kind=each, role='*') + '.*.tmp'):
                 _discard(stray)  # a killed writer's (ruling 1): every writer runs under this lock
         record, existed = read_branch_record(common, role, kind)
         target, head = _main_at(main)
@@ -178,33 +190,38 @@ def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit
     wording = _wording(branch, target)
     notes = _messages_checked(main, branch, f'{since or head}..{commit}', names, wording)
     tree = landing_tree_path(common, role, kind)
-    if not _drop_tree(main, tree):  # a killed run's (ruling 8)
-        raise LandError(2, TREE_LEFT.format(tree=tree))
+    if why := _drop_tree(main, tree):  # a killed run's (ruling 8)
+        raise LandError(2, TREE_LEFT.format(tree=tree, why=why))
     before = _dirty(main)  # ruling 5, as land_lane's snapshot: compared again after the tests (review M8)
     _add_tree(main, tree, commit)
 
     def in_tree() -> list[str]:
-        _rebase(tree, Path(_git_line(tree, 'rev-parse', '--absolute-git-dir')), branch, None, commit, head, names,
-                since, wording)
-        tip = _git_line(tree, 'rev-parse', '--verify', 'HEAD')
+        own = own_tree(main, tree, branch)
+        _rebase(own, Path(_git_line(own, 'rev-parse', '--absolute-git-dir')), branch, None, commit, head, names, since,
+                wording)
+        tip = _git_line(own, 'rev-parse', '--verify', 'HEAD')
         if tip == head:
             raise LandError(1, NOTHING_LEFT.format(commit=commit, head=head, target=target))
         landing = _protected_checked(main, branch, commit, (head, tip), protected_ok)  # I1: rebase follows renames
         paths = sorted({*touched, *landing})
-        allowed = None
+        counted = new_tests_checked(own, head, tip, branch, runner_path(env), env)  # before the OK: the way out is a
+        allowed = None  # new sha, and an OK names one sha
         if kind == 'wt' and paths:
-            allowed = {'sha': commit, 'ok': worktree.checked_ok(main, env, ok, branch, commit), 'paths': paths}
-        prepared = Prepared(head, commit, tip, tree.resolve(), notes)
+            by, paths = worktree.checked_ok(main, env, ok, branch, commit, paths, (head, tip), now)
+            allowed = {'sha': commit, 'ok': by, 'paths': paths}
+        nothing_in_the_way(main, tip, f'{branch}: merge into {target}')  # here too: a refusal costs no test run
+        prepared = Prepared(head, commit, tip, tree.resolve(), notes, main)
         tests = TESTS_OFF_TEXT  # off: TREE_CHANGED's checks skipped with the run
         if on:
-            output = common / RECORD_FOLDER / OUTPUT.format(kind=kind, role=role)
+            output = _land_folder(common) / OUTPUT.format(kind=kind, role=role)
             tests = tests_shown(_tested(output, branch, None, prepared, env, runner, wording), choice, reason)
         moved = _main_at(main)
         if moved != at:
             raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))
         if _dirty(main) != before:  # read before the pending write: its failure leaves no record (review M3)
             raise LandError(1, MAIN_CHANGED)
-        land_power(main, env)  # spec D7: again before the pending write; a seat moved during the tests refuses
+        land_power(main, env, branch)  # spec D7: again before the pending write; a seat moved during the tests refuses
+        nothing_in_the_way(main, tip, f'{branch}: merge into {target}')
         pending = record.pending = Pending(commit, tip, head, now.isoformat(timespec='seconds'))
         if allowed is not None:
             record.allowed = [*(record.allowed or []), allowed]
@@ -213,7 +230,7 @@ def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit
         landed = LANDED.format(branch=branch, commit=commit, target=target, base=head, head=tip, tests=tests)
         if allowed is not None:
             landed += f'; protected paths under {allowed["ok"]}: {", ".join(sanitize(item) for item in paths)}'
-        return [*notes, landed if line is None else line]
+        return [*notes, *counted, landed if line is None else line, *escape_note(main, head, tip)]
     return _tree_removed_after(main, tree, in_tree)
 
 
@@ -236,11 +253,10 @@ def _tree_removed_after(main: Path, tree: Path, landing: Callable[[], list[str]]
 
 def _kept(main: Path, tree: Path) -> str | None:
     try:
-        if _drop_tree(main, tree):
-            return None
-    except LandError:  # git worktree list failed
-        pass
-    return TREE_KEPT.format(tree=tree)
+        why = _drop_tree(main, tree)
+    except LandError as error:  # git worktree list failed
+        why = str(error)
+    return TREE_KEPT.format(tree=tree, why=why) if why else None
 
 
 def _merged(main: Path, common: Path, who: tuple[str, str, str, str], record: BranchRecord, pending: Pending,
@@ -251,7 +267,7 @@ def _merged(main: Path, common: Path, who: tuple[str, str, str, str], record: Br
     (review M4: no stuck pending); else -> pending kept, stop for the owner."""
     kind, role, branch, target = who
     path = branch_record_path(common, role, kind)
-    merged = run_git(main, *NO_AUTOSTASH, 'merge', '--ff-only', pending.head, mutating=True)
+    merged = run_git(main, *NO_AUTOSTASH, *FAST_FORWARD, pending.head, mutating=True)
     head = _git_line(main, 'rev-parse', '--verify', 'HEAD')
     if head == pending.head or _is_ancestor(main, pending.head, head):
         record.landed = _pruned(main, branch, [*record.landed, pending.sha])
@@ -271,7 +287,7 @@ def _merged(main: Path, common: Path, who: tuple[str, str, str, str], record: Br
         raise LandError(1, MAIN_MOVED.format(head=pending.base, now=head))
     if after != before:
         raise LandError(2, NL.join([MERGE_LEFT, *after]))
-    why = _text(merged.stderr) or 'no reason given'
+    why = ' '.join(sanitize(_text(merged.stderr)).split()) or 'no reason given'
     raise LandError(1, MERGE_REFUSED.format(branch=branch, target=target, why=why))
 
 
@@ -325,7 +341,8 @@ def _protected_checked(main: Path, branch: str, commit: str, span: tuple[str, st
     """Dev note 2: the protected paths `span` (base, tip) changes refused unless --protected-ok. Run twice: on the
     branch side before any tree (cheap early refusal), then on the landed range after the rebase (main's rename of a
     file the branch edits moves the edit into the new path)."""
-    touched = protected_paths((_name(changed) for changed in _changed(main, *span)), PROTECTED_BRANCH)
+    touched = protected_paths((_name(changed) for changed in _changed(main, *span)),
+                              (*PROTECTED_BRANCH, *tree_folders(main)))
     if touched and not protected_ok:
         raise LandError(1, NL.join([PROTECTED.format(branch=branch, commit=commit), *('  ' + sanitize(item)
                                                                                      for item in touched)]))
@@ -360,9 +377,21 @@ def _is_ancestor(main: Path, older: str, newer: str) -> bool:
     return run_git(main, 'merge-base', '--is-ancestor', older, newer).returncode == 0
 
 
-def landed_through(main: Path, landed: list[str], commit: str) -> bool:
-    """The land rule: `commit` is landed, or an ancestor of a landed sha (the ALREADY check)."""
-    return commit in landed or any(_is_ancestor(main, commit, done) for done in landed)
+def _surely_ancestor(main: Path, older: str, newer: str) -> bool:
+    """_is_ancestor, but a git failure raises LandError; `newer` gone from the repository stays a no."""
+    code = run_git(main, 'merge-base', '--is-ancestor', older, newer).returncode
+    if code in (0, 1):
+        return code == 0
+    if run_git(main, 'cat-file', '-e', newer).returncode == 1:  # git's own code for no such object
+        return False
+    raise LandError(2, f'git merge-base failed (exit {code}) in {main}.')
+
+
+def landed_through(main: Path, landed: list[str], commit: str, strict: bool = False) -> bool:
+    """The land rule: `commit` is landed, or an ancestor of a landed sha (the ALREADY check). `strict`: a git failure
+    raises LandError, never a no."""
+    judge = _surely_ancestor if strict else _is_ancestor
+    return commit in landed or any(judge(main, commit, done) for done in landed)
 
 
 def _last_landed(main: Path, landed: list[str], commit: str) -> str | None:
@@ -413,14 +442,16 @@ def _add_tree(main: Path, tree: Path, commit: str) -> None:
         raise LandError(2, f'git worktree add {tree} failed: {_text(added.stderr)}')
 
 
-def _drop_tree(main: Path, tree: Path) -> bool:
+def _drop_tree(main: Path, tree: Path) -> str:
     """The landing tree gone, its folder and git's entry (its folder gone too: remove --force twice drops the entry);
-    True when neither is left. Never `worktree prune`: other trees' entries stay as they are."""
+    '' when neither is left, else why. Never `worktree prune`: other trees' entries stay as they are."""
     if _listed_at(main, tree) is not None:
-        run_git(main, 'worktree', 'remove', '--force', '--force', str(tree), mutating=True)
-    if tree.exists():
-        shutil.rmtree(tree, ignore_errors=True)
-    return not tree.exists() and _listed_at(main, tree) is None
+        removed = remove_worktree(partial(run_git, main, mutating=True), tree, '--force', '--force')
+        if removed.returncode == LINK_STAYS:
+            return removed.stderr
+    if tree.exists() and (why := delete_folder(tree)):
+        return why
+    return '' if _listed_at(main, tree) is None else "git's entry for it stays, its folder gone: sessions.py worktrees --remove it"
 
 
 def read_branch_record(common: Path, role: str, kind: str = 'pi') -> tuple[BranchRecord, bool]:

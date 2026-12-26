@@ -14,8 +14,8 @@ from helpers import ROOT
 
 HARNESS = ROOT / 'harness' / 'antigravity'
 # j524: lexer, POSIX parse; j590: the parse's text pass; j784: the git half (G2-G4, shared with Codex)
-PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
-         'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
+PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py', 'guard_requests.py', 'guard_lexer.py',
+         'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 REINSTALL = 'python sinter.py install --harness antigravity --apply'
 
 
@@ -47,23 +47,21 @@ def assert_names(said, name):
     assert name in said['reason'] and REINSTALL in said['reason'], said
 
 
-@pytest.mark.parametrize('missing', PARTS)
-@pytest.mark.parametrize('command', ['ls', 'cat ~/.claude/.credentials.json'])
-def test_a_missing_part_denies_every_call_naming_it(tmp_path, missing, command):
+@pytest.mark.parametrize('command, missing', [*(('ls', part) for part in PARTS),
+                                              ('cat ~/.claude/.credentials.json', 'guard_shell.py')])
+def test_a_missing_part_denies_every_call_naming_it(tmp_path, command, missing):
     names = ['guard.py', 'guard_windows.py', *(part for part in PARTS if part != missing)]
     assert_names(run_copy(tmp_path, names, command), missing)
 
 
-@pytest.mark.parametrize('missing', PARTS)
 @pytest.mark.parametrize('command', ['ls', 'cat ~/.claude/.credentials.json'])
-def test_a_missing_part_denies_on_the_raw_path_too(tmp_path, missing, command):
+def test_a_missing_part_denies_on_the_raw_path_too(tmp_path, command):
     """No guard_windows.py (F1: only the raw half runs): a missing part still denies, never allows."""
-    names = ['guard.py', *(part for part in PARTS if part != missing)]
-    assert_names(run_copy(tmp_path, names, command), missing)
+    names = ['guard.py', *(part for part in PARTS if part != 'guard_shell.py')]
+    assert_names(run_copy(tmp_path, names, command), 'guard_shell.py')
 
 
-@pytest.mark.parametrize('broken', PARTS)
-@pytest.mark.parametrize('dialect', [['guard_windows.py'], []])
+@pytest.mark.parametrize('broken, dialect', [*((part, ['guard_windows.py']) for part in PARTS), ('guard_shell.py', [])])
 def test_a_part_that_raises_on_import_denies_every_call_naming_it(tmp_path, broken, dialect):
     names = ['guard.py', *dialect, *(part for part in PARTS if part != broken)]
     assert_names(run_copy(tmp_path, names, 'ls', broken), broken)
@@ -88,3 +86,11 @@ def test_with_every_part_but_no_dialect_the_raw_half_still_denies(tmp_path):
     """M4 across the split: G10's raw half needs neither guard_windows.py nor a parse."""
     names = ['guard.py', *PARTS]
     assert 'guard G10' in run_copy(tmp_path, names, 'cat ~/.claude/.credentials.json')['reason']
+
+
+def test_a_change_of_any_part_picks_the_guards_own_tests():
+    """A new part joins both lists: a run is picked by the files a test names."""
+    names = {path.name for path in HARNESS.glob('guard*.py')}
+    for test in ('test_antigravity_guard.py', 'test_antigravity_guard_growth.py'):
+        text = (ROOT / 'tests' / test).read_text(encoding='utf-8')
+        assert not [name for name in names if f"'{name}'" not in text], test

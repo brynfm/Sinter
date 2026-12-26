@@ -2,11 +2,13 @@
 costs its whole context to wake. Its last request is read from its transcript's tail; the listing and the board say
 `cold`."""
 import json
+import os
 from datetime import timedelta
 
 import pytest
 
 import sessions
+import sessions_transcript
 from helpers import (seen_all, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory, jsonl,
                      listing, me, message, model_request, put_file, title, wait_on, write_record, write_transcript)
 from sessions import State
@@ -140,19 +142,21 @@ def test_only_the_newest_responses_rows_count_and_a_row_with_no_id_stands_alone(
     assert sessions.read_last_request(tail_of(tmp_path, block(ago(62), ''), empty)) == (ago(55), 120_000)
 
 
-def test_only_the_last_256_kb_are_read_and_a_line_cut_by_the_tail_is_ignored(tmp_path):
+def test_a_request_behind_a_huge_tool_result_is_found_and_none_within_reach_is_said(tmp_path, monkeypatch):
     old = model_request(ago(300), 90_000)
     filler = {'type': 'user', 'message': {'role': 'user', 'content': 'x' * 1000}}
     path = tail_of(tmp_path, old, *[filler] * 300)  # ~300 KB after the request
     assert path.stat().st_size > sessions.TRANSCRIPT_TAIL
-    with pytest.raises(sessions.RequestNotInTail):  # not "none": a request may lie further back
-        sessions.read_last_request(path)
+    assert sessions.read_last_request(path) == (ago(300), 90_000)
     near = tail_of(tmp_path, old, *[filler] * 200)
     assert sessions.read_last_request(near) == (ago(300), 90_000)
     cut = model_request(ago(30), 90_000)
     cut['message']['content'] = [{'type': 'text', 'text': 'y' * 300_000}]  # a request line longer than the tail
-    with pytest.raises(sessions.RequestNotInTail):
-        sessions.read_last_request(tail_of(tmp_path, cut, filler))
+    assert sessions.read_last_request(tail_of(tmp_path, old, cut, filler)) == (ago(30), 90_000)  # never the older one
+    monkeypatch.setattr(sessions_transcript, 'TRANSCRIPT_REACH', (1000, 200_000))
+    for rows in ((old, *[filler] * 300), (cut, filler)):
+        with pytest.raises(sessions.RequestNotInTail):  # not "none": a request may lie further back
+            sessions.read_last_request(tail_of(tmp_path, *rows))
 
 
 # -- warm or cold ------------------------------------------------------------------------------------------------
@@ -226,8 +230,9 @@ def test_an_unreadable_transcript_falls_back_to_the_records_last_state_change(tm
     assert sessions.session_warmth(record(status='busy'), unreadable, NOW) == warm(False, 120, None)
 
 
-def test_a_long_tail_without_a_request_falls_back_too_for_the_last_request_lies_further_back(tmp_path):
+def test_a_long_tail_without_a_request_falls_back_too_for_the_last_request_lies_further_back(tmp_path, monkeypatch):
     # A huge tool result after the last request: a tail with no request is no new conversation (review M3).
+    monkeypatch.setattr(sessions_transcript, 'TRANSCRIPT_REACH', (sessions.TRANSCRIPT_TAIL,))
     filler = {'type': 'user', 'message': {'role': 'user', 'content': 'x' * 1000}}
     long = tail_of(tmp_path, model_request(ago(300), 90_000), *[filler] * 300)
     assert long.stat().st_size > sessions.TRANSCRIPT_TAIL
@@ -347,6 +352,34 @@ def test_the_json_board_gives_each_session_its_warm_until_and_context(tmp_path):
     assert rows['terrain']['warmUntil'] is None
     assert {name: row['context'] for name, row in rows.items()} == {'guns': 150_000, 'ships': 150_000,
                                                                      'terrain': 150_000}
+
+
+def test_a_turn_with_no_step_for_an_hour_says_since_when_unless_an_agent_works(tmp_path):
+    three_sessions(tmp_path)
+
+    def terrain(turn_began, asked=None):
+        write_record(tmp_path, 102, SID_C, status='busy', statusUpdatedAt=NOW_MS - turn_began * 60_000)
+        if asked is not None:
+            write_transcript(tmp_path, SID_C, jsonl(title(SID_C, 'terrain'), model_request(ago(asked), 150_000, SID_C)))
+        rows = board_for(tmp_path, as_json=True)['sessions']
+        assert not any('quietSince' in row for row in rows if row['name'] != 'terrain')  # idle: never
+        return next(row for row in rows if row['name'] == 'terrain').get('quietSince')
+    assert terrain(turn_began=2, asked=300) is None  # it began just now, after a long rest
+    assert terrain(turn_began=300, asked=59) is None
+    assert terrain(turn_began=300, asked=61) == sessions._stamp(ago(61))
+    assert terrain(turn_began=90, asked=300) == sessions._stamp(ago(90))  # its first answer never came
+    assert 'terrain (busy, no step for 1 h, 150k context' in board_for(tmp_path, sid=SID_B, pid=101)
+    # no request to be found, in a new conversation or behind a large result: the transcript's last write stands for it
+    for large in (b'', b'{"x": "' + b'y' * 300_000 + b'"}\n'):
+        path = write_transcript(tmp_path, SID_C, jsonl(title(SID_C, 'terrain')) + large)
+        for wrote, said in ((59, None), (61, sessions._stamp(ago(61)))):
+            os.utime(path, (ago(wrote).timestamp(),) * 2)
+            assert terrain(turn_began=300) == said
+    # an agent of its own at work, then its end an hour ago
+    for running, counted, said in ((1, 70, None), (0, 59, None), (0, 61, sessions._stamp(ago(61)))):
+        assert sessions.run_agents(tmp_path, me(tmp_path, sid=SID_C, pid=102), ago(counted), running) == 0
+        assert terrain(turn_began=300) == said
+        assert ('no step' in board_for(tmp_path, sid=SID_B, pid=101)) == (said is not None)
 
 
 def test_the_json_board_gives_none_for_a_session_with_no_known_request(tmp_path):

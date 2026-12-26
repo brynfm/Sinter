@@ -176,7 +176,7 @@ def test_git_failure_raises_scan_failed(repo, monkeypatch):
         raise FileNotFoundError('git')
 
     for fake in (failed, missing):
-        monkeypatch.setattr(privacy_config.subprocess, 'run', fake)
+        monkeypatch.setattr(subprocess, 'run', fake)
         with pytest.raises(privacy_scan.ScanFailed):
             privacy_config.real_identity(repo)
         with pytest.raises(privacy_scan.ScanFailed):

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import pytest
 
 import harness_table
+import git_start
 import role_facts as facts
 import role_fence
 import role_identity as identity
@@ -17,7 +18,7 @@ import sessions_role as role
 import sessions_role_seat as seat_mod
 import sessions_role_store as roles
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, coordinated, project
+from helpers import NOW, SID_A, SID_B, coordinated, git, move_seat, project, trap, write_record
 from sessions_base import Refusal
 from sessions_files import _reading, _writing
 from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, move, run, seat
@@ -36,6 +37,8 @@ STATUS = {'last_full': {'time': '2026-12-14T09:00:00Z', 'head': 'd' * 40, 'who':
 ANSWERS = {'for-each-ref': (0, REFS), 'unpushed': (0, 'second\nfirst\n'),
            'diff': (0, 'CLAUDE.md\nsrc/app.py\nhooks/x.py\n'), 'jobs': (0, 'j12: fix\n\nalso j7 and j12\n'),
            'status': (0, ' M a.py\n?? b.txt\n'), 'tests': (0, json.dumps(STATUS))}
+
+REAL_RUN = facts._run  # before `runner` stands in for it
 
 
 def kind(argv):
@@ -141,46 +144,19 @@ def test_release_writes_note_vacates_seat(folder, tmp_path, capsys):
     assert lines == [f'you no longer hold coordinator since {role._stamp(NOW)} (revision 2)']
 
 
-def test_release_to_member_reserves(folder, tmp_path):
+def test_release_to_a_chat_offers_the_seat_and_keeps_it(folder, tmp_path, runner, capsys):
+    """Faults: the seat is emptied or reserved by an offer; a target that cannot be told is offered it."""
     bound(folder)
-    assert release(tmp_path, '--to', '2') == 0
-    assert (holder(folder).holder, holder(folder).reserved_for) == (None, '2')
-    assert log_details(folder)[-1] == ('release', '1', {'from': '1', 'to': None, 'reservedFor': '2'})
-    assert run(tmp_path, 'claim', 'coordinator', '--because', 'x', sid=SID_A) == 1  # reserved for another
-    assert run(tmp_path, 'claim', 'coordinator', '--because', 'x', sid=SID_B) == 0
-    assert holder(folder).holder == '2'
-
-
-def test_release_to_codex_member_reserves_owner_completes(folder, tmp_path, monkeypatch, capsys):
-    """A Codex chat cannot claim: the release names the owner's takeover, which completes it."""
-    bound(folder, members=((1, 'claude'), (CODEX, 'codex')))
-    assert release(tmp_path, '--to', CODEX) == 0
-    assert f'role claim coordinator --takeover --to {CODEX}' in capsys.readouterr().out
-    assert (holder(folder).holder, holder(folder).reserved_for) == (None, CODEX)
-    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
-    monkeypatch.setattr(identity, 'open_console', lambda: Console())
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', CODEX, sid=None) == 0
-    token = capsys.readouterr().out.strip().splitlines()[-2]  # the token, then j637's TOKEN_LINE
-    assert holder(folder).holder == CODEX and holder(folder).fence_hash == role.fence_hash(token)
-
-
-def test_release_to_a_non_member_refused(folder, tmp_path, runner, capsys):
-    bound(folder)
-    assert release(tmp_path, '--to', '9') == 1
-    assert capsys.readouterr().out.strip() == seat_mod.NOT_TARGET.format(member='9', role='coordinator')
-    assert holder(folder).holder == '1' and notes(folder) == [] and runner.calls == []
-
-
-def test_release_to_a_member_out_of_the_harness_table_refused(folder, tmp_path, monkeypatch, runner):
-    """T2-R1-o3: an unknown harness is no seat target; one line, nothing written, no facts read."""
-    bound(folder, members=((1, 'claude'), ('gemini-1', 'gemini')))
     before = holder(folder)
-    with pytest.raises(Refusal) as refused:
-        release(tmp_path, '--to', 'gemini-1')
-    assert str(refused.value) == role.UNKNOWN_HARNESS.format(name='gemini', names=', '.join(harness_table.names()))
-    assert '\n' not in str(refused.value)
-    assert holder(folder) == before and notes(folder) == [] and runner.calls == []
-    assert log_details(folder)[-1] == ('release refused', '1', {'refusal': str(refused.value), 'how': 'env'})  # T7-M1
+    for given in ('9', 'gemini-1', CODEX, ''):
+        assert release(tmp_path, '--to', given) == 1
+    assert log_details(folder) == [] and runner.calls == []
+    assert release(tmp_path, '--to', '2') == 0
+    assert holder(folder) == before and notes(folder) == []
+    action, member, detail = log_details(folder)[-1]
+    assert (action, member, detail['to'], detail['by']) == ('offer', '1', '2', 'session')
+    assert run(tmp_path, 'claim', 'coordinator', sid=SID_B) == 0
+    assert (holder(folder).holder, holder(folder).revision) == ('2', 2) and notes(folder) == [(2, '1', '')]
 
 
 def test_non_holder_release_refused(folder, tmp_path, runner, capsys):
@@ -195,13 +171,13 @@ def test_non_holder_release_refused(folder, tmp_path, runner, capsys):
 def test_release_and_the_power_rule_share_one_holder_proof(folder, tmp_path, monkeypatch, capsys):
     """F2-M4: a change to role_fence.holder_proof reaches both: with no proof the real holder is refused by each."""
     bound(folder)
-    monkeypatch.setattr(role_fence, 'holder_proof', lambda caller, fence, holder, stored: False)
+    monkeypatch.setattr(role_fence, 'holder_proof', lambda caller, holder: False)
     assert release(tmp_path, '--text', 'x', '--to', '2') == 1
     assert capsys.readouterr().out.strip() == refused_by_holder()
     assert run(tmp_path, 'check', 'push') == 1
     assert capsys.readouterr().out.strip() == refused_by_holder()
     assert holder(folder).holder == '1'
-    monkeypatch.setattr(role_fence, 'holder_proof', lambda caller, fence, holder, stored: True)
+    monkeypatch.setattr(role_fence, 'holder_proof', lambda caller, holder: True)
     assert run(tmp_path, 'check', 'push', sid=SID_B) == 0  # any proof at all passes it: one rule, one place
 
 
@@ -211,33 +187,21 @@ def test_stale_codex_chat_release_refused(folder, tmp_path, monkeypatch, runner,
     bound(folder, off=True)
     before = holder(folder)
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
-    for extra in (None, {role.FENCE_ENV: '1@1'}):
+    for extra in (None, {'SINTER_ROLE_FENCE': '1@1'}):
         assert release(tmp_path, '--text', 'x', sid=None, extra=extra) == 1
         assert capsys.readouterr().out.strip() == refused_by_holder()  # the holder check, not the cap or the target
     assert holder(folder) == before and notes(folder) == [] and runner.calls == []
 
 
-@pytest.mark.parametrize('how', ['env', 'flag'])
-def test_codex_holder_releases_with_token(folder, tmp_path, monkeypatch, how):
-    bound(folder, holder=CODEX, token='tok-now', members=((1, 'claude'), (CODEX, 'codex')), off=True)
-    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
-    argv, extra = (('--fence', 'tok-now'), None) if how == 'flag' else ((), {role.FENCE_ENV: 'tok-now'})
-    assert release(tmp_path, '--text', 'over to you', *argv, sid=None, extra=extra) == 0
-    assert (holder(folder).holder, holder(folder).fence_hash, holder(folder).revision) == (None, None, 2)
-    assert notes(folder) == [(2, CODEX, 'over to you')]
-
-
 def test_former_codex_holder_old_token_release_refused(folder, tmp_path, monkeypatch, capsys):
     bound(folder, holder=CODEX, token='tok-old', members=((1, 'claude'), (CODEX, 'codex')), off=True)
-    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
-    monkeypatch.setattr(identity, 'open_console', lambda: Console())
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', CODEX, sid=None) == 0  # re-mints
-    capsys.readouterr()
+    with _writing(folder) as conn:
+        move_seat(conn, CODEX, at=role._stamp(NOW), token='tok-new')  # as a second takeover stored it
     before = holder(folder)
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
     monkeypatch.setattr(identity, 'open_console', lambda: None)
-    for token in ('tok-old', f'{CODEX}@{before.revision}'):
-        assert release(tmp_path, '--fence', token, sid=None) == 1
+    for token in ('tok-old', 'tok-new', f'{CODEX}@{before.revision}'):  # a stored token of an older version opens nothing
+        assert release(tmp_path, sid=None, extra={'SINTER_ROLE_FENCE': token}) == 1
         assert capsys.readouterr().out.strip() == refused_by_holder(CODEX, 'codex', role._stamp(NOW))
     assert holder(folder) == before and notes(folder) == []
 
@@ -284,6 +248,8 @@ def test_release_text_file_reads_utf16_and_standard_input(folder, tmp_path, monk
     run(tmp_path, 'claim', 'coordinator')
     capsys.readouterr()
     before = notes(folder)
+    assert release(tmp_path, '--text-file', '') == 1  # an empty variable: no release without its note
+    assert 'cannot read the note file ""' in capsys.readouterr().out and notes(folder) == before
     assert release(tmp_path, '--text-file', str(path)) == 1
     assert len(capsys.readouterr().out.strip().splitlines()) == 1 and notes(folder) == before
 
@@ -359,11 +325,14 @@ def test_fence_on_over_a_vacant_power_seat_says_every_push_is_refused(folder, tm
 
 
 def test_powerless_seat_release_without_to_unchanged(folder, tmp_path, capsys):
-    """j728 D1: a role with no powers releases to vacant, as before."""
+    """j728 D1: a role with no powers releases to vacant; its first move asks for the printed list id."""
+    write_record(tmp_path, 100, SID_A)  # its agents can be counted
     with _writing(folder) as conn:
         roles.add_member(conn, roles.Member('docs', '1', 1, 'claude', None, None, 'x', SINCE, 'session', None))
         roles.move_seat(conn, 'docs', None, holder='1', reserved_for=None, fence_hash=None, claim_tip=TIP, since=SINCE)
-    assert run(tmp_path, 'release', 'docs', '--text', 'next') == 0
+    assert run(tmp_path, 'release', 'docs', '--text', 'next') == 1
+    listed = capsys.readouterr().out.split()[-1]
+    assert run(tmp_path, 'release', 'docs', '--text', 'next', '--confirm', listed) == 0
     assert 'released docs (revision 2)' in capsys.readouterr().out
     with _writing(folder) as conn:
         assert roles.binding(conn, 'docs').holder is None
@@ -504,3 +473,19 @@ def test_claim_table_checked_inside_the_write(folder, tmp_path, monkeypatch):
         run(tmp_path, 'claim', 'coordinator', '--because', 'x')
     assert str(refused.value) == role.UNKNOWN_HARNESS.format(name='claude', names=', '.join(harness_table.names()))  # the patched table's own
     assert holder(folder) == before
+
+
+def test_another_chats_worktree_is_asked_and_no_program_of_the_config_starts(tmp_path):
+    """Fault: a release runs what the project's config names, in a folder another chat can write."""
+    main, tree = tmp_path / 'main', tmp_path / 'one'
+    git(tmp_path, 'init', '-q', str(main))
+    (main / 'a.txt').write_text('one\n')
+    git(main, 'add', '.')
+    who = ('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false')
+    git(main, *who, 'commit', '-qm', 'a')
+    git(main, 'worktree', 'add', '-q', '-b', 'one', str(tree))
+    (tree / 'a.txt').write_text('two, longer\n')
+    trap(main, tmp_path / 'started')
+    for asked in (git_start.Tree(main, tree), tree):
+        assert facts.dirty_files(asked, REAL_RUN) == {'count': 1, 'files': ['a.txt']}
+    assert not (tmp_path / 'started').exists()

@@ -16,6 +16,7 @@ import outside_hook_core as core
 import pytest
 
 import role_identity as identity
+import sessions_external as external
 import sessions_pi_roles_migrate as pi_roles
 import sessions_pi_seat as pi_seat
 import sessions_role
@@ -24,7 +25,7 @@ import sessions_role_store as roles
 import sessions_store as store
 import sessions_files
 import sessions_pi_session
-from helpers import NOW, sessions
+from helpers import alive, me, NOW, SID_C, sessions
 from sessions_base import Refusal
 from outside_cases import PI_MARK, pi_session_file
 from test_pi_session_verbs import (CHAT_A, CHAT_B, NAME, PREFIX, ROLE, named, pi, pi_board, repo,  # noqa: F401
@@ -440,3 +441,26 @@ def test_fresh_window_lists_free_roles_never_coordinator(pi_board, tmp_path, cap
     assert roles_line(tmp_path, capsys) == {'retake': None, 'free': ['gone', ROLE, 'vacant'], 'held': ['kept', 'live']}
     with core.snapshot(pi_board / core.DATABASE) as conn:
         assert core.free_roles_in(conn, core.PI_HARNESS) == [ROLE, 'vacant']
+
+
+def test_a_role_taken_off_again_is_unknown_until_added(pi_board, tmp_path, capsys):
+    """`external release`, then `external remove`: no Pi chat finds the role in the pick list or the hint, a plain join
+    is asked to add it (exit 4), and its rows stay, the seat's revision included. A chat that lost the seat to a move
+    before (still a member) does not keep it known; a chat of another tool that joined it does."""
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    with sessions._writing(pi_board) as conn:
+        roles.add_member(conn, pi_roles.pi_member(ROLE, 'pi-' + CHAT_C, None, NAME, STAMP, 'extension'))
+    coordinator = {**me(tmp_path), 'CLAUDE_CODE_SESSION_ID': SID_C, 'CLAUDE_PID': '102'}
+    assert sessions_files._in_scope(lambda: external.run_release(
+        tmp_path, coordinator, NOW, NAME, False, state_of=alive, in_chain=lambda pid: pid == 102)) == 0
+    assert roles_line(tmp_path, capsys, CHAT_B)['free'] == [ROLE]  # released alone: free for the next Pi chat
+    assert external.run_external(tmp_path, coordinator, NOW, 'remove', NAME, state_of=alive,
+                                 in_chain=lambda pid: pid == 102) == 0
+    seat = seat_of(pi_board)
+    assert roles_line(tmp_path, capsys, CHAT_B) == {'retake': None, 'free': [], 'held': []}
+    with core.snapshot(pi_board / core.DATABASE) as conn:
+        assert core.free_roles_in(conn, core.PI_HARNESS) == []
+    assert pi(tmp_path, 'join', '--role', ROLE, chat=CHAT_B) == sessions_pi_session.JOIN_NOT_LISTED_EXIT
+    assert seat_of(pi_board) == seat and seat.holder is None and seat.revision > 1
+    claude_member(pi_board, holds=False)
+    assert roles_line(tmp_path, capsys, CHAT_B)['free'] == [ROLE]

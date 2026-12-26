@@ -18,12 +18,15 @@ from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE a
 from sessions_board import _agents_running, _stuck_on_name
 from sessions_pi_board import pi_snapshot
 from sessions_directory import build_directory, Directory, find_caller
-from sessions_files import data_script, _reading, _replace_with_retries, write_atomic
+from sessions_files import data_script, load_session_files, _reading, _replace_with_retries, write_atomic
+from sessions_needs import read_needs
+from sessions_own_folder import refuse_linked
 from sessions_progress import PlanProgress
 from sessions_project_commands import _project_view
 
 PAGE_FILES = ('index.html', 'style.css', 'app.js')
 FONTS_DIR = 'fonts'
+FONT_ENDINGS = ('.woff2', '.woff', '.ttf', '.otf', '.txt')  # what a page's fonts folder holds, licence included
 OVERVIEW = Path('docs') / 'project-overview.md'
 SESSIONS_MAX = 8
 CLOSED_SHOWN = timedelta(days=30)  # a closed project with no open job stays this long, then only counts as older
@@ -70,12 +73,6 @@ def _sessions(conn: store.Connection, directory: Directory) -> tuple[list[dict],
     found.sort(key=lambda item: item[0])
     return ([item[3] for item in found[:SESSIONS_MAX]], len(running), sum(item[3]['agents'] for item in found),
             sum(bool(item[3]['stuck']) for item in found))
-
-
-def _needs_you(conn: store.Connection, directory: Directory) -> int:
-    """Open asks (no answer yet) of running sessions: a closed session's old ask is nobody's to answer now."""
-    running = {row.session_id for row in directory.running if not row.empty}
-    return sum(directory.aliases.get(session, session) in running for session in store.unanswered_ask_sessions(conn))
 
 
 def _job_order(row: sqlite3.Row) -> tuple:
@@ -135,17 +132,16 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
 
 
 def _snapshot(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
-              now: datetime) -> tuple[dict, dict[int, str]]:
+              now: datetime, needs_you: int) -> tuple[dict, dict[int, str]]:
     """The page's data, `window.__ROADMAP__`. No database yet (None): nothing to draw but the name and overview.
-    `needsYou` counts running sessions' open asks only: stuck work, overdue too, is the coordinator's (j649)."""
+    `needs_you`: the count of `needs()`."""
     data: dict = {'name': name, 'generatedAt': _stamp(now), 'overview': overview, 'sessionCount': 0, 'agentsTotal': 0,
-                  'stuckTotal': 0, 'sessions': [], 'needsYou': 0, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
+                  'stuckTotal': 0, 'sessions': [], 'needsYou': needs_you, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
     if conn is None:
         return data, {}
     data['sessions'], data['sessionCount'], data['agentsTotal'], data['stuckTotal'] = _sessions(conn, directory)
     data['waits'] = store.waits_count(conn)
     rows = store.jobs_not_dropped(conn)
-    data['needsYou'] = _needs_you(conn, directory)
     # Every done job, its project shown or not: the days are the project's whole history.
     days = Counter(_local_date(row['closed_at']) for row in rows if row['closed_how'] == 'done' and row['closed_at'])
     data['days'] = dict(sorted(days.items()))
@@ -165,9 +161,9 @@ def _with_progress(data: dict, plans: dict[int, str], root: Path) -> dict:
 
 
 def roadmap_data(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
-                 now: datetime) -> dict:
+                 now: datetime, needs_you: int = 0) -> dict:
     """Build the page data using a caller-owned connection."""
-    data, plans = _snapshot(conn, overview, name, directory, now)
+    data, plans = _snapshot(conn, overview, name, directory, now, needs_you)
     return _with_progress(data, plans, directory.root)
 
 
@@ -180,6 +176,7 @@ def _read_overview(project: Path) -> str | None:
 
 def _write_bytes_atomic(target: Path, content: bytes) -> None:
     """`write_atomic` for bytes: a font is no text."""
+    refuse_linked(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temp = tempfile.mkstemp(prefix=target.name + '.', suffix='.tmp', dir=target.parent)
     try:
@@ -208,8 +205,9 @@ def _copy_page(source: Path, names: list[Path], target: Path) -> None:
         old = target / name
         if not old.is_file() or old.read_bytes() != content:
             _write_bytes_atomic(old, content)
+    refuse_linked(target / FONTS_DIR)
     for path in (target / FONTS_DIR).glob('*'):
-        if path.is_file() and path.relative_to(target) not in names:
+        if path.suffix in FONT_ENDINGS and path.is_file() and path.relative_to(target) not in names:
             with contextlib.suppress(OSError):  # a browser may hold it: harmless, the next run tries again
                 path.unlink()
 
@@ -223,8 +221,9 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
     names = _page_names(folder)  # before the database: a refusal upgrades nothing
     directory = build_directory(root, env, now, caller=caller)
     overview = _read_overview(caller.root)
+    waiting = read_needs(root, directory, load_session_files(caller.root), now, caller.every_record)
     with _reading(caller.root) as conn:
-        data, plans = _snapshot(conn, overview, caller.root.name or str(caller.root), directory, now)
+        data, plans = _snapshot(conn, overview, caller.root.name or str(caller.root), directory, now, waiting.count)
     # Release the SQLite read transaction before consulting any SDD workspace.
     data = _with_progress(data, plans, directory.root)
     target = caller.root / ROADMAP_FOLDER

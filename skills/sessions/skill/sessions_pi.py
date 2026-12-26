@@ -32,7 +32,7 @@ from sessions_base import TEXT_MAX, Refusal
 from sessions_directory import _mine, _session_caller
 from sessions_files import _reading, load_session_files
 from sessions_handover import _tied_job
-from sessions_pi_clone import make_clone, preflight, project_identity, repo_head
+from sessions_pi_clone import make_clone, preflight, project_identity, refuse_older_clone, repo_head
 from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
@@ -41,6 +41,7 @@ from sessions_pi_models import (PLAN_ROUTE_UNVERIFIED, add_models_parser, auth_c
                                 plan_caps_refusal, run_models)
 from sessions_pi_private import (REASONS, REFUSED_VERBS, WANTS, _count as _private_count, prepare_private,
                                  refuse_verb, status_lines)
+from sessions_pi_store import own_store
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
@@ -318,6 +319,7 @@ def _resumed(state: Path, job: str, raw: str, project: Path, repo: Path) -> dict
     clone = record.get('clone')
     if not isinstance(clone, str) or not Path(clone).is_dir():
         raise Refusal(RESUME_UNUSABLE.format(run=raw, why='its clone is gone'))
+    refuse_older_clone(Path(clone), own_store(repo))  # it may be from before that check
     count = sum(1 for other in runs(state) if other.record.get('clone') == clone) - 1
     if count >= RESUME_LIMIT_COUNT:
         raise Refusal(RESUME_LIMIT.format(run=raw, count=count, limit=RESUME_LIMIT_COUNT))
@@ -504,6 +506,9 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         if code is not None:
             return code
     print(prep.started_line(run, fields['model'], args.tier, where))
+    newer = sessions_pi_runner.newer_line()
+    if newer is not None:
+        print(newer)
     if not args.no_wait:
         args.pi_wait = (state, run) if local is None else (state, run, caller.root, env)
     return 0

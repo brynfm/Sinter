@@ -51,7 +51,7 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 ## Counting and the date
 
 - Counted: linked tasks not dropped or merged. Done: closed done. Every task counts one, whatever its plan's size.
-- States: `on track`; `at risk` (the share of time gone passes the share done by 20 points); `late` (past due, open);
+- States: `on track`; `at risk` (the share of time gone passes the share done by `AT_RISK_GAP`); `late` (past due, open);
   `no date`; `no tasks yet`; `done`; `dropped`.
 - New tasks lower the percent: the scope grew. Say so; never pad or weight to hide it.
 

@@ -22,7 +22,7 @@ import sessions_role_lines as role_lines
 import sessions_role_store as roles
 import sessions_sender_check as check
 import sessions_sender_verbs as verbs
-from helpers import NOW, SID_A, SID_B, project, write_record
+from helpers import old_token_hash, NOW, SID_A, SID_B, project, write_record
 from sessions_base import RecordsUnavailable
 from sessions_files import _writing
 from sessions_pi_caller import NOT_PI
@@ -37,7 +37,10 @@ AG_ENV = {'ANTIGRAVITY_CONVERSATION_ID': 'c1'}
 
 class Console:
     def __init__(self, right=True):
-        self.right = right
+        self.right, self.shown = right, []
+
+    def show(self, lines):
+        self.shown += lines
 
     def ask(self, prompt, seconds):
         code = re.search(r'Type (\w+) to', prompt).group(1)
@@ -79,7 +82,7 @@ def seat(folder, holder='1', fence=None, member_rows=((1, 'claude'),), left=(), 
         for member_id in left:
             roles.set_left(conn, 'coordinator', member_id, '2026-12-14T11:00')
         roles.move_seat(conn, 'coordinator', None, holder=holder, reserved_for=reserved,
-                        fence_hash=role.fence_hash(fence) if fence else None, claim_tip=None, since='2026-12-14T10:00')
+                        fence_hash=old_token_hash(fence) if fence else None, claim_tip=None, since='2026-12-14T10:00')
 
 
 def move(folder, holder, since='2026-12-14T12:00'):
@@ -90,7 +93,7 @@ def move(folder, holder, since='2026-12-14T12:00'):
 
 def check_as(folder, caller, fence=None, power='publish', owner=False):
     with _writing(folder) as conn:
-        return role.role_check(power, caller, fence, conn, lambda: owner)
+        return role.role_check(power, caller, conn, lambda: owner)
 
 
 def log_rows(folder):
@@ -117,7 +120,7 @@ ANON = identity.Caller('codex', 'anonymous', (), True)
 RULE_COLUMNS = 'name, caller, fence, power, owner, moved_to, allowed'
 RULE_TABLE = [  # members 1 and 2, 1 holds with token 'tok-new'; moved_to: the seat moved there first
     ('holder', HOLDER, None, 'publish', False, None, True),
-    ('current token', ANON, 'tok-new', 'publish', False, None, True),
+    ('a stored token, given', ANON, 'tok-new', 'publish', False, None, False),
     ('owner proof', ANON, None, 'push', True, None, True),
     ('non-holder member', OTHER, None, 'publish', False, None, False),
     ('former holder', HOLDER, None, 'publish', False, '2', False),
@@ -306,7 +309,7 @@ def test_show_codex_holder_and_hook_line(folder, tmp_path, capsys):
     out = capsys.readouterr().out
     assert 'held by codex-1a2b3c4d (codex) since 2026-12-14T10:00, revision 1' in out and role.CODEX_HOLDER in out
     assert role.S1_LIMIT in out and role.NO_HOOK in out
-    assert 'secret-token' not in out and role.fence_hash('secret-token') not in out
+    assert 'secret-token' not in out and old_token_hash('secret-token') not in out
 
 
 def test_show_claude_holder_members_and_installed_fence(folder, tmp_path, monkeypatch, capsys):
@@ -373,8 +376,9 @@ def test_show_json_keys(folder, tmp_path, capsys):
     assert list(said) == ['roles', 'fenceInstalled', 'linesVersion'] and said['fenceInstalled'] is False
     assert said['linesVersion'] == role_lines.ROLE_LINES_VERSION
     view = said['roles'][0]
-    assert list(view) == ['role', 'revision', 'since', 'reservedFor', 'state', 'fenceOff', 'holder', 'members',
-                          'note']
+    assert list(view) == ['role', 'revision', 'since', 'reservedFor', 'state', 'fenceOff', 'holder',
+                          'openJobs', 'sharedWith', 'shownAs', 'members', 'note']
+    assert (view['openJobs'], view['sharedWith'], view['shownAs']) == (None, [], None)  # its work never moves
     assert view['fenceOff'] is False
     assert view['note'] is None  # no release yet
     assert (view['role'], view['revision'], view['since'], view['reservedFor'], view['state']) == (
@@ -383,11 +387,13 @@ def test_show_json_keys(folder, tmp_path, capsys):
                               'label': 'x', 'legacy': False}
     assert [member['member'] for member in view['members']] == ['1', '2']
     for member in view['members']:
-        assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'tag', 'chat', 'continue']
+        assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'tag', 'chat', 'continue',
+                                'chatName', 'standby', 'ownJobs']
+        assert member['standby'] is False
         assert list(member['chat']) == ['harness', 'label', 'mode']
     for local in ('python', 'resume', SID_A, json.dumps(str(tmp_path))[1:-1], tmp_path.as_posix()):
         assert local not in out, local  # facts and codes only: no command text, conversation id or folder
-    assert 'secret-token' not in out and role.fence_hash('secret-token') not in out and 'fence_hash' not in out
+    assert 'secret-token' not in out and old_token_hash('secret-token') not in out and 'fence_hash' not in out
 
 
 def test_show_text_has_state_and_modes(folder, tmp_path, capsys):

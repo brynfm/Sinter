@@ -50,10 +50,10 @@ const installedClone = (env     , home        )                => {
 
 // Detached, no window, output dropped; update --check skips work while its cache is fresh or another check holds its
 // lock. `checked` runs when it exits. No clone: nothing started.
-const checkForUpdate = (python        , clone               , checked            )       => {
+const checkForUpdate = (python              , clone               , checked            )       => {
   if (!clone) return
   try {
-    const child = childProcess.spawn(python, [sinterScript(clone), 'update', '--check', '--max-age-hours',
+    const child = childProcess.spawn(python(), [sinterScript(clone), 'update', '--check', '--max-age-hours',
       String(CHECK_MAX_AGE_HOURS)], { cwd: clone, detached: true, stdio: 'ignore', windowsHide: true })
     child.on('error', () => {}) // no python: the next check tries again
     child.on('exit', checked)
@@ -71,9 +71,9 @@ const asNotice = (value         )                => {
 }
 
 // `update --notice` in the clone: the waiting update, else null (no python, a timeout, other text: as none waiting).
-const readNotice = (python        , clone        )                         => new Promise(resolve => {
+const readNotice = (python              , clone        )                         => new Promise(resolve => {
   try {
-    childProcess.execFile(python, [sinterScript(clone), 'update', '--notice'],
+    childProcess.execFile(python(), [sinterScript(clone), 'update', '--notice'],
       { cwd: clone, timeout: NOTICE_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
         if (error) return resolve(null)
         try {
@@ -119,7 +119,7 @@ const startSinterUpdates = (host            , state            , python         
   // The notice afresh: the item follows it; `offer`: the toast may show (at start and after a check, never after a run).
   const refresh = async (offer         )                => {
     const clone = installedClone(env, home)
-    const notice = clone ? await readNotice(python(), clone) : null
+    const notice = clone ? await readNotice(python, clone) : null
     show(notice)
     if (notice && offer && !disposed && !guard.running) await toast(notice)
   }
@@ -133,10 +133,10 @@ const startSinterUpdates = (host            , state            , python         
     const clone = installedClone(env, home)
     if (!clone) {
       show(null)
-      void host.window.showInformationMessage('No Sinter clone found: run sinter.py install.')
+      void host.window.showInformationMessage('No Sinter clone found: run sinter.py install --harness claude.')
       return
     }
-    const notice = await readNotice(python(), clone)
+    const notice = await readNotice(python, clone)
     show(notice)
     if (!notice) {
       void host.window.showInformationMessage(UP_TO_DATE)
@@ -159,7 +159,7 @@ const startSinterUpdates = (host            , state            , python         
     }
   }
 
-  const check = ()       => checkForUpdate(python(), installedClone(env, home), () => void refresh(true))
+  const check = ()       => checkForUpdate(python, installedClone(env, home), () => void refresh(true))
   void refresh(true)
   check()
   const timer = setInterval(check, UPDATE_CHECK_MS)

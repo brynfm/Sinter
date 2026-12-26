@@ -53,6 +53,8 @@ const footLines = (hasData: boolean, stale: boolean, minutes: number | null): { 
           'Check that the session is open and the mod is enabled.' }
     : null
 
+const MISSED_TWO = 'The coordinator mod has missed two updates: check that the coordinator session is open and the mod is enabled.'
+
 const live = (): void => {
   const now = Date.now()
   byId('clock').textContent = clockOf(now)
@@ -75,12 +77,16 @@ const live = (): void => {
   if (nextBeat) nextBeat.textContent = !Number.isFinite(next) ? 'unknown' : next > now ? `in ${seconds(next - now)}` : 'due now'
 
   const foot = footLines(Boolean(data), stale, minutes)
+  const keeps = outsideKeeps(data && data.board)
+  if (foot && keeps) foot.text = keeps
+  byId('stale-flag').title = keeps || MISSED_TWO
   fill(byId('foot'), foot ? [h('span.stale', {}, foot.flag), h('br'), foot.text] : null)
 
   const needs = boardNeedsCount(data && data.board)
   const project = data && data.board ? data.board.projectName : 'Session'
   document.title = needs ? `(${needs}) needs you – ${project}` : `${project} board`
-  setIcon(needs > 0 ? 'needs' : data && stale ? 'stale' : 'ok')
+  const isWaiting = Boolean(data && data.board && needsOf(data.board).length) // older data has rows and no number
+  setIcon(isWaiting ? 'needs' : data && stale ? 'stale' : 'ok')
 }
 
 // The tab icon's colours: the page tokens of the theme showing (`read`: a token's value, any spacing). A token that
@@ -148,7 +154,7 @@ const render = (fresh?: boolean): void => keepVisibleFocus(document, () => {
   }
   const rise = !rendered && board && !still
   if (rise) root.classList.add('rising')
-  renderHeader(board, needs)
+  renderHeader(board)
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
   keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
   keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
@@ -173,8 +179,7 @@ const renderNotice = (board: Board | null | undefined): void => {
   let notice = null
   if (!data)
     notice = h('p.notice', {}, h('b', {}, 'No data yet. '),
-      'This page shows what the coordinator mod writes, at least every two minutes, from the session that holds the ' +
-      'coordinator role. If this lasts, check that the mod is installed and the coordinator session is open.')
+      "The coordinator's Claude chat writes this page; while another tool coordinates, any open Claude chat does.")
   // A failed read's error is said once, in #trouble (troubleLines); with the last board still showing, there alone.
   else if (!board && data.error)
     notice = h('p.notice', {}, h('b', {}, 'The board could not be read.'))

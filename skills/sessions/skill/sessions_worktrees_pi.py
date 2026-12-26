@@ -3,8 +3,9 @@
 `worktrees --clean pi-<role>` removes one and its branch only when the tree has no uncommitted change and the branch
 tip is landed: on the main branch, or recorded landed by land --branch (its rebase lands a copy, the record names the
 branch-side sha). Else kept, with why: never unlanded work. A role still listed: refused. Bare --clean never touches
-them. Never --force. Ignored files as agent trees' (j380 M1): named in each verdict; ones not build output keep a tree
-in a listing; a named clean lists them, then they go with it. Part of sessions.py, one module per area."""
+them. One --force, after a clean status. Ignored files as agent trees': named in each verdict; ones not
+build output keep a tree in a listing; a named clean lists them, then they go with it. Part of sessions.py, one module
+per area."""
 
 from __future__ import annotations
 
@@ -19,9 +20,10 @@ from sessions_land_branch import read_branch_record
 from sessions_land_state import LandError, common_dir
 from sessions_outside import PI_BRANCH, PI_TREE
 from sessions_outside_rows import PI_HARNESS
-from sessions_worktrees import (AGENT_FOLDER, FILES_SHOWN, _blocks, _git, _is_build, _measure, _plural, _short,
-                                _status, _top)
+from sessions_worktrees import (AGENT_FOLDER, FILES_SHOWN, NO_HOOKS, _blocks, _git, _measure, _plural, _short,
+                                _status, _taken, _top, cannot_tell)
 from sessions_worktrees import _listed as _names
+from sessions_worktrees_holds import loose_entries, unseen_work
 
 TREE_PREFIX = PI_TREE.format(role='')  # pi-
 STILL_LISTED = ('{name} is still on the externals list: its tree is its Pi session\'s. Once it leaves (external remove '
@@ -108,24 +110,29 @@ def _judge(main: Path, into: str, tree: PiTree, named: bool = False) -> PiTree:
         tree.reasons.append(f'on {tree.branch or "a detached HEAD"}, not its own {own}: look by hand')
     elif why := _landed(main, into, own):
         tree.reasons.append(why)
-    dirty, tree.ignored_paths = _status(tree.path) if tree.path.is_dir() else (-1, [])
+    dirty, tree.ignored_paths = _status(main, tree.path) if tree.path.is_dir() else (-1, [])
     if dirty:
-        tree.reasons.append('git status failed: look by hand' if dirty < 0 else _plural(dirty, 'uncommitted change'))
+        tree.reasons.append(f'{cannot_tell(main, tree.path)}: look by hand' if dirty < 0 else _plural(dirty, 'uncommitted change'))
     tree.ignored = list(dict.fromkeys(_top(path) for path in tree.ignored_paths))
-    tree.loose = [path for path in tree.ignored_paths if not _is_build(path)]
+    if tree.path.is_dir() and not tree.reasons:
+        tree.reasons += unseen_work(main, tree.path)
+    tree.loose = loose_entries(tree.path, tree.ignored_paths)
     if tree.loose and named:
         tree.loose_size = _measure(tree.path, tree.loose)
     return tree
 
 
 def _remove(main: Path, into: str, tree: PiTree) -> None:
-    """The tree (no --force: git refuses a dirty or locked one) once its status is as judged and its ignored files that
-    are not build output are listed, then its branch when its tip is still landed."""
-    dirty, ignored = _status(tree.path)
+    """The tree once its status is as judged and its ignored files that are not build output are listed (one --force,
+    after _last_look: git still refuses a locked one), then its branch when its tip is still landed."""
+    dirty, ignored = _status(main, tree.path)
     if dirty or set(ignored) != set(tree.ignored_paths):  # as agent trees' _changed_since_scan
-        changed = ('git status failed' if dirty < 0 else 'uncommitted changes') if dirty else \
+        changed = (cannot_tell(main, tree.path) if dirty < 0 else 'uncommitted changes') if dirty else \
             f'ignored files: {_names(sorted(set(ignored) ^ set(tree.ignored_paths)))}'
         tree.reasons.append(f'changed since the scan: {changed}')
+        return
+    if unseen := unseen_work(main, tree.path):
+        tree.reasons += unseen
         return
     if tree.loose:  # say what goes, before it goes
         files, size = _measure(tree.path, tree.loose)
@@ -134,7 +141,7 @@ def _remove(main: Path, into: str, tree: PiTree) -> None:
             print(f'    {path}')
         if len(tree.loose) > FILES_SHOWN:
             print(f'    ... {len(tree.loose) - FILES_SHOWN} more')
-    removed = _git(main, 'worktree', 'remove', str(tree.path))
+    removed = _taken(main, tree.path)
     if removed.returncode != 0:
         tree.reasons.append(f'git worktree remove failed ({removed.stderr.strip()[:160]}): look by hand')
         return
@@ -144,7 +151,7 @@ def _remove(main: Path, into: str, tree: PiTree) -> None:
     if why:
         tree.outcome = f'{removed_text}; branch {own} kept: {why}'
         return
-    deleted = _git(main, 'branch', '-D', own)
+    deleted = _git(main, *NO_HOOKS, 'branch', '-D', own)
     tree.outcome = removed_text if deleted.returncode == 0 else \
         f'{removed_text}; branch delete failed: {deleted.stderr.strip()[:120]}'
 

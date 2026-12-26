@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import json
 import math
 import os
 import re
@@ -15,20 +14,21 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 import role_identity  # beside this script: the process walk (j682)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_process_chain  # chain_state read at call time: tests replace its readers
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    AGREEMENT, AGREEMENT_LOCK_FILE, COORDINATOR_FILE, DEFAULT_AT_ONCE, DEFAULT_WEEK_DAYS,
-    FILES_DIR, LOCK_STALE_SECONDS, LOCK_WAIT_SECONDS, _number, parse_filetime, _parse_moment, _parse_stamp,
+    AGREEMENT, AGREEMENT_LOCK_FILE, DEFAULT_AT_ONCE, DEFAULT_WEEK_DAYS,
+    FILES_DIR, LOCK_GONE_TRIES, LOCK_STALE_SECONDS, LOCK_WAIT_SECONDS, _number, parse_filetime, _parse_moment, _parse_stamp,
     process_out_of_view, process_state, _queue_items, record_state, QUEUE_ORPHAN_DAYS, Queued, Record, Refusal,
     _same_start, SESSION_ID, _stamp, State,
     _text, WEEK_DAYS, WINDOW_SLACK, WriteFailed, JOB_HANDLE)
 from sessions_files import load_session_files, _own_key, _reading, SessionFile, Start, _writing
 from sessions_agreement import _coordinator_part
+from sessions_own_folder import refuse_linked, refuse_outside
 from sessions_when import when_text
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
@@ -67,6 +67,7 @@ class Grant:
     granted: str  # when: the starts made under it carry this
     pid: int | None  # the process it was granted to, which a /clear keeps
     proc_start: int | None
+    giver: str = ''  # the chat outside Claude that gave it; '': a Claude coordinator, or no chat id
 
 
 def _day(item: object) -> Day | None:
@@ -212,7 +213,7 @@ def _grant(session_id: object, item: object) -> Grant | None:
     return Grant(session_id=session_id, name=_text(item.get('name')) or session_id[:8], count=count,
                  tasks=_text(item.get('tasks')), granted=_text(item.get('granted')),
                  pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None,
-                 proc_start=parse_filetime(item.get('procStart')))
+                 proc_start=parse_filetime(item.get('procStart')), giver=_text(item.get('giver')))
 
 
 PLAN_STATES = ('pending', 'granted', 'done')
@@ -243,45 +244,59 @@ def plan_line(data: Mapping) -> str | None:
     return 'Plan: ' + '; '.join(parts + ([f'{done} done'] if done else [])) + '.'
 
 
-@dataclasses.dataclass(frozen=True)
-class Coordinator:
-    """Who holds a project's coordinator role, from its record in the project's sessions database."""
-    holder: str  # the conversation that took the role
-    pid: int | None
-    proc_start: int | None
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class CoordinatorRecord:
+    """A project's coordinator record in its sessions database, whoever holds the seat (sessions_seat)."""
     since: str
     data: dict  # the whole record: a write keeps what it does not change
     day: Day | None = None
     grants: tuple[Grant, ...] = ()
-    # Display provenance only. Never accept this flag from stored data or add it to the payload.
-    legacy_queue: bool = dataclasses.field(default=False, compare=False, repr=False)
 
 
-def _coordinator_from(data: object, *, legacy_queue: bool = False) -> Coordinator | None:
-    """The coordinator as its data holds it; None when no session took the role or the data is damaged."""
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Coordinator(CoordinatorRecord):
+    """The Claude chat that holds the role."""
+    holder: str  # the conversation that took the role
+    pid: int | None
+    proc_start: int | None
+
+
+Held = TypeVar('Held', bound=CoordinatorRecord)
+
+
+def record_from(data: object) -> CoordinatorRecord | None:
+    """The record without its holder; None when it is no dict."""
+    return CoordinatorRecord(since=_text(data.get('since')), data=data, **_pacing(data)) if isinstance(data, dict) else None
+
+
+def regranted(held: Held, data: dict) -> Held:
+    """`held` after a write in work: the day and grants of `data`, the same holder."""
+    return dataclasses.replace(held, data=data, **_pacing(data))
+
+
+def _pacing(data: dict) -> dict:
+    grants = data.get('grants') if isinstance(data.get('grants'), dict) else {}
+    return {'day': _day(data.get('day')), 'grants': tuple(grant for grant in (_grant(key, value) for key, value in
+                                                                              grants.items()) if grant is not None)}
+
+
+def _coordinator_from(data: object) -> Coordinator | None:
+    """The Claude coordinator as its data holds it; None when no Claude session took the role (sessions_seat knows one
+    outside Claude) or the data is damaged."""
     holder = data.get('holder') if isinstance(data, dict) else None
     if not isinstance(holder, str) or not SESSION_ID.fullmatch(holder):
         return None
     pid = data.get('holderPid')
-    grants = data.get('grants') if isinstance(data.get('grants'), dict) else {}
     return Coordinator(holder=holder, pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None,
                        proc_start=parse_filetime(data.get('holderProcStart')), since=_text(data.get('since')),
-                       data=data, day=_day(data.get('day')), legacy_queue=legacy_queue,
-                       grants=tuple(grant for grant in (_grant(key, value) for key, value in grants.items())
-                                    if grant is not None))
+                       data=data, **_pacing(data))
 
 
 def load_coordinator(project: Path, foreign: bool = False) -> Coordinator | None:
-    """The project's coordinator: its database's record, else its _coordinator.json (no database yet). `foreign`:
-    another project's database, read only (_reading)."""
+    """The project's coordinator: its database's record; None with no database yet. `foreign`: another
+    project's database, read only (_reading)."""
     with _reading(project, foreign) as conn:
-        if conn is not None:
-            return _coordinator_from(store.read_coordinator(conn))
-    try:
-        data = json.loads((project / FILES_DIR / COORDINATOR_FILE).read_text(encoding='utf-8'))
-        return _coordinator_from(data, legacy_queue=True)
-    except (OSError, ValueError):
-        return None
+        return _coordinator_from(store.read_coordinator(conn)) if conn is not None else None
 
 
 def write_coordinator(project: Path, data: dict, stamp: str, changed: Iterable[int] = (),
@@ -294,7 +309,9 @@ def write_coordinator(project: Path, data: dict, stamp: str, changed: Iterable[i
 
 
 def agreement_lock(project: Path) -> contextlib.AbstractContextManager[None]:
-    """Hold the project's agreement lock: `space` and setup's refresh both read-modify-write the agreement whole."""
+    """Hold the project's agreement lock: `space` and setup's refresh both read-modify-write the agreement whole.
+    Refusal where that file is a link or lies behind one that leaves the project."""
+    refuse_outside(project, project / AGREEMENT, replaced=True)
     return _project_lock(project, AGREEMENT_LOCK_FILE, "The project's agreement is busy (another write holds it): "
                                                        'try again in a moment.')
 
@@ -308,28 +325,33 @@ def _project_lock(project: Path, name: str, busy: str) -> contextlib.AbstractCon
 def file_lock(path: Path, busy: str) -> Iterator[None]:
     """A lock taken by creating `path`; one older than LOCK_STALE_SECONDS was left by a write that died. `busy` is
     the refusal when it stays held past LOCK_WAIT_SECONDS."""
+    refuse_linked(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    refused = 0
     while True:
         try:
             handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             break
         except FileExistsError:
+            refused = 0
             try:
                 age = time.time() - path.stat().st_mtime
             except OSError:
                 continue  # released between the two calls
             if age > LOCK_STALE_SECONDS:
-                with contextlib.suppress(OSError):
+                try:
                     path.unlink()
-                continue
+                    continue
+                except OSError:  # may not delete it: held
+                    pass
             if time.monotonic() >= deadline:
                 raise Refusal(busy) from None
             time.sleep(0.05)
         except PermissionError:
-            # Windows: the last holder's file is still being deleted (delete pending) -> held a moment longer.
-            # No file there: a real permission fault, raised.
-            if os.name != 'nt' or not os.path.lexists(path):
+            # Windows: a holder's file is being deleted. None there each time: a real fault.
+            refused = 0 if os.path.lexists(path) else refused + 1
+            if os.name != 'nt' or refused > LOCK_GONE_TRIES:
                 raise
             if time.monotonic() >= deadline:
                 raise Refusal(busy) from None
@@ -367,7 +389,7 @@ def _named_own_job(caller: Caller, mine: SessionFile | None, line: str):
     return next((job for job in jobs if job['id'] == number), None) if number is not None else None
 
 
-def queued_for(coordinator: Coordinator | None, ids: Iterable[str], done: Iterable[int]) -> list[Queued]:
+def queued_for(coordinator: CoordinatorRecord | None, ids: Iterable[str], done: Iterable[int]) -> list[Queued]:
     """A session's queued work, open only: the items under any id it has had, minus those it finished, in queue
     order (ids grow as items are queued)."""
     if coordinator is None:
@@ -409,11 +431,12 @@ def _tidied_queue(data: Mapping[str, object], files: Mapping[str, SessionFile], 
 
 
 def _queue_data(queue: Mapping[str, tuple[str, list[Queued]]]) -> dict:
-    """The queue as COORDINATOR_FILE holds it, empty keys left out."""
+    """The queue as the coordinator's record holds it, empty keys left out."""
     return {key: {'name': name, 'items': [{'id': q.id, 'job': q.job, 'text': q.text, 'queued': q.queued,
                                            **({'sender': {'id': q.sender.session_id, 'name': q.sender.name}}
                                               if q.sender is not None else {}),
-                                           **({'external': q.external} if q.external is not None else {})}
+                                           **({'external': q.external} if q.external is not None else {}),
+                                           **({'by': q.by} if q.by is not None else {})}
                                           for q in items]}
             for key, (name, items) in queue.items() if items}
 
@@ -523,7 +546,17 @@ def coordinator_process(caller: Caller, coordinator: Coordinator,
             and _same_start(own.proc_start, holder.proc_start))
 
 
-def grant_for(coordinator: Coordinator, session_id: str, record: Record | None) -> Grant | None:
+def _is_coordinator(caller: Caller, coordinator: Coordinator,
+                    state_of: Callable[[int, int | None], State] = process_state) -> bool:
+    """The caller is the role holder's process, proven by its process chain (spec D1). Chain unreadable: identity by
+    environment, as before, said once (D1a)."""
+    found = coordinator_process(caller, coordinator, state_of)
+    if found is None:
+        say_unavailable()
+    return found is not False
+
+
+def grant_for(coordinator: CoordinatorRecord, session_id: str, record: Record | None) -> Grant | None:
     """A session's grant: the one given to its conversation, else the one given to its process (pid and start
     time), which a /clear keeps while the conversation id changes."""
     mine = next((grant for grant in coordinator.grants if grant.session_id == session_id), None)
@@ -547,8 +580,9 @@ def _holds_role(session_id: str, file: SessionFile | None, coordinator: Coordina
 
 
 def project_coordinator(project: Path, foreign: bool = False) -> Coordinator | None:
-    """The project's coordinator: its role file, while the project's agreement has the coordinator section.
-    Without the section the role does not count, so setup --no-coordinator ends it. `foreign`: load_coordinator's."""
+    """The project's Claude coordinator (in any tool: sessions_seat.project_seat): its role file, while the project's
+    agreement has the coordinator section. Without the section the role does not count, so setup --no-coordinator ends
+    it. `foreign`: load_coordinator's."""
     try:
         text = (project / AGREEMENT).read_text(encoding='utf-8')
     except OSError:
@@ -556,14 +590,16 @@ def project_coordinator(project: Path, foreign: bool = False) -> Coordinator | N
     return load_coordinator(project, foreign) if _coordinator_part(text) else None
 
 
-def _queued_of(coordinator: Coordinator | None, session_id: str, file: SessionFile | None) -> list[Queued]:
+def _queued_of(coordinator: CoordinatorRecord | None, session_id: str, file: SessionFile | None) -> list[Queued]:
     """The work the coordinator queued for a session, under any id it has had, not yet finished."""
     ids = [session_id, *((file.session_id, *file.former_ids) if file is not None else ())]
     return queued_for(coordinator, ids, file.queue_done if file is not None else ())
 
 
 def _my_queued(caller: Caller, mine: SessionFile | None) -> list[Queued]:
-    return _queued_of(project_coordinator(caller.root), caller.session_id, mine)
+    from sessions_seat import project_seat  # call time: it imports this module
+    seated = project_seat(caller.root)
+    return _queued_of(seated.record if seated is not None else None, caller.session_id, mine)
 
 
 def _save_coordinator(caller: Caller, data: dict, what: str, now: datetime, changed: Iterable[int] = (),

@@ -51,7 +51,8 @@ def test_no_accounts_board_is_todays_plus_an_empty_list(tmp_path):
     assert not accounts.accounts_path().exists()  # the board reads the registry, never makes one
     record(BIG, 40, 5)  # one untracked account reporting: nothing to offer yet (D3)
     assert board(tmp_path)['accounts'] == []
-    assert {'budget', 'usage', 'jobs', 'projects', 'contextCap', 'today', 'gates', 'spaces'} <= set(data)
+    assert {'budget', 'usage', 'jobs', 'projects', 'contextCap', 'today', 'gates', 'spaces',
+            'roadmapAt'} <= set(data)
 
 
 def test_corrupt_registry_shows_no_accounts(tmp_path):

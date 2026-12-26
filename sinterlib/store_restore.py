@@ -49,12 +49,22 @@ def _drain(store: Path) -> None:
     if not store.is_file():
         raise Untouched('it is gone since the survey')
     try:
+        if (journal := scan.foreign_journal(store)) is not None:
+            raise Untouched(f'{posix(journal)} was not written by Sinter: move it aside, then run this again')
         conn = scan.read_only(store, mode='rw')  # rw: a store gone since the survey is never made empty
+        guard = scan.guard(store)
         try:
-            conn.execute('BEGIN IMMEDIATE')
-            conn.execute('ROLLBACK')
+            guard.begin(conn)
+            if not guard.end(conn):
+                raise sqlite3.OperationalError('a reader held on')
         finally:
-            conn.close()
+            guard.close()
+            if not conn.in_transaction:  # else the guard holds it
+                conn.close()
+    except OSError as error:
+        raise Untouched(f'its journal could not be read ({error})') from None
+    except scan.journal_refused() as error:
+        raise Untouched(str(error)) from None
     except sqlite3.Error as error:
         raise Untouched(f'a writer held it past {scan.BUSY_SECONDS} s ({error})') from None
 
@@ -78,12 +88,14 @@ def _take_aside(store: Path, version: int, now: datetime) -> Path:
         made = True
         reader = scan.read_only(store)
         try:
-            copy = sqlite3.connect(partial, isolation_level=None)
+            copy, guard = sqlite3.connect(partial, isolation_level=None), scan.guard(partial)
             try:
+                guard.keep_copy(copy)
                 reader.backup(copy, pages=-1, progress=_deadline(RESTORE_SECONDS))
                 good = (copy.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
                         and copy.execute('PRAGMA user_version').fetchone()[0] == version)
             finally:
+                guard.close()
                 copy.close()
         finally:
             reader.close()
@@ -117,12 +129,25 @@ def _restore(backup: Path, store: Path, counter: bytes) -> tuple[str, str | None
         return NOT_STARTED, f'the store did not open ({error})'
 
     def work():
+        guard = scan.guard(store)
         try:
-            mode = live.execute('PRAGMA journal_mode = DELETE').fetchone()[0]
-            if str(mode).lower() != 'delete':
+            mode = guard.delete_mode(live)
+            if mode != 'delete':
                 outcome['phase'], outcome['error'] = REFUSED, f'its journal stays {mode}'
                 return
-            if scan.change_counter(store) != counter:
+            def writes_seen() -> int:  # by others; asked through `live`: a second handle on the file would drop its lock
+                return live.execute('PRAGMA data_version').fetchone()[0]
+
+            seen = guard.take(live, writes_seen)
+            is_moved = scan.change_counter(store) != counter
+            if not is_moved:
+                try:
+                    guard.keep(live)  # waits for a writer, whose rows no aside copy has
+                except sqlite3.OperationalError as error:
+                    outcome['phase'], outcome['error'] = REFUSED, f'it could not be locked ({error})'
+                    return
+                is_moved = writes_seen() != seen
+            if is_moved:
                 outcome['phase'], outcome['error'] = REFUSED, 'a write came after its aside copy'
                 return
             outcome['phase'] = COPIED
@@ -131,6 +156,8 @@ def _restore(backup: Path, store: Path, counter: bytes) -> tuple[str, str | None
             outcome['error'] = f'not done in {RESTORE_SECONDS} s'
         except BaseException as error:  # noqa: BLE001 - reported; the state is read after
             outcome['error'] = f'{type(error).__name__}: {error}'
+        finally:
+            guard.close()
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
@@ -141,7 +168,8 @@ def _restore(backup: Path, store: Path, counter: bytes) -> tuple[str, str | None
     if thread.is_alive():
         return UNKNOWN, 'the restore did not stop when interrupted'
     source.close()
-    live.close()
+    if not live.in_transaction:  # else the guard holds it
+        live.close()
     return outcome['phase'], outcome.get('error')
 
 

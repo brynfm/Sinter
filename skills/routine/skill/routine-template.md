@@ -5,7 +5,7 @@ checks the file and turns it into a saved routine.
 
 ## The fields at the top
 
-All nine are needed, one per line, between the two `---` lines. Capital letters in a field's name do not matter.
+All are needed, one per line, between the two `---` lines. Capital letters in a field's name do not matter.
 
 - name: lowercase letters, digits and single hyphens, like `weekly-note`. The saved routine is called
   `routine-weekly-note`. It cannot hold `claude` or `anthropic`.

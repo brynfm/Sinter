@@ -60,10 +60,12 @@ Order, whatever the surface:
    Open questions, the user decides.
 3. **Scaffold** from the templates (`<skill folder>/templates/`, `<skill folder>` = the folder this file was read
    from): `.gitignore` from `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game = engine
-   undecided; combine when the project mixes them); `README.md` and `CLAUDE.md` from their templates,
+   undecided; combine when the project mixes them); `README.md` and `AGENTS.md` (the project's guide) from their templates,
    placeholders filled from step 1 (README title = the
-   product name, CLAUDE.md title = the code name). An existing README or
-   CLAUDE.md is never overwritten: show which template sections it lacks, ask. The design document goes in
+   product name, AGENTS.md title = the code name). An existing README, AGENTS.md or
+   CLAUDE.md is never overwritten: show which template sections it lacks, ask. A CLAUDE.md with text stays the guide:
+   no AGENTS.md beside it. Claude Code skips an AGENTS.md when a folder above holds a CLAUDE.md or a CLAUDE.local.md
+   lies beside it: then also write by hand a CLAUDE.md of the one line `@AGENTS.md`, nothing more. The design document goes in
    `docs/design/source/brief.<ext>` (a neutral name: the user's file name may hold the product name; the Source map
    keeps its original title), with the `.gitattributes` line `docs/design/source/** -text`,
    unless the user calls it confidential or it is very large; confidential ->
@@ -85,7 +87,7 @@ Order, whatever the surface:
    every test off the project's real data: a temp folder as each test's working directory and a suite-wide guard
    (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's folders (a red run
    executes the bug). The temp folder is the run's own, and a passing run fails on anything left in it (the testing
-   skill's adopt mode, step 6). The CLAUDE.md gates table names each gate's one command. Then the smallest feature the user
+   skill's adopt mode, step 6). The guide's gates table names each gate's one command. Then the smallest feature the user
    can try. The skeleton's manifest carries the Licence line's SPDX id (code and assets: the code id, or
    <code id> AND <assets id> (such as MIT AND CC-BY-4.0) when the package ships the assets): package.json
    "license" (none: "UNLICENSED" + "private": true); pyproject.toml license + license-files (PEP 639, when its build
@@ -94,7 +96,7 @@ Order, whatever the surface:
    Never add publishing just for this. No manifest: nothing. Licensed: files that take comments
    open with SPDX-License-Identifier: <id> (the file's own licence id: code or assets) and
    SPDX-FileCopyrightText: <year> <holder>; a licensed file that cannot (images, audio, binaries) gets a
-   `.license` sidecar with the same two lines; a rule written into the CLAUDE.md Architecture rules keeps them on
+   `.license` sidecar with the same two lines; a rule written into the guide's Architecture rules keeps them on
    new files.
 
 Kind of project (mix where it spans two):
@@ -131,7 +133,7 @@ No repository here: build the scaffold in the sandbox and hand it over as one zi
 In a cloud session the folder is a git clone already: no `git init`. A local folder that is not a repo yet: `git init` on the user's yes.
 
 - Look first: an empty or near-empty repo (a README, a `.gitignore`) takes every step; an existing one gets no
-  scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes. Either way, a design
+  scaffold: read its README and guide (`AGENTS.md` or `CLAUDE.md`, the one with the text), then propose only the missing parts, each on yes. Either way, a design
   document still goes in `docs/design/source/brief.<ext>` (step 3's rule) unless confidential or very large.
 - Before staging, check each original with `git --literal-pathspecs ls-files -- <path>` from the repo root.
   Protect untracked originals in the repo. Find the local exclude file with
@@ -141,6 +143,9 @@ In a cloud session the folder is a git clone already: no `git init`. A local fol
 - After the scaffold: the knowledge skill's setup mode (its `setup` command, then the project part), then one decision
   note: the design document v1 at its path.
 - Once the first plan's test gate passes: the testing skill's adopt mode writes `.claude/tests.json` (targets, the full
-  command, a budget) and records the first full run. From then on: targeted tests while working (the testing skill's
-  `run --since <BASE>`), the full suite at key gates.
+  command, a budget) and records the first full run. From then on: one targeted run per finished job (the testing skill's
+  `run --since <BASE>`);
+  the main run (`run --main`; no target marked `main: true`: `run --full`) for a publish, a playtest, what the
+  project guide names, before irreversible work, or when the user asks;
+  the full run (`run --full --fresh`) only before production.
 - Commit by pathspec and push the working branch: the machine may be thrown away when the session ends.

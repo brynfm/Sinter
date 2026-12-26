@@ -16,8 +16,10 @@ from sessions_store import Connection, get_setting, set_setting, StoreError
 
 SETTING = 'msg_trust'  # {'on': bool, 'at': stamp, 'by': a sessions row or 'user'}
 BY_TRUST = 'trust'  # admitted_by of a chat the switch let in
+BY_START = 'start'  # admitted_by of a chat the user's press started: for the coordinator's seat, or from an offer
+BY_PRESS = 'press'  # admitted_by of a waiting chat the user let in by a press in VS Code
 TRUSTED = 'Codex trust on since {at}, by {by}: a Codex chat the user opens in this folder joins messages without a code'
-UNTRUSTED = 'Codex trust off: each Codex chat needs a code the user hands over'
+UNTRUSTED = "Codex trust off: a Codex chat needs a code the user hands over, unless the user's press let it in"
 STAYS = 'Chats that joined stay members: msg members lists them, msg revoke <id> ends one.'
 
 
@@ -43,8 +45,11 @@ def line(conn: Connection) -> str:
 def lets_in(env: Mapping[str, str], project: Path, conn: Connection, thread_hash: str) -> bool:
     """The switch is on, this thread was never revoked here, and Codex's own file says the user opened it in exactly
     this project's main folder (never the shell's folder: any chat can cd)."""
-    if since(conn) is None or msg_store.was_revoked(conn, thread_hash):
-        return False
+    return since(conn) is not None and not msg_store.was_revoked(conn, thread_hash) and user_opened(env, project, thread_hash)
+
+
+def user_opened(env: Mapping[str, str], project: Path, thread_hash: str) -> bool:
+    """Codex's own file says the user opened this thread in exactly this project's main folder; anything unclear: False."""
     chat = codex_chats.find_chat(env, thread_hash)
     folder = codex_chats.user_folder(chat) if chat is not None else None
     return folder is not None and _same(folder, project)
@@ -53,7 +58,7 @@ def lets_in(env: Mapping[str, str], project: Path, conn: Connection, thread_hash
 def _same(first: Path, second: Path) -> bool:
     try:
         return os.path.normcase(first.resolve()) == os.path.normcase(second.resolve())
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a folder no path can be
         return False
 
 

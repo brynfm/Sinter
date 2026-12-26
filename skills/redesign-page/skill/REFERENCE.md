@@ -197,7 +197,7 @@ Goal: a brief that makes Claude Design return an HTML mockup that is (a) on-pale
    - Match the structure/spacing/hierarchy of the mockup using `dbc.Row/Col/Card` +
      Bootstrap utilities.
 5. **Verify.** `python -c "from gui.app import create_app; create_app()"`; then call the
-   page function to ensure it renders. Optionally drive it headless (see `CLAUDE.md` →
+   page function to ensure it renders. Optionally drive it headless (see the project's guide →
    "Verifying the GUI in a browser (Playwright)"). Append PASS/FAIL + notes to
    `MERGE_NOTES.md`.
 

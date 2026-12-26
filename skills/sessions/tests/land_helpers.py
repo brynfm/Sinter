@@ -1,7 +1,9 @@
 """Helpers the `sessions.py land` test files share (j208, landing-gate plan T2a): the guard that keeps every land call
 inside the test's temp folder, and a main tree with lane worktrees to land from."""
 import json
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -112,37 +114,105 @@ def _write(path, text):
     path.write_bytes(text.encode('utf-8'))
 
 
-def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2')):
+COUNTED = {'flags': [{'path': '*', 'measure': 'tests', 'status': 'WARN', 'tests': 9, 'modules': 1, 'limit': 5}]}
+
+
+def new_test_counter(repo, answer):
+    """The installed testing.py in `repo`'s config, asked as a landing asks: prints `answer`, JSON unless text."""
+    _write(Path(repo.env['CLAUDE_CONFIG_DIR']) / 'skills' / 'testing' / 'testing.py', NL.join([
+        'import sys', "assert sys.argv[1] == 'shape' and sys.argv[4:] == ['--only', 'tests', '--json']",
+        f'print({(answer if isinstance(answer, str) else json.dumps(answer))!r})']))
+
+
+# A copied file has another creation time: git compares only size and mtime, so the copied index stays true.
+COPY_CONFIG = NL.join(['[core]', 'trustctime = false', 'checkStat = minimal', ''])
+_BUILT = {}  # (this worker's temp folder, name) -> (the repository built there, what its build returned)
+
+
+def built_once(tmp_path, name, target, build):
+    """Copies into `target` the repository `build(folder)` makes the first time a test worker asks for `name`; returns
+    what build returned. Its config must hold COPY_CONFIG. A copy takes a quarter of the time git needs."""
+    key = tmp_path.parent, name
+    if key not in _BUILT:
+        (tmp_path.parent / 'built-once').mkdir(exist_ok=True)
+        # its own folder each time: what a failed build left holds read-only objects
+        made = Path(tempfile.mkdtemp(prefix=name + '-', dir=tmp_path.parent / 'built-once')).resolve()
+        _BUILT[key] = made, build(made)
+    made, answer = _BUILT[key]
+    shutil.copytree(made, target, dirs_exist_ok=True)
+    for link in (target / '.git' / 'worktrees').glob('*/gitdir'):  # git keeps both links of a worktree absolute
+        _replace(link, made, target.resolve())
+        _replace(Path(link.read_text(encoding='utf-8').strip()), made, target.resolve())
+    return answer
+
+
+def committed_once(tmp_path, name, folder, add=('-A',)):
+    """`folder` as a repository whose one commit `base` holds the files in it that `add` names, made once per worker
+    and copied in; returns that commit."""
+    def build(made):
+        shutil.copytree(folder, made, dirs_exist_ok=True)
+        git_ok(made, 'init', '-q')
+        with open(made / '.git' / 'config', 'a', encoding='utf-8') as config:
+            config.write(COPY_CONFIG)
+        git_ok(made, 'add', *add)
+        git_ok(made, '-c', 'user.name=Owner', '-c', 'user.email=owner@example.invalid', 'commit', '-q', '-m', 'base')
+        return git_ok(made, 'rev-parse', 'HEAD')
+
+    return built_once(tmp_path, name, folder, build)
+
+
+def _replace(path, old, new):
+    old, new = (folder.as_posix().encode() + b'/' for folder in (old, new))
+    text = path.read_bytes()
+    assert old in text, (path, text)
+    with open(path, 'r+b') as file:  # not 'wb': Windows refuses that on git's hidden .git file
+        file.write(text.replace(old, new))
+        file.truncate()
+
+
+def _nothing_more(main):
+    """lane_repo's `more` of a plain lane repository."""
+
+
+def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2'), more=_nothing_more):
     """A main tree on branch main with tools/ committed as `base`, an untracked plan.md (PLAN), and one lane worktree
     per agent at .claude/worktrees/agent-<id> on branch worktree-agent-<id>. No machine or user git config reaches
-    it."""
+    it. more(main): what a test file adds to every copy (a module function: its name keys the copy), made once too."""
     empty = tmp_path / 'gitconfig'
     empty.write_text('', encoding='utf-8')
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
-    # One init instead of separate branch and config commands for every fixture.
+    main = project(tmp_path, 'Main', set_up=False)
+    base = built_once(tmp_path, '-'.join(['lanes', *agents, more.__name__]), main,
+                      lambda folder: _build_lanes(folder, agents, more))
+    monkeypatch.chdir(main)
+    config = tmp_path / 'config'
+    config.mkdir(exist_ok=True)
+    return LaneRepo(main, {agent: _lane(main, agent) for agent in agents}, base, {'CLAUDE_CONFIG_DIR': str(config)})
+
+
+def _lane(main, agent):
+    return main / '.claude' / 'worktrees' / ('agent-' + agent)
+
+
+def _build_lanes(main, agents, more):
+    # One init instead of separate branch and config commands.
     # Use a private template so an inherited GIT_TEMPLATE_DIR cannot supply hooks.
-    template = tmp_path / 'lane-template'
+    template = main.parent / (main.name + '-template')
     _write(template / 'HEAD', 'ref: refs/heads/main' + NL)
     _write(template / 'config', NL.join(['[user]', 'name = Lane Tester', 'email = lane.tester@example.invalid',
-                                         '[commit]', 'gpgsign = false', '']))
-    main = project(tmp_path, 'Main', set_up=False)
+                                         '[commit]', 'gpgsign = false', COPY_CONFIG]))
     git_ok(main, 'init', '-q', '--template=' + str(template))
-    monkeypatch.chdir(main)
     for path in TRACKED:
         _write(main / path, 'x = 1' + NL)
     _write(main / '.claude' / 'tests.json', json.dumps({'version': 1, 'targets': []}) + NL)
     git_ok(main, 'add', '.')
     git_ok(main, 'commit', '-q', '-m', 'base')
-    base = git_ok(main, 'rev-parse', 'HEAD')
     _write(main / 'plan.md', PLAN)
-    lanes = {}
     for agent in agents:
-        git_ok(main, 'worktree', 'add', '-q', '.claude/worktrees/agent-' + agent, '-b', 'worktree-agent-' + agent)
-        lanes[agent] = main / '.claude' / 'worktrees' / ('agent-' + agent)
-    config = tmp_path / 'config'
-    config.mkdir(exist_ok=True)
-    return LaneRepo(main, lanes, base, {'CLAUDE_CONFIG_DIR': str(config)})
+        git_ok(main, 'worktree', 'add', '-q', str(_lane(main, agent)), '-b', 'worktree-agent-' + agent)
+    more(main)
+    return git_ok(main, 'rev-parse', 'HEAD')
 
 
 def commit(folder, message='change'):

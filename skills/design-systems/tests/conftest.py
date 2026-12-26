@@ -16,8 +16,8 @@ def confined(tmp_path, monkeypatch):
     """A test that forgets env or --project still never reaches the real ~/.claude or Sinter's own files."""
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
     monkeypatch.setenv('SINTER_DESIGN_SYSTEMS_SHIPPED', str(tmp_path / 'shipped'))
-    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
-    monkeypatch.setenv('USERPROFILE', str(tmp_path / 'home'))
+    monkeypatch.setenv('HOME', str(tmp_path))  # home: the walk for instruction files above a project ends here
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
 

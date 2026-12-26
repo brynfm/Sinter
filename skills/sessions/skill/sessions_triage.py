@@ -16,7 +16,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 import sessions_tagged  # beside this script: tag and flag readers (j478 B, F1)
 from sessions_base import (_age, JOB_HANDLE, _line, process_state, Refusal, _stamp, State, TRIAGE_DUE_DAYS,
                            TRIAGE_NOTE)
-from sessions_coordination import Coordinator, project_coordinator
+from sessions_coordination import Coordinator, CoordinatorRecord
+from sessions_seat import project_seat
 from sessions_directory import build_directory, Caller, Directory, _session_caller
 from sessions_files import load_session_files, _reading, _writing
 from sessions_sender_verbs import sender_line
@@ -32,12 +33,12 @@ CLOSE_HINT = 'Close: sessions.py triage close j<N>,j<M> --why "<line>" [--done].
 
 # -- due: put first, never woken ---------------------------------------------------------------------------------------
 
-def _due_last(project: Path, directory: Directory, coordinator: Coordinator, session_id: str,
+def _due_last(project: Path, directory: Directory, coordinator: CoordinatorRecord, holder: str | None, session_id: str,
               now: datetime) -> str | None:
     """The session's last triage date ('never' when none) when its triage is due; None when not. The coordinator
-    itself never triages here (the board shows it no line, go answers it first). Reads only."""
+    itself (`holder`) never triages here (the board shows it no line, go answers it first). Reads only."""
     ids = _ids_of(directory, session_id)
-    if coordinator.holder in ids or any(row.coordinator for row in directory.running if row.session_id == session_id):
+    if holder in ids or any(row.coordinator for row in directory.running if row.session_id == session_id):
         return None
     work = session_work(project, directory, coordinator, now).get(session_id)
     if work is None or not triage_due(coordinator, ids, work, now):
@@ -49,12 +50,12 @@ def _due_last(project: Path, directory: Directory, coordinator: Coordinator, ses
 def caller_due(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
                state_of: Callable[[int, int | None], State] = process_state) -> bool:
     """The caller's own triage is due (go, jobs, backlog). No coordinator: never. Reads only."""
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None or not caller.session_id:
+    seated = project_seat(caller.root)
+    if seated is None or not caller.session_id:
         return False
     directory = build_directory(root, env, now, state_of, caller=caller)
     session_id = directory.aliases.get(caller.session_id, caller.session_id)
-    return _due_last(caller.root, directory, coordinator, session_id, now) is not None
+    return _due_last(caller.root, directory, seated.record, seated.session_id, session_id, now) is not None
 
 
 def print_first(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
@@ -64,11 +65,12 @@ def print_first(root: Path, env: Mapping[str, str], now: datetime, caller: Calle
         print(TRIAGE_FIRST)
 
 
-def grant_line(project: Path, directory: Directory, coordinator: Coordinator, session_id: str, name: str,
+def grant_line(project: Path, directory: Directory, coordinator: CoordinatorRecord, session_id: str, name: str,
                now: datetime) -> None:
     """`grant` to a session whose triage is due: its first task, for the coordinator to pass on in the handover it
     sends anyway (no queue entry, no message of its own)."""
-    last = _due_last(project, directory, coordinator, session_id, now)
+    holder = coordinator.holder if isinstance(coordinator, Coordinator) else None
+    last = _due_last(project, directory, coordinator, holder, session_id, now)
     if last is not None:
         print(f"{name}'s first task: triage its own list (last {last}).")
 
@@ -139,7 +141,8 @@ def run_triage_list(root: Path, env: Mapping[str, str], now: datetime, hints: bo
     `possible repeat of j<M>`. Outside work's text framed (j58), so no line of it passes for one of these. Reads
     only."""
     caller = _session_caller(root, env, writes=False)
-    coordinator = project_coordinator(caller.root)
+    seated = project_seat(caller.root)
+    coordinator = seated.record if seated is not None else None
     directory = build_directory(root, env, now, state_of, caller=caller)
     session_id = directory.aliases.get(caller.session_id, caller.session_id)
     work = session_work(caller.root, directory, coordinator, now).get(session_id)
@@ -255,12 +258,12 @@ def run_triage_done(root: Path, env: Mapping[str, str], now: datetime) -> int:
     again after TRIAGE_DUE_DAYS, or sooner when a job is tagged or flagged after it. Refused for a caller that is no
     session of this project, and in a project with no coordinator (the stamp has no home)."""
     caller = _session_caller(root, env, need_records=False)
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
+    seated = project_seat(caller.root)
+    if seated is None:
         raise Refusal('This project has no coordinator: the triage stamp lives in its record, so nothing was written.')
     directory = build_directory(root, env, now, caller=caller)
     session_id = directory.aliases.get(caller.session_id, caller.session_id)
-    work = session_work(caller.root, directory, coordinator, now).get(session_id)
+    work = session_work(caller.root, directory, seated.record, now).get(session_id)
     if work is None or not {session_id, caller.session_id} & set(load_session_files(caller.root)):
         raise Refusal('This session is not registered in this project: register it first (sessions.py register).')
     today = now.astimezone().date().isoformat()

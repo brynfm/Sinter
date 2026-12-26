@@ -264,6 +264,34 @@ def test_start_lock_unreadable_lock_waits_then_busy(state, monkeypatch):
             pytest.fail('taken while unreadable')
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='a deleted file lingers on Windows only')
+def test_start_lock_gone_between_the_refusal_and_the_look(state, monkeypatch):
+    """Fault: a lock whose delete ends just after it refused the next one's file fails that run with a traceback. A
+    folder that takes no file still raises."""
+    refusals = []
+    real_open = os.open
+
+    def refused(path, *how):
+        if str(path).endswith('start.lock') and len(refusals) < most:
+            refusals.append(path)
+            raise PermissionError(13, 'being deleted', str(path))
+        return real_open(path, *how)
+
+    monkeypatch.setattr(pi_state.os, 'open', refused)
+    monkeypatch.setattr(pi_state, 'LOCK_PAUSE_SECONDS', 0)
+    most = 2
+    with start_lock(state, NOW):
+        assert len(refusals) == 2
+    most = 1000
+    with pytest.raises(PermissionError):
+        with start_lock(state, NOW):
+            pytest.fail('taken where no file can be made')
+    refusals.clear()
+    with pytest.raises(PermissionError):  # a try-lock says so too, never "busy"
+        with pi_state.pi_file_lock(state / 'start.lock', NOW, 'busy {holder} {path}', 0.0):
+            pytest.fail('taken where no file can be made')
+
+
 def test_read_run_liveness_from_pid_not_status(state):
     pid, start = _me()
     write_record(state, 'j1-1', {'job': 'j1', 'state': 'done', 'runnerPid': pid, 'runnerStart': start})

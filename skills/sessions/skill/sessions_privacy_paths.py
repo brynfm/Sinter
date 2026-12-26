@@ -12,10 +12,10 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from outside_hook_privacy import ConfigUnreadable, check_pattern
+from outside_hook_privacy import ConfigUnreadable, check_pattern, one_form
 from privacy_hooks_install import Change
 from sessions_base import AGREEMENT, Refusal, _home, _real
-from sessions_claude_md import CLAUDE_MD
+from instruction_files import NAMES
 from sessions_files import _key
 
 SETTINGS = Path('.claude') / 'settings.json'  # Claude Code project settings: `Read(/x)` = x below that root (T1)
@@ -37,7 +37,7 @@ def _fold() -> bool:
 
 
 def _same(first: str, second: str) -> bool:
-    return first.casefold() == second.casefold() if _fold() else first == second
+    return one_form(first, _fold()) == one_form(second, _fold())
 
 
 def _checked(pattern: str, target: str) -> str:
@@ -63,7 +63,7 @@ def _disk_case(top: str, relative: str) -> str:
             listed = os.listdir(folder)
         except OSError:
             listed = []
-        found = name if name in listed else next((entry for entry in listed if entry.casefold() == name.casefold()),
+        found = name if name in listed else next((entry for entry in listed if one_form(entry, True) == one_form(name, True)),
                                                  name)
         names.append(found)
         folder = os.path.join(folder, found)
@@ -151,25 +151,31 @@ def _common_git_dir(tree: Path) -> str | None:
 
 
 def workspace_of(repo_top: Path) -> Path | None:
-    """P9: the nearest folder above the repo holding .claude/settings.json, CLAUDE.md, the agreement or .git. The walk
-    stops below home (sessions_files.project_root), at a folder whose .claude is Claude Code's own config, and at the
+    """P9: the nearest folder above the repo holding .claude/settings.json, CLAUDE.md, the agreement or .git; none: the
+    nearest one holding an AGENTS.md (one between repo and workspace never takes the workspace's denies). The walk stops
+    below home (sessions_files.project_root), at a folder whose .claude is Claude Code's own config, and at the
     main tree of a linked worktree (same repository store: review M2, a worktree under `<repo>/.claude/worktrees` never
     writes the main tree's settings). An independent repo nested in an outer one (own store, a submodule too) has the
     outer as its workspace (final-b I1, D22: a session opened there loads no inner settings)."""
     home = _home()
     homes = {_key(home), _real(home)} if home is not None else set()
     config = os.environ.get('CLAUDE_CONFIG_DIR')
+    guided: Path | None = None  # by its AGENTS.md alone
     for candidate in Path(os.path.abspath(repo_top)).parents:
         if _key(candidate) in homes or _real(candidate) in homes:
-            return None
+            return guided
         if config and _real(candidate / '.claude') == _real(Path(config)):
-            return None
+            return guided
+        if (candidate / '.claude' / 'projects').is_dir():  # an account's home, HOME set to another place (sudo)
+            return guided
         if os.path.lexists(candidate / '.git'):
             store = _common_git_dir(Path(os.path.abspath(repo_top)))  # unreadable: no workspace, as before
             return None if store is None or store == _common_git_dir(candidate) else candidate
-        if any((candidate / name).is_file() for name in (SETTINGS, CLAUDE_MD, AGREEMENT)):
+        if any((candidate / name).is_file() for name in (SETTINGS, NAMES[1], AGREEMENT)):
             return candidate
-    return None
+        if guided is None and (candidate / NAMES[0]).is_file():
+            guided = candidate
+    return guided
 
 
 def _prefix(top: Path, workspace: Path) -> str:

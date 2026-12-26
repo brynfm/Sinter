@@ -8,9 +8,9 @@ import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Callable
 
 from sinterlib import config
 from sinterlib import plan as planning
@@ -33,7 +33,10 @@ FIRST_BACKUP_TEXT = ('This machine before Sinter was first installed: its files 
 FIRST_BACKUP_TEXTS = {config.CODEX: (  # F-11: Codex backs up no settings.json, and its uninstall removes this folder
     'This home before Sinter for Codex was first installed: the files the install replaced, as they were. '
     'sinter.py uninstall --harness codex puts your AGENTS.md text back from ~/.codex/sinter/own.md, then removes this '
-    'folder with the rest of ~/.codex/sinter.\n')}
+    'folder with the rest of ~/.codex/sinter.\n'),
+    config.PI: ("Pi's agent folder before Sinter for Pi was first installed: the files the install replaced, as they were. "
+                'sinter.py uninstall --harness pi puts your AGENTS.md text back from sinter/own.md and leaves this folder: '
+                'copy any other file back yourself.\n')}
 MANIFEST = 'apply.json'  # j172 D5: what an apply writes, in its backup folder; rollback reads it
 INSTALL_DONE_MARK = 'INSTALLED.txt'  # an install's folder once its record is written; none = it stopped (final I1)
 ROLLBACK_DONE_MARK = 'ROLLED-BACK.txt'  # a rollback's folder once all of it is written (rollback.DONE_MARK)
@@ -153,10 +156,17 @@ def backup_folders(data: Path, state: str | None = None) -> list:
 def read_manifest(folder: Path):
     """A folder's apply.json as a dict; None when absent or damaged (a write stopped part way: not ready, safe)."""
     try:
-        data = json.loads((folder / MANIFEST).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        return _manifest((folder / MANIFEST).read_bytes())
+    except OSError:
         return None
-    return data if isinstance(data, dict) else None
+
+
+def _manifest(data: bytes | None):
+    try:
+        found = json.loads(data.decode('utf-8')) if data is not None else None
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def rollback_ready(ctx, made) -> bool:
@@ -181,9 +191,10 @@ def undo_command(ctx, made) -> str:
 
 def stopped_rollback(data: Path, state: str | None = None):
     """Final M1: the newest backup folder (backup_folders) when it is a rollback stopped part way (its manifest, no done
-    mark); else None. An install over it would call the half-reverted files edited and offer adopt (old bytes in)."""
+    mark); else None. An install over it would call the half-reverted files edited and offer adopt (old bytes in). A
+    manifest that is there but cannot be read refuses: it may be such a rollback's."""
     folders = backup_folders(data, state)
-    manifest = read_manifest(folders[-1]) if folders else None
+    manifest = _manifest(config.read_if_there(folders[-1] / MANIFEST)) if folders else None
     if manifest is None or not isinstance(manifest.get('rollback'), dict):
         return None
     return None if (folders[-1] / ROLLBACK_DONE_MARK).is_file() else folders[-1]
@@ -236,6 +247,48 @@ def _same_state(one, other) -> bool:
     return json.dumps(one, sort_keys=True) == json.dumps(other, sort_keys=True)
 
 
+LEFT = 'left_to_items'  # manifest key: a whole list leaving, `new` = the single items of it written back
+
+
+def _has_left(item: dict, settings: dict) -> bool:
+    """Whether a list marked LEFT is gone from settings.json: none of its own values there, whatever the person added."""
+    live = owned_settings.read(settings, owned_settings.Entry('', tuple(item['path']), None))
+    return not isinstance(live, list) or not any(each in live for each in item.get('old', []) if each not in item['new'])
+
+
+def take_over_lists(ctx, record) -> None:
+    """Before the plan: `record` with what a stopped install wrote into the lists a person fills too. It wrote
+    settings.json but no record, so its items would read as the person's, or as edited."""
+    stopped = None if ctx.harness != CLAUDE or config.files_only(ctx) else \
+        stopped_install(ctx, planning.record_path(ctx.data))
+    if stopped is None:
+        return
+    settings = owned_settings.load(ctx.claude / 'settings.json')
+    changes = [(item, item['id'].removeprefix('settings:')) for item in stopped[1]['items'] if item['kind'] == 'setting']
+    waiting = {entry_id for item, entry_id in changes if item.get(LEFT) and not _has_left(item, settings)}
+    for item, entry_id in changes:
+        whole = owned_settings.whole_list(item['path'])
+        if item.get(LEFT):
+            if entry_id not in waiting:
+                record.settings.pop(entry_id, None)
+        elif 'new' in item and whole not in waiting and (whole or owned_settings.is_shared_list(item['path'])) \
+                and _same_state(_live_state(ctx, item, settings), item['new']):
+            if not whole:  # the list whole took over from its single items
+                record.settings = {each: kept for each, kept in record.settings.items()
+                                   if owned_settings.whole_list(kept['path']) != entry_id}
+            record.settings[entry_id] = {'path': item['path'], 'hook': False, 'value': item['new']}
+
+
+def _theirs(items: list, record, before: Path) -> set:
+    """Entry ids of single items in a shared list that were there before Sinter wanted them: the person's, never
+    recorded, so never removed. `before`: settings.json before a first apply, whose stopped try may have written them;
+    read only when there is such an item, since a files-only install never needs it readable."""
+    found = [item.entry for item in items if item.entry is not None and item.action == planning.SAME
+             and item.entry.id not in record.settings and owned_settings.whole_list(item.entry.path) is not None]
+    saved = owned_settings.load(before) if found and before.is_file() else {}
+    return {entry.id for entry in found if owned_settings.read(saved, entry) is not owned_settings.MISSING}
+
+
 def _carried(ctx, stopped, settings: dict) -> list:
     """Final I1: the stopped install's items this machine still holds as it wrote them (live == `new`), its order.
     Their `old` goes into this apply's manifest, so one rollback puts back the machine before the FIRST attempt; that
@@ -244,7 +297,8 @@ def _carried(ctx, stopped, settings: dict) -> list:
         return []
     states = [(item, item.get('new', owned_settings.MISSING) if item['kind'] == 'setting' else item.get('new_sha'))
               for item in stopped[1]['items']]
-    return [item for item, new in states if _same_state(_live_state(ctx, item, settings), new)]
+    return [item for item, new in states
+            if (_has_left(item, settings) if item.get(LEFT) else _same_state(_live_state(ctx, item, settings), new))]
 
 
 def _merge_carried(carried: list, own: list) -> list:
@@ -348,9 +402,10 @@ def prune_backups(data: Path) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
-def _backup(ctx, items, now, first=False) -> Path:
+def _backup(ctx, items, now, first=False, prune=True) -> Path:
     """`first`: no install record yet, so the folder is the machine before Sinter: every live file the plan names and
-    settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it."""
+    settings.json, whatever changes, marked; kept forever (A-F1), and uninstall restores from it. `prune` off: every older folder
+    stays."""
     folder = new_backup_folder(ctx.data, now)  # made even when nothing is replaced
     try:
         for item in items:
@@ -366,7 +421,8 @@ def _backup(ctx, items, now, first=False) -> Path:
         if first:
             text = FIRST_BACKUP_TEXTS.get(getattr(ctx, 'harness', CLAUDE), FIRST_BACKUP_TEXT)
             (folder / FIRST_BACKUP_MARK).write_text(text, encoding='utf-8')
-        prune_backups(ctx.data)
+        if prune:
+            prune_backups(ctx.data)
     except BaseException:  # final M3: a half folder (no apply.json) would block every later rollback
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -376,13 +432,14 @@ def _backup(ctx, items, now, first=False) -> Path:
 def prune_folders(claude: Path, removed: list, whole: bool = False) -> list:
     """After removals (E-F4): each folder a removed file leaves holding only caches goes, walking up. Install: inside
     skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it. A Codex id
-    (write root = home, M6): inside .agents/skills/<name> only, whole or not; never .agents/skills, .agents or .codex.
+    (write root = home, M6): inside .agents/skills/<name> or .sinter/skills/<name> only, whole or not; never
+    above.
     Returns the folders that could not go (a locked file: review M6); the walk above each stops there."""
     top = claude.resolve()
     failed = []
     for item_id in sorted(set(removed), key=lambda each: -len(Path(each).parts)):
         parts = Path(item_id).parts
-        codex_id = parts[:1] in (('.agents',), ('.codex',))
+        codex_id = parts[:1] in (('.agents',), ('.codex',), ('.sinter',))
         if codex_id:
             skill = top / parts[0] / parts[1] / parts[2] if len(parts) >= 4 and parts[1] == 'skills' else None
         else:
@@ -404,11 +461,16 @@ def prune_folders(claude: Path, removed: list, whole: bool = False) -> list:
 
 @dataclass(frozen=True)
 class FirstPart:
-    """Files another record owns (Codex: the shared skills): written and removed before the rest, then
-    `save` writes that record (`label` names it in a stop line); this install's record never lists them."""
+    """Files another record owns (Codex: Sinter's own root, the shared skills): written and removed before the rest,
+    then `save` writes that record (`label` names it in a stop line); this install's record never lists them.
+    `begin` runs before the first of them, `finish` once this install's record is written; `saved`: the ids among them
+    that `save` writes itself."""
     owns: Callable[[str], bool]
     save: Callable[[], None]
     label: str
+    begin: Callable[[], None] = lambda: None
+    finish: Callable[[], None] = lambda: None
+    saved: tuple = ()
 
 
 class Stopped(Refusal):
@@ -425,14 +487,19 @@ def _file_change(item_id: str, old, new) -> dict:
     return {'id': item_id, 'kind': 'file', 'action': action, 'old_sha': _sha_or_none(old), 'new_sha': _sha_or_none(new)}
 
 
-def _setting_change(item, live: dict) -> dict:
-    """A manifest settings item: the live entry value before and the value written; a key absent = no entry (C1)."""
+def _setting_change(item, live: dict, entries: list = ()) -> dict:
+    """A manifest settings item: the live entry value before and the value written; a key absent = no entry (C1). A
+    whole list leaving while others of `entries` write single items of it back: those items are what is written."""
     out = {'id': item.id, 'kind': 'setting', 'path': list(item.entry.path), 'hook': item.entry.hook}
     before = owned_settings.read(live, item.entry)
     if before is not owned_settings.MISSING:
         out['old'] = before
+    left = [each.new for each in entries if each.new is not None
+            and owned_settings.whole_list(each.entry.path) == item.entry.id]
     if item.new is not None:
         out['new'] = item.new
+    elif left:
+        out.update({'new': left, LEFT: True})
     return out
 
 
@@ -455,9 +522,9 @@ def check_blocked(ctx, items: list, discard: list) -> None:
 
 
 def run(ctx, record, items: list, discard: list, now, sandbox: bool = False,
-        first_part: FirstPart | None = None) -> tuple:
+        first_parts: Sequence[FirstPart] = ()) -> tuple:
     """(lines, the backup folder this apply made or None). `sandbox`: install --sandbox (a local list takes the rule
-    here, review I1). `first_part`: files written, removed and recorded before the rest (FirstPart)."""
+    here, review I1). `first_parts`: files written, removed and recorded before the rest, in this order."""
     check_blocked(ctx, items, discard)
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
@@ -494,7 +561,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False,
             if carried:
                 _carry_old_bytes(stopped[0], folder, carried)
             own = ([_file_change(item.id, item.old, item.new) for item in adds + removals] +
-                   [_setting_change(item, live) for item in entries] +
+                   [_setting_change(item, live, entries) for item in entries] +
                    [_file_change(item.id, item.old, item.new) for item in claude_md] +
                    ([{'id': list_id, 'kind': 'machine_list', 'old_sha': _sha_or_none(listed.old),
                       'new_sha': _sha_or_none(listed.new)}] if listed is not None else []))
@@ -508,13 +575,19 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False,
             if carried:
                 out.append(f'Finishing the install stopped part way ({posix(stopped[0])}): one rollback undoes both.')
         live_next = True
-        owned = first_part.owns if first_part is not None else (lambda item_id: False)
-        for part in ((True, False) if first_part is not None else (False,)):
+
+        def owner(item_id: str) -> FirstPart | None:
+            return next((part for part in first_parts if part.owns(item_id)), None)
+
+        for part in (*first_parts, None):
+            if part:
+                at = part.label
+                part.begin()
             for item in adds:
-                if owned(item.id) == part:
+                if owner(item.id) is part and not (part and item.id in part.saved):
                     at = item.id
                     write_bytes(ctx.claude / item.id, item.new)
-            part_removals = [item for item in removals if owned(item.id) == part]
+            part_removals = [item for item in removals if owner(item.id) is part]
             for item in part_removals:
                 at = item.id
                 (ctx.claude / item.id).unlink(missing_ok=True)
@@ -522,14 +595,15 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False,
             out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.'
                     for folder in prune_folders(ctx.claude, [item.id for item in part_removals])]
             if part:
-                at = first_part.label
-                first_part.save()
+                at = part.label
+                part.save()
         if entries:
             at = 'settings.json'
             # Read again (review M1): another session's change while the files were written stays; the early read
             # refused before any write and gave the manifest's `old`.
             current = owned_settings.load(ctx.claude / 'settings.json')
-            for item in entries:
+            # single items of a list last: that list leaving whole takes them along
+            for item in sorted(entries, key=lambda each: owned_settings.whole_list(each.entry.path) is not None):
                 if item.new is None:
                     owned_settings.remove(current, item.entry)
                 else:
@@ -550,11 +624,16 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False,
         record.harness = ctx.harness if ctx.harness != CLAUDE else ''
         record.level = ctx.machine.get('profile', {}).get('tier', '')
         record.files = {item.id: planning.sha(item.new) for item in items
-                        if item.entry is None and item.new is not None and not owned(item.id)}
+                        if item.entry is None and item.new is not None and owner(item.id) is None}
+        theirs = _theirs(items, record, (folder.parent / record.before_sinter if first else ctx.claude) / 'settings.json')
         record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}
-                           for item in items if item.entry is not None and item.new is not None}
+                           for item in items if item.entry is not None and item.new is not None
+                           and item.entry.id not in theirs}
         at = posix(record_file.relative_to(ctx.data))
         write_bytes(record_file, planning.record_json(record))
+        for part in first_parts:
+            at = part.label
+            part.finish()
         if folder is not None:  # final I1: without it, the next install carries this one's items
             at = INSTALL_DONE_MARK
             (folder / INSTALL_DONE_MARK).write_text(f'This install finished: {now.isoformat()}.\n', encoding='utf-8')
@@ -582,23 +661,27 @@ def _save_json(path: Path, data):
     write_bytes(path, (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
 
 
-def record_sandbox_rule(ctx, record) -> None:
+def record_sandbox_rule(ctx, record) -> Path | None:
     """`install --sandbox --apply`, after the apply: the machine's list names rules/sandbox.md from now on (CIDE #21).
     A local machine's is its own copy (machine_source), never a repo list named local. A local list laid over a kind
     takes it as `rules_add` (j114), so a rule added to the kind later still arrives; a `rules` key the local list
-    already has is appended to as before (it names every rule itself)."""
+    already has is appended to as before (it names every rule itself). Answers the list it wrote."""
     path, name = machine_source(record, ctx.sinter, ctx.data)
     if name == LOCAL:  # this machine's own copy: run() wrote it, in the manifest (review I1)
-        return
+        return None
     listed = read_json(path, f'The machine list "{name}"')
     rules = list(listed.get('rules', []))
     if ctx.overlay_path is None:
         if SANDBOX_RULE not in rules:
             _save_json(path, {**listed, 'rules': [*rules, SANDBOX_RULE]})
-        return
+            return path
+        return None
     path, own = ctx.overlay_path, read_json(ctx.overlay_path, 'The local list')
     if 'rules' in own:
         if SANDBOX_RULE not in own['rules']:
             _save_json(path, {**own, 'rules': [*own['rules'], SANDBOX_RULE]})
+            return path
     elif SANDBOX_RULE not in rules and SANDBOX_RULE not in own.get('rules_add', []):
         _save_json(path, {**own, 'rules_add': [*own.get('rules_add', []), SANDBOX_RULE]})
+        return path
+    return None

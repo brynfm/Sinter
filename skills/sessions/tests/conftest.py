@@ -1,6 +1,8 @@
 """Shared setup: the skill and the helpers on the import path, and every test run inside a set-up project."""
-import importlib.util
+import ctypes
 import os
+import re
+import subprocess
 import sys
 
 import pytest
@@ -8,7 +10,6 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skill'))
 sys.path.insert(0, os.path.dirname(__file__))
 
-import board_contract  # noqa: E402
 import outside_hook_high_water  # noqa: E402
 import outside_hook_honour  # noqa: E402
 import outside_hook_privacy  # noqa: E402
@@ -16,31 +17,72 @@ import outside_hook_store  # noqa: E402
 import privacy_managed  # noqa: E402
 import privacy_scan  # noqa: E402
 import role_identity  # noqa: E402
-import sessions  # noqa: E402
 import sessions_base  # noqa: E402
-import sessions_busy  # noqa: E402
-import sessions_busy_top  # noqa: E402
 import sessions_caller_proof  # noqa: E402
-import sessions_codex_chats  # noqa: E402
 import sessions_coordination  # noqa: E402
 import sessions_directory  # noqa: E402
-import sessions_msg_ring  # noqa: E402
-import sessions_msg_ring_due  # noqa: E402
-import sessions_pi_billing  # noqa: E402
+import sessions_machine  # noqa: E402
 import sessions_pi_identity  # noqa: E402
-import sessions_pi_models  # noqa: E402
-import sessions_pi_server  # noqa: E402
-import sessions_pi_server_os  # noqa: E402
-import sessions_pi_server_stop  # noqa: E402
 import sessions_sender_check  # noqa: E402
 import sessions_setup  # noqa: E402
+import sessions_store  # noqa: E402
 import sessions_trust_change  # noqa: E402
 import sessions_trust_floor  # noqa: E402
 import sessions_upgrade_log  # noqa: E402
-import sessions_user_view  # noqa: E402
-from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
 from helpers import use_home  # noqa: E402
+from stand_ins import (_refuse, board_matches_the_mods_types, codex_seams, no_own_load,  # noqa: E402, F401
+                       no_real_gpu_or_server, no_real_pi, one_parser, user_view_walk)
+# A part named in this file runs every test of the folder when it changes: only those code_map lists are. A stand-in for
+# any other goes in stand_ins.
+
+
+def _share_console() -> None:
+    """A child started with CREATE_NO_WINDOW gets a console host of its own: half of each git start. A test run
+    has a hidden console already, so its children use that one. Below Popen: a test that reads the flags sees them. No
+    console: nothing changes, else a window would open."""
+    if sys.platform != 'win32' or not ctypes.windll.kernel32.GetConsoleCP():
+        return
+    api = subprocess._winapi
+    start, flag = api.CreateProcess, subprocess.CREATE_NO_WINDOW
+    api.CreateProcess = lambda *args: start(*args[:5], args[5] & ~flag, *args[6:])
+
+
+_share_console()
+
+
+# A test file that names git's housekeeping or a variable git reads (not who commits, nor where configuration lies).
+READS_GIT_SETTINGS = re.compile(
+    r'maintenance|gc\.auto|auto-gc|\bGIT_(?!CONFIG_GLOBAL|CONFIG_NOSYSTEM|AUTHOR_|COMMITTER_|CEILING_)[A-Z]')
+
+
+@pytest.fixture(scope='module', autouse=True)
+def no_git_housekeeping(request):
+    """git starts itself once more after each commit, fetch and merge to look for housekeeping: none in a small
+    repository. A test file that names those settings or git's variables has git as it is."""
+    with pytest.MonkeyPatch.context() as patch:
+        if not READS_GIT_SETTINGS.search(request.path.read_text(encoding='utf-8-sig')):
+            given = int(os.environ.get('GIT_CONFIG_COUNT') or 0)  # a worker's own settings stay
+            entry = {'COUNT': str(given + 1), f'KEY_{given}': 'maintenance.auto', f'VALUE_{given}': 'false'}
+            for name, value in entry.items():
+                patch.setenv(f'GIT_CONFIG_{name}', value)
+        yield
+
+
+@pytest.fixture(scope='session', autouse=True)
+def cheap_calls():
+    """What every call in a test's own process paid again: the disk flush of each commit, which guards against a power
+    cut only (a killed process's journal is rolled back all the same). A test that starts the program itself has it."""
+    real = sessions_store.connect
+
+    def connect(path, read_only=False, **held):
+        conn = real(path, read_only, **held)
+        if not read_only and not conn.in_transaction:  # the server's child gets one with its write begun
+            conn.execute('PRAGMA synchronous = OFF')
+        return conn
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sessions_store, 'connect', connect)
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +129,7 @@ def test_turn_folder(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def tests_record(tmp_path, monkeypatch):
-    """No test reads the machine's test-run record (testing.py, j752 D7): every one gets its own folder."""
+    """No test reads the machine's test-run record (j752 D7): every one gets its own folder."""
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'tests-record'))
 
 
@@ -101,68 +143,11 @@ def pi_state_in_the_temp_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions_pi_identity, '_ancestor_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_job_member_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_runner_mark_at', lambda pid: False)
-    monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', _pi_probe)
-    monkeypatch.setattr(sessions_pi_billing, 'BILLING_PROBE', _billing_probe)
-
-
-def _pi_probe(argv):
-    """Never real Pi (j240): `pi auth check` answers ready with an API key; anything else fails. A test that needs
-    other answers sets its own."""
-    if argv[:2] == ['auth', 'check']:
-        return 0, '{"status": "ready", "authType": "api_key"}'
-    return 1, 'no real Pi in tests'
-
-
-def _billing_probe(argv):
-    """Never real Pi (j484 I3): `pi session billing`'s probe answers not ready, so the verb records unknown. A test
-    that needs other answers sets its own."""
-    return 0, '{"status": "missing"}'
 
 
 def pytest_configure(config):
     config.addinivalue_line('markers', 'real_machine_readers: the VRAM/RAM/process reader tests; they call the real reader, '
                                        'so the conftest stub is left off')
-
-
-def _refuse(seam):
-    def refuse(*args, **kwargs):
-        raise AssertionError(f'test touched the real {seam}')
-    return refuse
-
-
-@pytest.fixture(autouse=True)
-def no_real_gpu_or_server(request, tmp_path, monkeypatch):
-    """j272: no test reaches the real GPU, RAM, a local-model server or Pi's agent folder: each seam raises. A test that
-    needs one sets its own. Modules a later task creates are patched only once importlib finds them. Tests marked
-    `real_machine_readers` call the real VRAM/RAM/card readers with injected fakes: only those stay unstubbed."""
-    if request.node.get_closest_marker('real_machine_readers') is None:
-        monkeypatch.setattr(sessions_busy, 'free_vram_gb', _refuse('sessions_busy.free_vram_gb'))
-        monkeypatch.setattr(sessions_busy, 'available_ram_gb', _refuse('sessions_busy.available_ram_gb'))
-        monkeypatch.setattr(sessions_busy, 'gpu_cards', _refuse('sessions_busy.gpu_cards'))  # j374 fit
-        monkeypatch.setattr(sessions_busy, 'memory_headroom', _refuse('sessions_busy.memory_headroom'))
-        monkeypatch.setattr(sessions_busy, 'disk_rows', lambda env: [])  # this machine's free space decides no test
-        for seam in ('_windows', '_linux', '_darwin'):  # snapshot() then answers {}
-            monkeypatch.setattr(sessions_busy_top, seam, _refuse(f'sessions_busy_top.{seam}'))
-    for module, seam in ((sessions_pi_server, 'SPAWN'), (sessions_pi_server, 'HTTP_GET'),
-                         (sessions_pi_server_os, 'HTTP_POST'),
-                         (sessions_pi_server_stop, 'KILL_TREE'), (sessions_pi_server_stop, 'PROCESS_ARGUMENTS')):
-        monkeypatch.setattr(module, seam, _refuse(f'{module.__name__}.{seam}'))
-    if importlib.util.find_spec('sessions_pi_local') is not None:
-        import sessions_pi_local
-        monkeypatch.setattr(sessions_pi_local, 'PI_AGENT_DIR', tmp_path / 'pi-agent')
-    if importlib.util.find_spec('sessions_pi_local_fetch') is not None:  # j272 Task 5: no real download
-        import sessions_pi_local_fetch
-        for seam in ('URL_SIZE', 'URL_OPEN'):
-            monkeypatch.setattr(sessions_pi_local_fetch, seam, _refuse(f'sessions_pi_local_fetch.{seam}'))
-        monkeypatch.setattr(sessions_pi_local_fetch, 'DRIVE_ROOT',  # j299 M9: every drive (D:) a temp folder
-                            lambda letter: tmp_path / 'drives' / letter.upper())
-    if importlib.util.find_spec('sessions_pi_local_estimate') is not None:  # no real capacity reader
-        import sessions_pi_local_estimate
-        for seam in ('CAPACITY', 'DISKS'):
-            monkeypatch.setattr(sessions_pi_local_estimate, seam, _refuse(f'sessions_pi_local_estimate.{seam}'))
-    if importlib.util.find_spec('sessions_pi_scan') is not None:  # no real pi on PATH, nor its package.json
-        import sessions_pi_scan
-        monkeypatch.setattr(sessions_pi_scan, 'PI_COMMAND', _refuse('sessions_pi_scan.PI_COMMAND'))
 
 
 @pytest.fixture(autouse=True)
@@ -194,7 +179,7 @@ def confine_role_identity(monkeypatch, path):
     token), the temp roots kept."""
     monkeypatch.setattr(role_identity, 'read_walk', _refuse('role_identity.read_walk'))
     monkeypatch.setattr(role_identity, 'open_console', _refuse('role_identity.open_console'))
-    for key in HARNESS_SESSION_ENVS:
+    for key in (*HARNESS_SESSION_ENVS, role_identity.HERDR_ENV):  # the tests may be run from a Herdr pane
         monkeypatch.delenv(key, raising=False)
     if not path.name.startswith('test_role_'):
         return
@@ -207,29 +192,6 @@ def confine_role_identity(monkeypatch, path):
 @pytest.fixture(autouse=True)
 def role_identity_scrubbed(request, monkeypatch, privacy_roots, pi_state_in_the_temp_folder):
     confine_role_identity(monkeypatch, request.path)
-
-
-TERMINAL_WALK = [role_identity.Proc(pid=4100, parent=4000, name='pwsh.exe', created=1, command='')]  # no marker
-
-
-@pytest.fixture(autouse=True)
-def user_view_walk(monkeypatch):
-    """S2 D5: the board reads the user's terminal (a walk with no harness marker) unless a test sets its own walk;
-    the per-process cache (role_identity.WALKS) is reset by caller_proof_is_honest; no Codex env mark leaks in from the
-    runner."""
-    monkeypatch.setattr(sessions_user_view, 'process_walk', lambda: list(TERMINAL_WALK))
-    for key in list(os.environ):
-        if key.upper().startswith('CODEX_'):
-            monkeypatch.delenv(key, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def codex_seams(tmp_path, monkeypatch):
-    """j686: no test reads the machine's Codex chats or rings one (a ring spends the user's allowance)."""
-    monkeypatch.setattr(sessions_codex_chats, 'sessions_folder', lambda env: tmp_path / 'codex-sessions')
-    monkeypatch.setattr(sessions_msg_ring, 'codex_program', lambda: None)
-    monkeypatch.setattr(sessions_msg_ring, 'run', _refuse('codex queue'))
-    monkeypatch.setattr(sessions_msg_ring_due, 'spawn', _refuse('the detached msg ring child'))
 
 
 @pytest.fixture(autouse=True)
@@ -367,12 +329,9 @@ def pi_confined(tmp_path):
 @pytest.fixture(autouse=True)
 def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
-    would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3), nor
-    busy's own-tree snapshot (j497 T5)."""
-    import sessions_own_load
-    monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
+    would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3)."""
+    monkeypatch.setattr(sessions_directory, '_process_rows', list)  # read, no harness above
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
-    monkeypatch.setattr(sessions_own_load, 'snapshot', lambda: [])
 
 
 @pytest.fixture(autouse=True)
@@ -380,7 +339,6 @@ def places_in_tmp(monkeypatch, tmp_path):
     """j497: the machine record folder is a temp folder, never the real local state; the default total is the same
     on every machine (64 threads -> 16), so a board shows the machine line only where a test sets it up."""
     monkeypatch.setenv('SINTER_PLACES_DIR', str(tmp_path / 'places'))
-    import sessions_machine
     monkeypatch.setattr(sessions_machine, '_threads', lambda: 64)
 
 
@@ -431,18 +389,3 @@ def no_managed_folders(monkeypatch):
     monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [])
     monkeypatch.setattr(privacy_managed, 'read_policy', lambda scope: None)  # j456: no host registry or MDM
     monkeypatch.setattr(privacy_managed, '_native_linux', lambda: True)  # simulate native Linux even under WSL
-
-
-@pytest.fixture(autouse=True)
-def board_matches_the_mods_types(monkeypatch):
-    """Every board a test builds matches the Board types the coordinator mod reads (j46 B3): a field renamed on
-    either side fails here, not silently in the mod."""
-    real = sessions.board_data
-
-    def checked(*args, **kwargs):
-        board = real(*args, **kwargs)
-        found = board_contract.board_problems(board)
-        assert not found, 'board --json and mods/coordinator/hooks/board.ts disagree: ' + '; '.join(found)
-        return board
-
-    patch_all(monkeypatch, 'board_data', checked)

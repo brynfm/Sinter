@@ -20,17 +20,22 @@ from role_identity import HARNESSES  # S1's harness names, the only ones written
 from sessions_base import DATABASE, STAMP_FORMAT, Refusal, _stamp
 from sessions_store import Connection, StoreError, classified
 import harness_table
+import role_note_text as note_text
+import sessions_role_store as roles
 
+CHAT_GONE = 'has left the message box: nobody works there'  # after a role member's name
 MSG_BODY_DAYS = 30  # a collected body is cleared this long after collection; row, hash and receipt kept (spec D1)
 MSG_LOG_DAYS = 90  # msg_log rows older than this go at the next log write (spec D1)
 STATES = ('pending', 'member', 'left', 'revoked')
 LIVE = ('pending', 'member')  # at most one such row per thread hash
 KINDS = ('note', 'question', 'finding', 'reply')  # labels only, never authority (spec D3)
+UNCOLLECTED_PER_RECIPIENT = 50  # uncollected messages one member or role may hold
 JOB_COLUMNS = ('prefer_harness', 'prefer_model')  # spec D8: no CHECK, validated in code
 AGREEMENT = Path('.claude', 'rules', 'sessions.md')  # a project's agreement: msg_root's test for a main tree
 CODEX_ID_TRIES = 64  # 8 hex digits: a clash is rare; a run of them means a broken random source
 SHA256_HEX = re.compile('[0-9a-f]{64}')  # the only thread_hash / code_hash written: never a raw id or code
 GIT_FAILED = 'cannot tell which store this worktree uses: git failed'
+UNREAD = "cannot tell which store this worktree uses: the main tree's AGENTS.md cannot be read"
 NOT_SCHEMA_23 = ('table {table} holds columns {found}, not schema 23\'s ({wanted}): an interim build made it; '
                  'nothing upgraded. Way out: keep its rows aside with `ALTER TABLE {table} RENAME TO {table}_interim` '
                  '(any sqlite3 tool), then rerun')
@@ -174,8 +179,9 @@ def membership(harness: str | None) -> str | None:
 
 def msg_root(caller_root: Path) -> Path:
     """The project folder whose store every msg verb opens: the git common dir's parent (the main tree) when it holds
-    the agreement (AGREEMENT), else `caller_root`; no repository: `caller_root`. git failing or timing out: Refusal
-    GIT_FAILED, never a silent fall back to the caller's own store (controller ruling; S1's fence refuses alike).
+    the agreement (AGREEMENT) or is set up for Codex (is_set_up), else `caller_root`; no
+    repository: `caller_root`. git failing or timing out: Refusal GIT_FAILED, never a silent fall back to the caller's
+    own store (controller ruling; S1's fence refuses alike).
     Awaits T0 item 3 (do worktrees resolve their own store?) before the plan keeps the main-tree rule."""
     try:
         database = identity.project_db(caller_root)
@@ -184,7 +190,13 @@ def msg_root(caller_root: Path) -> Path:
     if database is None:
         return caller_root
     main = identity.project_main(database)
-    return main if (main / AGREEMENT).is_file() else caller_root
+    if (main / AGREEMENT).is_file():
+        return main
+    from sessions_setup_agents import is_set_up  # here, not at the top: it sits above this part
+    try:
+        return main if is_set_up(main) else caller_root
+    except OSError as error:
+        raise Refusal(UNREAD) from error
 
 
 def readable_root(caller_root: Path) -> Path | None:
@@ -237,12 +249,28 @@ def chat_member(conn: Connection, member_id: str) -> ChatMember | None:
     return ChatMember(*found) if found is not None else None
 
 
+def chat_named(chat: ChatMember) -> str:
+    """A chat for the user's eye: its label, the chat's own text cleaned to one line, and its id."""
+    return f'{note_text.one_line(chat.label)} ({chat.member_id})'
+
+
 def chat_member_by_thread(conn: Connection, thread_hash: str) -> ChatMember | None:
     """The thread's live row (pending or member); None when it has none."""
     with classified(conn.path):
         found = conn.execute(f'SELECT {_MEMBER} FROM chat_members WHERE thread_hash = ? AND state IN (?, ?)',
                              (thread_hash, *LIVE)).fetchone()
     return ChatMember(*found) if found is not None else None
+
+
+def is_shut_out(conn: Connection, member_id: str, since: str) -> bool:
+    """Whether that chat was thrown out at `since` or later, or was never let in: one that left was not. A chat let in again
+    has a new id: its thread tells it."""
+    chat = chat_member(conn, member_id)
+    if chat is None or chat.state == 'revoked':
+        return True
+    with classified(conn.path):  # 'expired': its code ran out, nobody threw it out
+        return conn.execute("SELECT 1 FROM chat_members WHERE thread_hash = ? AND state = 'revoked' AND ended_by != 'expired' "
+                            'AND ended_at >= ? LIMIT 1', (chat.thread_hash, since)).fetchone() is not None
 
 
 def was_revoked(conn: Connection, thread_hash: str) -> bool:
@@ -386,10 +414,36 @@ def sent_since(conn: Connection, member_id: str, since: str) -> int:
 
 
 def roles_held_by(conn: Connection, member_id: str) -> tuple[str, ...]:
-    """The roles whose S1 seat `member_id` holds now (a reservation is not holding), by name."""
+    """The roles whose S1 seat `member_id`, a role member or a chat, holds now (a reservation is not holding), by name."""
     with classified(conn.path):
-        return tuple(found[0] for found in conn.execute('SELECT role FROM role_bindings WHERE holder = ? ORDER BY role',
-                                                        (member_id,)))
+        held = conn.execute('SELECT role, holder FROM role_bindings WHERE holder IS NOT NULL ORDER BY role').fetchall()
+    return tuple(role for role, holder in held if member_id in (holder, _chat_id(conn, role, holder)))
+
+
+def roles_kept_for(conn: Connection, chat_id: str) -> tuple[str, ...]:
+    """The roles that wait for a member of chat `chat_id` to claim them, by name."""
+    with classified(conn.path):
+        kept = conn.execute('SELECT role, reserved_for FROM role_bindings WHERE reserved_for IS NOT NULL ORDER BY role')
+        waiting = kept.fetchall()
+    return tuple(role for role, member in waiting if chat_id == _chat_id(conn, role, member))
+
+
+def _chat_id(conn: Connection, role: str, holder: str) -> str:
+    """The chat behind a role's holder: a Codex chat's role member has an id of its own. It says whose messages they
+    are, never who may use a role's powers: those ask the seat's own proof."""
+    found = roles.member(conn, role, holder)
+    return found.chat_member or holder if found is not None else holder
+
+
+def chat_gone(conn: Connection, chat_id: str | None) -> bool:
+    """Whether a role member's Codex chat has left or was revoked; one never linked to a chat is not gone."""
+    chat = chat_member(conn, chat_id) if chat_id else None
+    return bool(chat_id) and (chat is None or chat.state != 'member')
+
+
+def holder_chat(conn: Connection, role: str, holder: str | None) -> ChatMember | None:
+    """The Codex chat that holds `role`, in whatever state; None: no chat known here does."""
+    return chat_member(conn, _chat_id(conn, role, holder)) if holder else None
 
 
 def clear_old_bodies(conn: Connection, now: datetime) -> int:

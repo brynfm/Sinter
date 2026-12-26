@@ -34,7 +34,8 @@ OTHER_NONCE = 'fedcba9876543210' * 4
 CREATED = '2026-10-06T19:59:30.000Z'  # as JavaScript's toISOString writes it, 30 s before NOW
 ROW_A = 'pi-' + CHAT_A
 NOTICE = ('pi:scout added through /sinter-join, confirmed in a Pi terminal, in {project}; external release pi:scout, '
-          'then external remove pi:scout, undoes it.')
+          'then external remove pi:scout, takes the chat and the role off again (a role that a chat of another tool '
+          'joined since stays).')
 ADD_REFUSED = 'This add needs /sinter-join typed in the Pi terminal.'
 
 

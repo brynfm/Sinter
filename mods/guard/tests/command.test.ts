@@ -27,6 +27,7 @@ const DISK = new Map<string, 'file' | 'dir'>([
   [`${SCRATCH}/.claude/rules/sessions.md`, 'file'],
   [`${BOX}/.git`, 'dir'],
   [`${BOX}/.claude/rules/sessions.md`, 'file'],
+  ['C:/Work/Lane2/.git', 'file'],
   [`${LINK}/.git`, 'dir'],
   [`${LINK}/.claude/rules/sessions.md`, 'file'],
 ])
@@ -38,14 +39,16 @@ const fakeFs = (temp: string | null = windows(TEMP), real: GuardFs['real'] = lan
   real,
   exists: async path => {
     if (path.startsWith(BROKEN)) throw LOST
-    return DISK.has(path)
+    return DISK.has(path) || [...DISK.keys()].some(known => known.startsWith(`${path}/`))
   },
   stat: async path => {
     const kind = DISK.get(path)
+    if (kind === undefined && [...DISK.keys()].some(known => known.startsWith(`${path}/`))) return 'dir'
     if (kind === undefined) throw new Error(`ENOENT ${path}`)
     return kind
   },
   read: async path => {
+    if (path === 'C:/Work/Lane2/.git') return `gitdir: ${PROJECT}/.git/worktrees/Lane2`
     throw new Error(`ENOENT ${path}`)
   },
 })
@@ -302,11 +305,84 @@ describe('scratch repositories', () => {
     }
   })
 
+  test('G7 reads AGENTS.md and CLAUDE.md: the heading outside a fence in either counts, one unreadable or not', async () => {
+    const HEADING = '# P\n## Decisions: autonomous project\n'
+    const FENCED = '# P\n```\n## Decisions: autonomous project\n```\n'
+    const UNREADABLE = new Error('EACCES')
+    const agents = `${PROJECT}/AGENTS.md`
+    const claude = `${PROJECT}/CLAUDE.md`
+    const pushIn = (files: Record<string, string | Error>) => {
+      const read = async (path: string) => {
+        const held = files[path.split(BACKSLASH).join('/')]
+        if (held === undefined) throw new Error(`ENOENT ${path}`)
+        if (held instanceof Error) throw held
+        return held
+      }
+      return judgeCommand({ ...fakeFs(), read }, windows(PROJECT), windows('C:/Users/Robin'), 'git push --no-verify', 'bash', () => {})
+    }
+    expect(await pushIn({ [agents]: HEADING })).toContain('guard G7')
+    expect(await pushIn({ [agents]: HEADING, [claude]: '# P\n' })).toContain('guard G7')
+    expect(await pushIn({ [agents]: UNREADABLE, [claude]: HEADING })).toContain('guard G7')
+    expect(await pushIn({ [agents]: FENCED, [claude]: '# P\n' })).toBeNull()
+    expect(await pushIn({ [agents]: FENCED })).toBeNull()
+    expect(await pushIn({ [agents]: UNREADABLE, [claude]: UNREADABLE })).toBeNull()
+  })
+
   test('a cd or git -C target is judged where it points', async () => {
     expect(await inTemp(`cd ${SCRATCH} && git add -A`, windows(PROJECT))).toBeNull()
     expect(await inTemp(`git -C ${SCRATCH} commit -m x`, windows(PROJECT))).toBeNull()
     expect(await inTemp(`cd ${PROJECT} && git add -A`, windows(SCRATCH))).toContain('guard G2')
     expect(await inTemp(`git -C ${PROJECT} checkout .`, windows(SCRATCH))).toContain('guard G4')
+  })
+
+  test('a cd to a folder that is not there: judged where the shell stays, unless the call may make it', async () => {
+    const LANE = 'C:/Work/Acme-lane'
+    const LANE_ROOT = 'C:/Work/Lane2' // a linked worktree
+    for (const refused of [`cd ${LANE} && git status --short | head; git checkout -q -b new start && git log -1`, // j926: a real one
+      `cd ${LANE}; git checkout -b new start`, `cd ${LANE}\ngit switch -c acme-lane`,
+      `cd ${LANE} && make; git reset --hard`, `cd ${LANE} || true; git stash`, `cd ${LANE} || { echo no; }; test -f x || exit 1; git stash`, `cd ${TEMP}/gone; git add -A`,
+      `rm -rf ${LANE}; cd ${LANE}; git stash`, `git worktree list; cd ${LANE}; git checkout -b acme-lane`,
+      `cd ${LANE}; git update-ref -d refs/heads/main`, `cd ${LANE}; git -C src add -A`, `cd C:/Work/Lane2/.git; git stash`,
+      `cd ${LANE}; git checkout -b nb start; python t.py ${LANE}`, `cat ${LANE}/x.txt; cd ${LANE}; git stash`,
+      `git worktree unlock ${LANE}; cd ${LANE}; git stash`, `npm run lane:build; cd ../ane; git stash`,
+      `cd src; cd ../../gone; cd ..; git add -A`,
+      // a bracket inside a chain; `set -e` where a failed cd does not end the call; `!`; an archive made
+      `cd ${LANE} && (make); git stash`, `cd ${LANE} && ((n++)); git stash`, `cd ${LANE} && f() { :; }; git stash`,
+      `cd ${LANE} && (npm ci && npm test)\ngit stash`, `cd ${LANE} && (cd sub && make); git stash`, `cd ${LANE} && > f; git stash`,
+      `set -e; cd ${LANE} || true; git stash`, `set -e; set +e; cd ${LANE}; git stash`, `(set -e; true); cd ${LANE}; git stash`,
+      `bash -c "set -e; make"; cd ${LANE}; git stash`, `set -e; cd ${LANE} && make; git stash`,
+      `! cd ${LANE} && git stash`, `if ! cd ${LANE}; then echo no; fi; git stash`, `tar czf b.tgz src; cd ${LANE}; git stash`]) {
+      const said = await inTemp(refused, windows(PROJECT))
+      expect([refused, said]).toEqual([refused, expect.stringMatching(/guard G[234]/)])
+      expect(said).toContain('is not there')
+    }
+    for (const safe of [`git worktree add -b x ${LANE} && cd ${LANE} && git checkout -b y`, `mkdir ${LANE}; cd ${LANE}; git add -A`,
+      `cd .. && git clone https://example.invalid/acme-lane.git && cd acme-lane && git switch -c x`, `cd ${LANE}; git status`,
+      // git does not run after the failed cd, or not in the shell's folder
+      `cd ${LANE} && git reset --hard`, `cd ${LANE} || exit 1; git add -A`, `cd ${LANE} || { echo no; exit 1; }; git add -A`,
+      `cd ${LANE} && make || exit 1; git add -A`, `set -e\ncd ${LANE}\ngit add -A`, `python make.py; git -C ${LANE} add -A`,
+      `cd ${TEMP}; tar xzf p.tgz; cd proj-1.0; git init -q; git add -A`,
+      // an operator at a line's end goes on
+      `cd ${LANE} &&\ngit add -A`, `python make.py && cd ${LANE} && # new\ngit init &&\ngit add -A`, `cd ${LANE} ||\n  exit 1\ngit add -A`,
+      `(cd ${LANE} && git add -A)`, `if ! cd ${LANE}; then echo no; exit 1; fi; git add -A`, `set -o errexit; cd ${LANE}; git add -A`])
+      expect([safe, await inTemp(safe, windows(PROJECT))]).toEqual([safe, null])
+    // a `cd` that may not run, or runs in a shell of its own: its folder is there
+    const THERE = LANE_ROOT
+    for (const refused of [`test -f x && cd ${THERE}; git stash`, `[ -f x ] && echo a && cd ${THERE} && make; git stash`,
+      `[[ -f x || -f y ]] && cd ${THERE}; git stash`, `cd ${THERE} && (make) & git stash`, `(test -f x && cd ${THERE}; git stash)`,
+      `cd ${THERE} | cat; git stash`, `echo x | cd ${THERE}; git stash`, `cd ${THERE} && make & git stash`]) {
+      const said = await inTemp(refused, windows(PROJECT))
+      expect([refused, said]).toEqual([refused, expect.stringMatching(/guard G4.*may not run/s)])
+    }
+    for (const safe of [`test -f x && cd ${THERE} && git stash`, `make && cd ${THERE}; git stash`, `[ -d ${THERE} ] && cd ${THERE} || exit 1; git stash`,
+      `test -d ${THERE} || mkdir ${THERE} && cd ${THERE}; git stash`, `test -f x && make; cd ${THERE}; git stash`, `make & cd ${THERE}; git stash`,
+      `(cd ${THERE} && make) & cd ${THERE}; git stash`, `git log | head; cd ${THERE}; git stash`, `test -f x && cd ${THERE}; git status`,
+      `grep a b; D=1 && cd ${THERE}; git stash`, `[ -d ${THERE} ] && { cd ${THERE}; git stash; }`, `if [ -d ${THERE} ] && cd ${THERE}; then git stash; fi`,
+      `[ -d x ] && cd x || cd ${THERE}; git stash`, `echo x | { cd ${THERE} && git stash; }`, `cd ${THERE} && { make & }; git stash`])
+      expect([safe, await inTemp(safe, windows(PROJECT))]).toEqual([safe, null])
+    // from a tree of its own, by way of the shared one
+    expect(await inTemp(`cd ${LANE}; git add -A`, windows(LANE_ROOT))).toBe(null)
+    expect(await inTemp(`cd ${PROJECT}/src; cd ${LANE}; git add -A`, windows(LANE_ROOT))).toContain('guard G2')
   })
 
   test('no temp folder known, or a repository whose root holds the temp folder: the rules apply', async () => {

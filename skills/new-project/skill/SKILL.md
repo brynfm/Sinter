@@ -14,10 +14,9 @@ design-phase.md Depth). Also ask to exclude each untracked in-project original f
 Approval covers step 1, step 5's knowledge core and step 2. Steps 3-10 need design approval. A resume asks neither.
 The run that sends the user to a new code-name folder asks neither; the new run asks both as a fresh run.
 
-Only when the owner explicitly chooses shared instructions for a new, empty project,
-follow `${CLAUDE_SKILL_DIR}/shared-guide.md` before creating anything. Include both files in the survey approval.
-The default remains the existing CLAUDE.md template. A pair means that approved setup. On return verify
-the choice and both files. Never infer it from an import. Stop on conflicts. On resume stop if either file is missing. Never migrate existing projects.
+"The guide" = the file `sessions.py instructions` names. A new project's is AGENTS.md. Claude Code skips it when a folder
+above holds a CLAUDE.md (a workspace) or a CLAUDE.local.md lies beside it: then also run `sessions.py instructions --link`,
+which writes a CLAUDE.md of the one line `@AGENTS.md`. Text goes in the guide only, never in a second file beside it.
 
 0. **Survey** the current folder. Report in plain lines
    - top-level files, folders and rough size
@@ -62,7 +61,7 @@ the choice and both files. Never infer it from an import. Stop on conflicts. On 
 
 Then the branch the survey found:
 - **Empty or near-empty** (empty, leftovers, README, `.gitignore` or a brief alone). Follow the steps below.
-- **An existing repo** gets no scaffold. Read README and CLAUDE.md, plus AGENTS.md for a verified pair. Fill gaps.
+- **An existing repo** gets no scaffold. Read README and the guide. Fill gaps.
   By default, not on yes: tests: Step 8's gates if absent, then test map (step 9), backup (step 7); security (the security
   session's audit plan, step 6). Only on yes: look (step 4 with screens).
   Sessions (step 6) always, not on yes: the standard set, other roles planned. The user may decline a piece; a decline is recorded (a session:
@@ -80,9 +79,9 @@ Then the branch the survey found:
     tests, security, backup) planned, one of each per workspace when opened. Tests, security and backup keep files
     per repo. Write `Style: workspace` with `sessions.py setup --coordinator --style workspace --staged-roles`
     (run once, in this folder, first setup defaults to per project without the flag).
-    Run `git init` here, ignore each repo folder in `.gitignore` and describe each in CLAUDE.md. Open sessions here.
+    Run `git init` here, ignore each repo folder in `.gitignore` and describe each in the guide. Open sessions here.
     With multiple folders in VS Code, `claudeBoard.dashboardFolder` names this folder.
-    Before approval explain one board and CLAUDE.md, separate builders per repo. The workspace tracks no code.
+    Before approval explain one board and guide, separate builders per repo. The workspace tracks no code.
     Handle agent worktrees, `testing.py run --since`, guard worktree checks and backup manually per repo (`git -C <repo>`).
   - For repos without Sinter follow `${CLAUDE_SKILL_DIR}/adopt.md` once per workspace or per project.
   - Design phase: no folder-level design document; per repo, on the user's word only.
@@ -94,14 +93,14 @@ name settled there), step 1 (scaffold, then the sessions agreement and the coord
 design document.
 1. **Scaffold** from `${CLAUDE_SKILL_DIR}/templates/`. Run `git init` unless already a repo. Build `.gitignore` from
    `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game if engine undecided). Combine for mixes,
-   kind unknown at step 1 -> step 3 completes it. Template README.md and CLAUDE.md with placeholders until step 2
-   (README title = the product name, CLAUDE.md title = the code name).
-   For a pair, replace only the CLAUDE.md template with both blocks from `shared-guide.md`. Title AGENTS.md with the
-   code name. Never overwrite guides or README. Show missing sections and ask.
+   kind unknown at step 1 -> step 3 completes it. Template README.md and, where no guide exists yet, AGENTS.md with placeholders until step 2
+   (README title = the product name, AGENTS.md title = the code name). Then run `sessions.py instructions`: AGENTS.md
+   hidden -> `instructions --link`.
+   Never overwrite a guide or README. Show missing sections and ask.
    Ask once after `git init` (default no, skip if `.claude/privacy.json` exists). "Will this project hold private data or names that must never leave it (privacy mode)?"
    No -> today's setup without hooks, names lists, identity changes, deny lines or rule text.
    Yes -> `sessions.py privacy on` (plan). Ask for the public commit name. Use `--apply --name <public name>` on yes
-   (config, `.gitignore`, identity, git hooks, CLAUDE.md privacy block). Missing user list? The command shows where
+   (config, `.gitignore`, identity, git hooks, the guide's privacy block). Missing user list? The command shows where
    the user fills it. Project list starts empty. Claude writes neither. Run hooks on design commits. On hits use the
    confidential route or a redacted copy, never `--no-verify`. Later private files use the private-data skill.
    Check each in-repo original before staging with `git --literal-pathspecs ls-files -- <path>` from root.
@@ -111,14 +110,13 @@ design document.
    Preserve entries and never put the original name in a tracked ignore file. Verify effective exclusion
    with `git check-ignore -v -- <path>`, rejecting negations. If verification fails, stop before staging.
    Leave external files alone.
-   A pair has no confidential-paths line. For a pair, stop for owner review before copying confidential
-   or local-only material or recording any of its paths. Ordinary setup uses the exceptions below before copying.
+   Apply the exceptions below before copying.
    Ignore local-only destinations first. Never copy a restricted original on permission to use a summary alone.
    A permitted design document is by default copied after `git init` to `docs/design/source/brief.<ext>` and committed.
    Keep extensions, numbering extras `brief-2.<ext>` etc. Neutral names avoid product names.
    The original stays where it was, untracked unless already in Git. For each, the Source map keeps its original title.
    Preserve bytes on checkout with the `.gitattributes` line `docs/design/source/** -text` (written first, then the copy is added).
-   A document the user calls confidential, or very large: gitignored, its path recorded in CLAUDE.md's confidential-paths line.
+   A document the user calls confidential, or very large: gitignored, its path recorded in the guide's confidential-paths line.
    For a confidential source or idea, `docs/design/design.md` and `docs/design/design.html` gitignored too
    (also `docs/design/companion.md` if made) before any commit, tracked only on the user's yes.
    Then `/sessions setup --user <name> --coordinator` (standard part only, no project part yet, add `--style workspace`
@@ -144,7 +142,7 @@ design document.
    and give a markdown link to `docs/design/design.md`.
 3. **Stack:** Steps 3-8 read the document, never the chat. Follow design-phase.md "Setup reads the document".
    Follow its Step 3 checks for the stacks skill, confidential data, dependency licences and code name.
-   Choose language by runtime (`rules/languages.md`). Record the chosen stack in the document's How.
+   Choose language by runtime (stacks skill, `choose.md`, Languages). Record the chosen stack in the document's How.
    Re-ask only on collision. If kind was unknown, this step completes the `.gitignore`.
    For a `game` template: adds the picked engine's ignore list (unreal uses `gitignore-unreal.txt`).
 4. **Look:** Read Look and feel. Without UI adopt none. For screens adopt a registered family design system,
@@ -152,8 +150,7 @@ design document.
    Run `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan), then `--apply`
    (`python3` if needed). Use `--to` where the stack's app loads assets (Dash under gui/ uses `--to web=gui/assets --to python=gui`).
    This step writes the adopted design system back into Look and feel.
-5. **Knowledge:** For pairs use AGENTS.md for prose and area index. Preserve the import.
-   Run knowledge skill setup, then add one project row for `docs/design/` (what, who, scope, names,
+5. **Knowledge:** Run knowledge skill setup, then add one project row for `docs/design/` (what, who, scope, names,
    will NOT answer: current behaviour). If confidential: the row and notes name paths only, never content.
 6. **Sessions and board:** the agreement and the coordinator exist since step 1. Fill the empty project part,
    drafted from the design document, with `sessions.py setup --project-part FILE`. Supply just the design
@@ -166,8 +163,6 @@ design document.
    `sessions.py decline <role>` records this for `ready`. Reoffer only on request.
    Asked for one session with agents: say what it loses (Sinter's WHY.md, `## What the session team costs and buys`),
    then respect the approved roster. Leaving a role planned does not decline it.
-   For a pair, tell the coordinator and tests role at setup to use AGENTS.md for stack, `Hotspot files`, gates
-   and Names even in `suggest.md`. Keep the agreement separate.
    Outcomes come from Features by area in the first build; the first is the building session's. Set concurrency by Who builds it (weekly hours,
    full or companion). Prompts cite sections. If confidential (design-phase.md Confidential), prompts,
    `docs/sessions/` and coordinator project part cite only section names and paths.
@@ -190,18 +185,19 @@ design document.
    only failures and a summary naming the log. Before any run isolate tests from real data. Give each test
    a temp working directory in the run's own temp folder. Use a suite-wide guard (pytest conftest fixture) to fail any test
    deleting or overwriting under project folders, even on red runs. Fail passing runs on leftovers (testing skill, adopt step 6).
-   Put gate commands in "How work is checked" (AGENTS.md for a pair, otherwise CLAUDE.md).
+   Put gate commands in the guide's "How work is checked".
    In privacy mode add a gate row for `sessions.py privacy scan`. Build the smallest feature the user can try.
    Then the product name moves into one code source (stack display-name setting, else one constant or string resource).
-   Point to it when you update `## Names` in that same guide.
+   Point to it when you update `## Names` in the guide.
    The skeleton's manifest carries the Licence line's SPDX id and licensed files their SPDX lines
    (design-phase.md, Setup reads the document: Step 8's licence).
-9. **Test map:** for a pair, use AGENTS.md for `Done means`, gates and router notes in testing adopt
-   steps 9-10 and check step 8. The testing rule still governs exceptions.
-   After the first passing test gate, testing adopt writes `.claude/tests.json` (targets, paths, full command, budget)
-   and records the first full run. Use targeted tests during work, full suite at key gates (Sinter rule `testing`).
+9. **Test map:** After the first passing test gate, testing adopt writes `.claude/tests.json` (targets, paths, full command, budget)
+   and records the first full run. One targeted run per finished job;
+   the main run (`run --main`; no target marked `main: true`: `run --full`) for a publish, a playtest, what the
+   project guide names, before irreversible work, or when the user asks;
+   the full run (`run --full --fresh`) only before production (Sinter rule `testing`).
    In privacy mode add target `sessions.py privacy scan` for `**`.
-10. Commit by pathspec. For a pair, include each changed guide by name. List setup one line per item.
+10. Commit by pathspec. Include the guide, and the one-line CLAUDE.md where written. List setup one line per item.
     Confirm originals stayed put with tracking unchanged. Identify each neutral copy and whether local-only.
     Run `sessions.py roadmap` (markdown link to printed page), then `sessions.py ready`. Ready only when `ready`
     passes. It needs the coordinator registered and running, each core role registered or declined (or explicitly

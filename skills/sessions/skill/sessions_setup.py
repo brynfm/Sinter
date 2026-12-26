@@ -1,4 +1,4 @@
-"""register, the agreement and its parts, spaces as written, settings, tidy, migrate, backup, setup.
+"""register, the agreement and its parts, spaces as written, settings, tidy, backup, setup.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -14,19 +14,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
+import git_start
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     AGREEMENT, board_line, CLAUDE_DEFAULT_CLEANUP_DAYS, DATABASE, EXCLUDES, FILES_DIR, _home, KEEP_CONVERSATION_DAYS, NOT_SET_UP,
-    NOTE_MAX, _one_line, _plural, process_state, PROJECT_PART, _queue_items, read_text_file, _real, RecordsUnavailable,
+    NOTE_MAX, _one_line, process_state, PROJECT_PART, read_settings, read_text_file, _real, RecordsUnavailable,
     Refusal, SESSION_ID, _stamp, State, SUBAGENT_FILE, WriteFailed)
 from sessions_base import command_word
 from sessions_files import (
-    _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
+    load_session_files, _payload, _reading, refuse_gone, write_atomic, write_session_file)
 from sessions_background import is_working
 from sessions_agreement import (
     _agreement_user, agreement_style, _coordinator_part, DECLINED_LINE, _in_order, PER_PROJECT, project_body,
     project_part_present, STAGED_PLAN, staged_roles,
-    _project_part, project_spaces, render_agreement, style_problem, with_project_body, without_declined, WORKSPACE,
+    _project_part, project_spaces, render_agreement, STYLE_FLAGS, style_problem, with_project_body, without_declined, WORKSPACE,
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
 from sessions_coordination import agreement_lock, _holds_role, load_coordinator, write_coordinator
 from sessions_directory import (
@@ -34,7 +35,11 @@ from sessions_directory import (
     _folder, _identity, _mine, _session_caller)
 from sessions_level import working_notice
 from sessions_listing import _columns, _running_cells
+from sessions_merge_names import say_merged_away
+from sessions_own_folder import is_linked, refuse_outside
+from sessions_own_store import refuse_foreign_store
 from sessions_ready import FIX_ROLE
+from sessions_role_standby import chat_roles
 from sessions_state_dir import (
     describe_state_dir, make_state_dir, plan_state_dir, refuse_windows, state_dir_excludes, StateDirPlan)
 
@@ -102,6 +107,8 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
         print('\n'.join(_columns([_running_cells(row, False, Counter(), Counter()) for row in mine_rows])))
     else:
         print(f'Registered: {text}')
+    if mine is None:  # its first registration
+        say_merged_away(caller.root, payload['name'], now)
     others = [row for row in directory.running if row.session_id != caller.session_id] if directory else []
     if notice := working_notice(env, sum(map(is_working, others))):
         print(notice)
@@ -111,12 +118,13 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
     spaces = project_spaces(caller.root)
     if spaces.spaces and not coordinator and not any(row.coordinator for row in mine_rows):
         name = (mine_rows[0].name if mine_rows else None) or _identity(root, env, caller, now)['name']
-        where = space_of(spaces, name)
+        where = space_of(spaces, name, chat_roles(caller.root, {})(caller.session_id))
         # A space lists names, so the command takes one; any but a bare word stays out of it (spec G4).
         print(f'Space: {where}.' if where else
               f'No space lists "{" ".join(name.split())}".\nWith the user\'s OK: sessions.py space move '
               f'{command_word(name, "<its name>")} <space>' if name else
-              'No space: this session has no name yet; ask the user to /rename it.')
+              'No space: this session has no name yet: name it with the renameSession tool (isAskedFor false), '
+              'else ask the user to /rename it.')
     if join:
         import sessions_role  # lazy: identity and the role store; a refused join is one line, the registration stands
         sessions_role.join_self(root, env, now, join)
@@ -132,13 +140,8 @@ def _bound(project: Path) -> bool:
 def _git(folder: Path, *args: str, timeout: float = 30) -> str | None:
     """A git command's output in `folder`, or None when git is missing, the folder is not in a repository, or git
     takes over `timeout` seconds."""
-    try:
-        done = subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', timeout=timeout,
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))  # the board's runs too (j161)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    told = git_start.text(folder, *args, seconds=timeout)
+    return None if told is None else told.strip()
 
 
 def _repository_problem(folder: Path) -> str | None:
@@ -148,11 +151,10 @@ def _repository_problem(folder: Path) -> str | None:
     "not a repository": the agreement and the sessions' files would then sit in it unexcluded.
     """
     try:
-        done = subprocess.run(['git', '-C', str(folder), 'rev-parse', '--show-toplevel'], capture_output=True,
-                              text=True, encoding='utf-8', errors='replace', timeout=30)
+        done = git_start.git(folder, 'rev-parse', '--show-toplevel', seconds=30)
     except (OSError, subprocess.SubprocessError) as error:
         return f'git could not run: {error}'
-    first = (done.stderr.strip().splitlines() or [f'git exited {done.returncode}'])[0]
+    first = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [f'git exited {done.returncode}'])[0]
     return None if done.returncode == 0 or 'not a git repository' in first.lower() else first
 
 
@@ -176,34 +178,26 @@ def exclude_from_git(top: Path, extra: Sequence[str] = ()) -> list[str] | None:
     file, which is never committed. Returns the entries added ([] when they were there already), or None outside a
     repository.
 
-    `--git-path` answers relative to the folder git ran in, so it is resolved against `top`. Linked worktrees
-    share the main repository's exclude file, which suits the anchored entries.
+    Git answers relative to the folder it ran in, so that is resolved against `top`; not `--git-path`, which may answer
+    with links already followed. Linked worktrees share the main repository's exclude file, which suits the anchored
+    entries.
     """
-    answer = _git(top, 'rev-parse', '--git-path', 'info/exclude')
+    answer = _git(top, 'rev-parse', '--git-common-dir')
     if answer is None:
         return None
-    exclude = Path(answer) if Path(answer).is_absolute() else top / answer
-    existing = exclude.read_text(encoding='utf-8') if exclude.is_file() else ''
+    exclude = top / answer / 'info' / 'exclude'
+    if linked := next((place for place in (exclude.parent, exclude) if is_linked(place)), None):
+        raise Refusal(f"{linked.as_posix()} is a link, so git's own list of files to leave out lies elsewhere. Put a "
+                      'real file or folder there with the contents copied into it, then again.')
+    existing = exclude.read_bytes().decode('utf-8') if exclude.is_file() else ''
     missing = [line for line in (*EXCLUDES, *extra) if line not in existing.splitlines()]
     if missing:
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        with open(exclude, 'a', encoding='utf-8', newline='\n') as handle:
-            if existing and not existing.endswith('\n'):
-                handle.write('\n')
-            handle.write('\n'.join(missing) + '\n')
+        gap = '\n' if existing and not existing.endswith('\n') else ''
+        mode = stat.S_IMODE(exclude.stat().st_mode) if exclude.is_file() else None
+        write_atomic(exclude, existing + gap + '\n'.join(missing) + '\n')  # replaced: it may have a second name
+        if mode is not None:
+            exclude.chmod(mode)
     return missing
-
-
-def read_settings(root: Path) -> tuple[Path, dict | None, str | None]:
-    """The user's Claude Code settings: (path, settings, None), {} for no file; (path, None, problem) when unreadable."""
-    path = root / 'settings.json'
-    if not path.exists():
-        return path, {}, None
-    try:
-        settings = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError) as error:
-        return path, None, str(error)
-    return (path, settings, None) if isinstance(settings, dict) else (path, None, 'not a JSON object')
 
 
 def write_settings(path: Path, settings: Mapping[str, object]) -> None:
@@ -455,36 +449,6 @@ def run_tidy(root: Path, now: datetime, subagent_days: int, conversation_days: i
     return 1 if failed else 0
 
 
-def run_migrate(root: Path, env: Mapping[str, str], now: datetime, dry_run: bool) -> int:
-    """`migrate`: move this project's JSON records into its database now (its first write does it anyway); with
-    --dry-run, say what it would write and write nothing."""
-    caller = find_caller(root, env, need_records=False)
-    if not caller.set_up:
-        raise Refusal(NOT_SET_UP)
-    project = caller.root
-    with _reading(project) as conn:
-        if conn is not None:
-            print(f'{(project / DATABASE).as_posix()} is in use already: nothing to import.')
-            return 0
-    _, data, files, skipped = _json_records(project)
-    queued = sum(len(items) for _, items in _queue_items(data or {}).values())
-    entries = sum(len(file.backlog) for _, file in files)
-    parts = [_plural(len(files), 'session'), f'{entries} backlog entr{"y" if entries == 1 else "ies"}',
-             _plural(queued, 'queued item'), _plural(sum(file.status is not None for _, file in files), 'status line'),
-             _plural(sum(file.waiting is not None for _, file in files), 'wait'),
-             _plural(sum(len(file.starts) for _, file in files), 'start'),
-             _plural(sum(len(file.asks) for _, file in files), 'ask')]
-    said = ', '.join(parts) + (", the coordinator's record" if data is not None else '')
-    skip = f' Not a record (skipped): {", ".join(skipped)}.' if skipped else ''
-    if dry_run:
-        print(f'Would import: {said}.{skip}')
-        return 0
-    with _writing(project):
-        pass  # opening it for writing imports
-    print(f'Imported: {said}.{skip}')
-    return 0
-
-
 def run_backup(root: Path, env: Mapping[str, str], now: datetime) -> int:
     """`backup`: copy this project's database to session-roles/backup/sessions-<date>.db (the mod's daily step);
     the newest store.BACKUPS_KEPT kept."""
@@ -493,21 +457,22 @@ def run_backup(root: Path, env: Mapping[str, str], now: datetime) -> int:
         raise Refusal(NOT_SET_UP)
     path = caller.root / DATABASE
     if not path.is_file():
+        refuse_gone(path)
         print('No sessions database yet: nothing to back up.')
         return 0
     conn = store.connect(path)
     try:
         if store.version(conn) == 0:  # a first write that never committed: nothing kept (final review M5)
+            refuse_gone(path)
             print('No sessions database yet: nothing to back up.')
             return 0
         target = store.backup(conn, path.parent, now.astimezone().date().isoformat())
+        from sessions_role_release import drop_old_snapshots  # call time: only the daily step needs it
+        drop_old_snapshots(caller.root, now)
     finally:
         conn.close()
     print(f'Backed up to {target.as_posix()}.')
     return 0
-
-
-STYLE_FLAGS = {'workspace': WORKSPACE, 'per-project': PER_PROJECT}  # setup --style's values -> agreement_style's
 
 
 def _repositories(count: int) -> str:
@@ -563,6 +528,14 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
               "project's own folder; if that folder is not a git repository of its own, make it one first "
               '(git init).')
         return 2
+    refuse_foreign_store(caller.folder)
+    import sessions_setup_agents as agents  # here, not at the top: it imports this module
+    if agents.own_kind(root):
+        given = {'--project-part': project_part_file, '--coordinator': coordinator == 'add',
+                 '--no-coordinator': coordinator == 'remove', '--state-dir': state_dir, '--style': style,
+                 '--own-board': own_board, '--staged-roles': staged, '--resume-staged': resume_staged}
+        return agents.run_alone(top, refresh, dry_run, user, [flag for flag, value in given.items() if value])
+    for_codex = agents.codex_recorded()
     target = top / AGREEMENT
     script = _script_path(root)
     if resume_staged and not staged:
@@ -603,8 +576,11 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
             print(f'{top.as_posix()} is not set up for /sessions: nothing to {"refresh" if refresh else "change"}.')
             return 2
         with agreement_lock(top):
-            return _rewrite_agreement(root, target, script, refresh, dry_run, coordinator,
+            code = _rewrite_agreement(root, target, script, refresh, dry_run, coordinator,
                                       None if style is None else STYLE_FLAGS[style])
+        if code == 0 and refresh and for_codex and (block := agents.beside_claude(top, dry_run, refresh=True)):
+            print('\n'.join(block))
+        return code
     if target.exists() and project_part_file and not user and state_dir is None:
         if style is not None or own_board:  # review 3b M5: the first fill would ignore them
             print('setup --project-part on a set-up project goes alone: leave out --style and --own-board '
@@ -614,11 +590,14 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
             filled = _fill_project_part(target, project_part_file, dry_run)
         if filled is not None:
             return filled
+    if target.exists() and for_codex and not (project_part_file or state_dir or style or own_board):
+        return agents.add_block(top, target, dry_run)
     if target.exists():
         print(f'{target.as_posix()} exists already: change it by editing it, with the user\'s OK, or refresh its '
               'standard part (setup --refresh).')
         return 2
     from sessions_style import board_above  # here, not at the top: sessions_style imports this module
+    refuse_outside(top, target, replaced=True)
     parent = None if own_board else board_above(top)
     if parent is not None:
         print(f'Will not set up {top.as_posix()}: it is a repository inside {parent.as_posix()}, which is set up for '
@@ -651,6 +630,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         if note:
             print(f'\n{note}')
         print(f'\n{style_line}')
+        if for_codex and (block := agents.beside_claude(top, True)):
+            print('\n' + '\n'.join(block))
         return 0
     try:  # the agreement last: a setup stopped part way leaves none, so running setup again finishes it
         if plan is not None and plan.action != 'already':
@@ -689,6 +670,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     note = keep_conversations(root, dry_run=False)
     if note:
         print(f'  {note}')
+    if for_codex and (block := agents.beside_claude(top, False)):
+        print('\n'.join(f'  {line}' for line in block))
     print('Next: register this session as the coordinator (sessions.py register --note "<what it handles>" '
           '--coordinator).' if section else 'Next: register this session (/sessions register).')
     return 0

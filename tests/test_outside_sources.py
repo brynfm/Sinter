@@ -35,6 +35,8 @@ def test_the_committed_list_loads_covers_every_source_and_finds_each_pin():
     for row in rows:
         assert pin(row, ROOT)
         assert bool(pin_hash(row, ROOT)) == (row.channel not in ('git', 'plugin'))
+        # without it each batch reads the whole plugin as new; only `--record` writes one, by hand it would pass for read
+        assert row.channel != 'plugin' or row.places.get(pin(row, ROOT))
     expected = {path.name for path in (ROOT / 'third-party').iterdir() if path.is_dir()}
     expected |= {COPIED_AS.get(path.stem, path.stem) for path in PAGES.glob('*.md')}
     assert expected <= {row.name for row in rows}

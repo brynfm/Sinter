@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sinterlib import extensions, old_install
 from sinterlib import settings as owned_settings
-from sinterlib.config import (ANTIGRAVITY, CLAUDE, CLAUDE_MD, CODEX, LOCAL, Refusal, context_list_label, desired,
+from sinterlib.config import (ANTIGRAVITY, CLAUDE, CLAUDE_MD, CODEX, LOCAL, PI, Refusal, context_list_label, desired,
                             desired_settings, expand, files_only, harness_flag, list_line, local_list, posix, read_json,
                             refuse_into_plugin, refuse_links, sessions_notes, traits)
 from sinterlib.old_names import OLD_BEFORE_FIELD, OLD_STATE
@@ -111,13 +111,18 @@ def _live(ctx, item_id: str):
     return path.read_bytes() if path.is_file() else None
 
 
-CODEX_OUTSIDE = ("{what} names a path outside Sinter's Codex folders (.codex/, .agents/skills/): {item_id}. Nothing was "
-                 'written.')
+CODEX_OUTSIDE = ("{what} names a path outside Sinter's Codex folders (.codex/, .agents/skills/, .agents/sinter/rules/, .sinter/): {item_id}. "
+                 'Nothing was written.')
 
 
 def inside(ctx, item_id: str, what: str):
     """Refuse an installed-path id that resolves outside {claude}: Sinter writes and removes only there. Codex: only
-    inside its prefix fence (codex.inside_prefixes, I4). uninstall passes a bare namespace (claude only): Claude."""
+    inside its prefix fence (codex.inside_prefixes, I4); Pi: inside its agent-folder fence (pi_harness.inside).
+    uninstall passes a bare namespace (claude only): Claude."""
+    if getattr(ctx, 'harness', CLAUDE) == PI:
+        from sinterlib import pi_harness  # here: pi_harness imports plan through pi_session and antigravity
+        pi_harness.refuse_outside(ctx, item_id, what)
+        return
     if getattr(ctx, 'harness', CLAUDE) == CODEX:
         from sinterlib import codex  # here: codex imports plan through antigravity
         if not codex.inside_prefixes(ctx.claude, item_id):
@@ -179,11 +184,12 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
                       'pointing at removed files. Run sinter.py uninstall first, or keep the full list.')
     items = []
     wants = desired(ctx)
-    if ctx.harness == CODEX:  # I4: every id fenced, record ids included, before anything is judged
+    if ctx.harness in (CODEX, PI):  # I4: every id fenced, record ids included, before anything is judged
         for item_id in record.files:
             inside(ctx, item_id, 'The install record')
         for item_id in wants:
-            inside(ctx, item_id, 'The install')
+            if item_id not in record.files:
+                inside(ctx, item_id, 'The install')
     if ctx.harness == CLAUDE:
         refuse_into_plugin(ctx, wants)
     else:
@@ -191,14 +197,14 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
     for item_id, want in wants.items():
         items.append(_judge(item_id, _live(ctx, item_id), want.data, record.files.get(item_id),
                             lambda a, b: a == b, sha))
-    for item_id in record.files:
+    for item_id in record.files:  # Codex: again, a folder may have become a link while the wants were judged
         inside(ctx, item_id, 'The install record')
     for item_id in sorted(set(record.files) - set(wants)):
         live = _live(ctx, item_id)
         if live is not None:
             items.append(Item(item_id, REMOVE, live) if sha(live) == record.files[item_id]
                          else Item(item_id, EDITED, live, None, 'edited here'))
-    if ctx.harness == CODEX:  # P8, I2: a foreign AGENTS.md moves to own.md; its item replaces (the backup keeps it)
+    if ctx.harness in (CODEX, PI):  # P8, I2: a foreign AGENTS.md moves to own.md; its item replaces (backup keeps it)
         items = _own_moved(ctx, record, items)
     # No retired Claude files, no settings.json in a plugin or under Codex; files-only (j131): settings.json and the
     # retired hooks stay as they are.
@@ -212,16 +218,24 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
 
     live_settings = owned_settings.load(ctx.claude / 'settings.json') if live_settings is None else live_settings
     entries = owned_settings.owned(desired_settings(ctx))
-    for entry in entries.values():
+    # One item of a list (settings.ITEM_LISTS) and that list whole can take over from each other as the lists change.
+    single = {entry_id: whole for entry_id, kept in record.settings.items()
+              if (whole := owned_settings.whole_list(kept['path']))}
+    for entry in sorted(entries.values(), key=lambda each: owned_settings.whole_list(each.path) is not None):
         live = owned_settings.read(live_settings, entry)
         kept = record.settings.get(entry.id)
+        if kept is None and isinstance(live, list) and live and all(
+                single.get(f'{entry.id}[{each}]') == entry.id for each in live):
+            kept = {'value': live}  # nothing but Sinter's own items in it
+        if owned_settings.whole_list(entry.path) in set(record.settings) - set(entries):
+            live = owned_settings.MISSING  # goes with the whole list below: written again after it
         item = _judge('settings:' + entry.id, None if live is owned_settings.MISSING else live, entry.value,
                       kept['value'] if kept else None, same_setting, lambda value: value)
         items.append(Item(item.id, item.action, item.old, item.new, item.why, entry))
     for entry_id in sorted(set(record.settings) - set(entries)):
         kept = record.settings[entry_id]
         entry = owned_settings.Entry(entry_id, tuple(kept['path']), kept['value'], kept['hook'])
-        live = owned_settings.read(live_settings, entry)
+        live = owned_settings.MISSING if single.get(entry_id) in entries else owned_settings.read(live_settings, entry)
         if live is not owned_settings.MISSING:
             unchanged = same_setting(live, kept['value'])
             items.append(Item('settings:' + entry_id, REMOVE if unchanged else EDITED, live, None,
@@ -238,14 +252,17 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
 
 
 def _own_moved(ctx, record: Record, items: list) -> list:
-    """The one change the own.md move makes (I2): `.codex/AGENTS.md` EDITED for want of a record, holding the bytes
-    the move takes, becomes REPLACE; every other item stays as judged."""
-    from sinterlib import codex, codex_checks  # here: codex imports plan through antigravity
-    move = codex_checks.own_move(ctx, record)
+    """The one change the own.md move makes (I2): AGENTS.md (Codex's `.codex/AGENTS.md`, Pi's agent-folder one)
+    EDITED for want of a record, holding the bytes the move takes, becomes REPLACE; every other item stays as judged."""
+    from sinterlib import codex, codex_checks, pi_harness  # here: codex imports plan through antigravity
+    if ctx.harness == PI:
+        move, agents = pi_harness.own_move(ctx, record), pi_harness.AGENTS
+    else:
+        move, agents = codex_checks.own_move(ctx, record), codex.AGENTS
     if move is None:
         return items
     return [Item(item.id, REPLACE, item.old, item.new, f'your text moves to {posix(move.own)}')
-            if item.id == codex.AGENTS and item.action == EDITED and item.why == 'no record' and item.old == move.data
+            if item.id == agents and item.action == EDITED and item.why == 'no record' and item.old == move.data
             else item for item in items]
 
 
@@ -323,6 +340,8 @@ def edited_route(ctx) -> str:
     flag = harness_flag(ctx)
     if flag:
         discard = f"install --apply --discard <id>{flag} takes Sinter's version"
+        if ctx.harness == PI and ctx.machine_name != LOCAL:  # no adopt there
+            return f"{discard} and keeps yours in the backup; or move yours elsewhere, then install."
         if ctx.machine_name != LOCAL:
             return f"{discard}; adopt <id>{flag} keeps this machine's."
         return f'''{discard}; to keep this machine's, {drop_skill(ctx)} in {context_list_label(ctx)}.'''
@@ -348,6 +367,12 @@ def own_route(ctx, items: list) -> str:
             return ''
         return (f'To keep your own AGENTS.md text: put your text in ~/{codex.OWN_FILE}, then pass --discard '
                 f'{codex.AGENTS}.')
+    if ctx.harness == PI:
+        from sinterlib import pi_harness  # here: pi_harness imports plan through pi_session and antigravity
+        if not any(item.id == pi_harness.AGENTS and item.action == EDITED for item in items):
+            return ''
+        return (f'To keep your own AGENTS.md text: put your text in {posix(ctx.claude)}/{pi_harness.OWN_ID}, then pass '
+                f'--discard {pi_harness.AGENTS}.')
     if ctx.harness == ANTIGRAVITY or not any(item.id == CLAUDE_MD and item.action == EDITED and item.why == 'no record'
                                              for item in items):
         return ''
@@ -360,8 +385,27 @@ def heading(ctx) -> str:
     named it."""
     listed = f' ({list_line(ctx)})' if ctx.machine_name == LOCAL or ctx.overlay_path is not None else ''
     root = f'; projects folder {ctx.values["root"]} (from {ctx.root_source})' \
-        if ctx.root_source and ctx.harness != CODEX else ''  # F-11: Claude's projects folder; Codex uses none
+        if ctx.root_source and ctx.harness not in (CODEX, PI) else ''  # F-11: Claude's projects folder only
     return f'Machine "{ctx.machine_name}"{listed}: Sinter {posix(ctx.sinter)} -> {posix(ctx.claude)}{root}'
+
+
+NOTHING = 'Nothing to write.'
+
+
+def _own_folder(item: Item) -> str:
+    """The skill folder in Sinter's own root an item sits in, else ''."""
+    from sinterlib import own_root  # here: it loads this module
+    parts = item.id.split('/')
+    return '/'.join(parts[:3]) if item.id.startswith(own_root.SKILLS_DIR) and len(parts) > 3 else ''
+
+
+def _new_own_folders(items: list) -> dict[str, int]:
+    """{skill folder all new in Sinter's own root: its file count}: one plan line each, never one per file."""
+    actions = {}
+    for item in items:
+        if folder := _own_folder(item):
+            actions.setdefault(folder, []).append(item.action)
+    return {folder: len(found) for folder, found in actions.items() if set(found) == {ADD}}
 
 
 def format_plan(ctx, items: list, vscode=None, command=None) -> list:
@@ -369,9 +413,6 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     flags that name this plan's list and root (default --machine <name>)."""
     command = f'--machine {ctx.machine_name}' if command is None else command
     out = [heading(ctx)]
-    if ctx.harness == CODEX:  # L2: what this install leaves out, and why
-        from sinterlib import codex  # here: codex imports plan through antigravity
-        out.append(codex.LEFT_OUT_LINE)
     out += [f'  note: {each} needs the sessions skill (it runs the skill\'s scripts; add "sessions" to "skills")'
             for each in sessions_notes(ctx)]
     listed = local_list_item(ctx)
@@ -379,8 +420,10 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
         out.append(f'  {listed.action:<8} {listed.id} ({listed.why})')
     same_files = sum(1 for item in items if item.action == SAME and item.entry is None)
     same_settings = sum(1 for item in items if item.action == SAME and item.entry is not None)
+    new_folders = _new_own_folders(items) if ctx.harness == CODEX else {}
+    out += [f'  {ADD:<8} {folder}/ ({count} files)' for folder, count in new_folders.items()]
     for item in items:
-        if item.action == SAME:
+        if item.action == SAME or _own_folder(item) in new_folders:
             continue
         line = f'  {item.action:<8} {item.id}' + (f' ({item.why})' if item.why else '')
         if item.entry is not None and item.action in (REPLACE, EDITED):
@@ -399,7 +442,7 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     edited = [item.id for item in items if item.action == EDITED]
     if not any(item.action in CHANGES for item in items) and not extensions.pending(vscode) and listed is None:
         if not ctx.planned_level:
-            out.append('Nothing to write.')
+            out.append(NOTHING)
             return out
         out.append('Nothing to write besides the level.')
     harness = '' if ctx.harness == CLAUDE else f' --harness {ctx.harness}'

@@ -8,20 +8,20 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+import sessions_pi_git as pi_git
 from sessions_agreement import WORKSPACE, agreement_style
-from sessions_base import AGREEMENT, NO_WINDOW, Refusal
+from sessions_base import AGREEMENT, Refusal
+from sessions_pi_store import is_same, own_store, refuse_led_out, top_of
 
 MAX_TREE_MB = 2048  # = hooks/worktree-create.py MAX_TREE_MB (parity test)
 MIN_FREE_GB = 20  # = hooks/worktree-create.py MIN_FREE_GB (parity test)
 MB = 1024 * 1024
 GB = 1024 * MB
 SKIP_LFS = {'GIT_LFS_SKIP_SMUDGE': '1'}  # LFS files stay pointers: nothing downloaded
-NO_LAZY_FETCH = {'GIT_NO_LAZY_FETCH': '1'}  # the estimate never fetches a missing blob
 DEAD_PUSH_URL = 'disabled://pi-worker'
 HIDDEN = ('.git/', '.pi/')  # appended to the clone's .git/info/exclude
 CONTEXT_FILES = ('AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD')  # Pi's context walk
@@ -32,15 +32,16 @@ NOT_A_REPO = '{folder} is not in a git repository: run pi run from the repositor
 WORKSPACE_ROOT = ("{root} is a workspace folder: a copy of it holds none of its repositories' code. cd into the "
                   'repository the task works in, then run pi run again.')
 CONTEXT_ABOVE = '{path} sits above the Pi state folder: Pi would load it into every worker. Move it, or set SINTER_PI_STATE elsewhere.'
+OTHER_TREE = ('git takes {top} for the work tree of {folder} (core.worktree in its config, or a damaged .git): a Pi '
+              'worker would get other files. Run pi run from the repository itself.')
+OTHER_OBJECTS = ('the clone {clone} was made from {found}, not from {store}: its files are another repository\'s. Start a '
+                 'new run (pi run without --resume).')
 CLONE_FAILED = 'git {verb} failed for the Pi clone {clone}: {detail}'
 
 
 def _git(cwd: str, *args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL, timeout=GIT_SECONDS,
-                              env=None if env is None else dict(env),
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        return pi_git.run(cwd, *args, seconds=GIT_SECONDS, env=env, own=True)  # the project, or our own new clone
     except (OSError, subprocess.SubprocessError) as error:
         raise Refusal(f'git could not run in {cwd}: {error}') from error
 
@@ -50,8 +51,9 @@ def _megabytes(size: float) -> str:
 
 
 def checkout_bytes(root: str, rev: str) -> int:
-    """Copy of the hook's checkout_bytes: the blob bytes of `rev`'s tree; a partial clone's missing blob refuses."""
-    listed = _git(root, 'ls-tree', '-r', '-l', '-z', rev, env={**os.environ, **NO_LAZY_FETCH})
+    """Copy of the hook's checkout_bytes: the blob bytes of `rev`'s tree; a partial clone's missing blob refuses
+    (git_start never fetches one)."""
+    listed = _git(root, 'ls-tree', '-r', '-l', '-z', rev)
     if listed.returncode != 0:
         raise Refusal(f'git ls-tree {rev} failed in {root}: {listed.stderr.strip()}')
     total = unknown = 0
@@ -97,11 +99,18 @@ def is_workspace_root(root: str) -> bool:
 
 
 def repo_head(folder: Path) -> tuple[Path, str]:
-    """(git top level of `folder`, its HEAD commit); Refusal outside a repository or before its first commit."""
-    top = _git(str(folder), 'rev-parse', '--show-toplevel')
-    head = _git(str(folder), 'rev-parse', '--verify', 'HEAD^{commit}')
+    """(git top level of `folder`, its HEAD commit); Refusal outside a repository, before its first commit, or where
+    the store is another repository's (own_store, asked before git follows it)."""
+    found = top_of(str(folder))
+    if found is None:
+        raise Refusal(NOT_A_REPO.format(folder=folder))
+    own_store(found)
+    top = _git(found, 'rev-parse', '--show-toplevel')
+    head = _git(found, 'rev-parse', '--verify', 'HEAD^{commit}')
     if top.returncode != 0 or head.returncode != 0 or not top.stdout.strip():
         raise Refusal(NOT_A_REPO.format(folder=folder))
+    if not os.path.samefile(top.stdout.strip(), found):
+        raise Refusal(OTHER_TREE.format(top=top.stdout.strip(), folder=found))
     return Path(top.stdout.strip()), head.stdout.strip()
 
 
@@ -110,7 +119,7 @@ def project_identity(repo: Path) -> tuple[str | None, str | None]:
     for one unset. A clone does not inherit the project's .git/config, so the run records these."""
     values = []
     for key in ('user.name', 'user.email'):
-        read = _git(str(repo), 'config', key)
+        read = _git(str(repo), 'config', '--get', key)
         values.append(read.stdout.strip() or None if read.returncode == 0 else None)
     return values[0], values[1]
 
@@ -135,21 +144,45 @@ def preflight(repo: Path, rev: str, state: Path, resume: bool = False) -> None:
     check_room(str(repo), rev, MAX_TREE_MB, MIN_FREE_GB, _disk(state))
 
 
+def refuse_other_objects(clone: Path, store: str) -> bool:
+    """Whether the clone reads `store`; False: it has copies of its own (`store` is shallow). Refusal: it reads another."""
+    file = clone / '.git' / 'objects' / 'info' / 'alternates'
+    try:
+        found = file.read_text(encoding='utf-8', errors='surrogateescape').splitlines()
+    except FileNotFoundError:
+        return False
+    if not found or not is_same(found[0], os.path.join(store, 'objects')):
+        raise Refusal(OTHER_OBJECTS.format(clone=clone, found=(found or ['nothing'])[0], store=store))
+    return True
+
+
+def refuse_older_clone(clone: Path, store: str) -> None:
+    """For a clone of an earlier run: one with copies of its own shows whose they are by nothing but a shallow store."""
+    if not refuse_other_objects(clone, store) and not os.path.isfile(os.path.join(store, 'shallow')):
+        raise Refusal(OTHER_OBJECTS.format(clone=clone, found='a repository it does not name', store=store))
+
+
 def make_clone(project: Path, clone: Path, rev: str, env: dict[str, str], room: bool = True) -> None:
     """{pi_state}/work/<run> (spec D2): room checked on {pi_state}'s disk (room=False: the caller's preflight did,
     under the same start lock), `git clone --shared --no-checkout`, branch pi/<run> at `rev` with LFS files as
-    pointers, origin's push URL dead, .git/ and .pi/ excluded from search."""
+    pointers, origin's push URL dead, .git/ and .pi/ excluded from search. Cloned from the store just checked, never
+    through the folder's `.git`: what that names can change in between."""
+    store = own_store(project)
     if room:
         check_room(str(project), rev, MAX_TREE_MB, MIN_FREE_GB, _disk(clone.parent.parent))
     clone.parent.mkdir(parents=True, exist_ok=True)
     quiet = {**env, **SKIP_LFS, 'GIT_TERMINAL_PROMPT': '0'}
-    steps = ((str(clone.parent), ('clone', '-q', '--shared', '--no-checkout', '--', str(project), str(clone))),
+    steps = ((str(clone.parent), ('clone', '-q', '--shared', '--no-checkout', '--', store, str(clone))),
              (str(clone), ('checkout', '-q', '-b', f'pi/{clone.name}', rev)),
              (str(clone), ('config', 'remote.origin.pushurl', DEAD_PUSH_URL)))
     for cwd, args in steps:
         done = _git(cwd, *args, env=quiet)
         if done.returncode != 0:
             raise OSError(CLONE_FAILED.format(verb=args[0], clone=clone, detail=(done.stderr or done.stdout).strip()))
+        if args[0] == 'clone' and not refuse_other_objects(clone, store):
+            # copied: what the store's branches hold, not a worktree's commit on none; the checkout says when it lacks
+            _git(str(clone), '-c', 'protocol.version=2', 'fetch', '-q', '--no-tags', store, rev, env=quiet)
+    refuse_led_out(clone, CONTEXT_FILES)
     exclude = clone / '.git' / 'info' / 'exclude'
     exclude.parent.mkdir(parents=True, exist_ok=True)
     with open(exclude, 'a', encoding='utf-8') as lines:

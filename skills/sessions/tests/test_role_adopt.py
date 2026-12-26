@@ -8,6 +8,7 @@ import sessions
 import sessions_chat_view as chat_view
 import sessions_msg_store as msg_store
 import sessions_role as role
+import sessions_role_plan as planning
 import sessions_role_store as roles
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, SID_C, project, register_env, write_record
@@ -93,6 +94,37 @@ def test_register_join_joins_and_role_keeps_its_meaning(tmp_path, monkeypatch, c
     assert sessions.run_register(tmp_path, env, NOW, 'Writes the guides.', join='nosuch') == 0  # refused: one line
     assert capsys.readouterr().out.splitlines()[-1] == role.REGISTER_NO_SUCH_ROLE.format(name='nosuch')
     assert load_session_files(root)[SID_A].note == 'Writes the guides.'  # the registration stands
+
+
+def test_the_typed_codes_question_names_the_chat_that_will_read_the_roles_messages(folder, tmp_path, monkeypatch,
+                                                                                   capsys):
+    """Fault: the user types a code for a chat they did not mean; the code is the only proof of the link."""
+    asked = []
+
+    class Asked(Console):
+        def ask(self, prompt, seconds):
+            asked.append(prompt)
+            return super().ask(prompt, seconds)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    monkeypatch.setattr(identity, 'open_console', Asked)
+    with _writing(folder) as conn:
+        codex_chat(conn)
+        conn.execute('UPDATE chat_members SET label = ?', ('Plans\n\x1b[2K the day',))
+        roles.add_member(conn, roles.Member('coordinator', OLD_CODEX, None, 'codex', None, None, 'Old', STAMP, 'owner',
+                                            None))
+    assert run(tmp_path, 'join', 'coordinator', '--harness', 'codex', '--label', 'x', '--chat', CHAT, sid=None) == 0
+    member = capsys.readouterr().out.strip()
+    named = msg_store.chat_named(the_chat(folder))
+    assert CHAT in named and named.startswith('Plans ') and named.isprintable()
+    assert f'to join the Codex chat {named} to coordinator:' in asked[-1]
+    for to, chat in ((member, f'the chat {named}'), (OLD_CODEX, planning.NO_CHAT_READS)):
+        args = sessions.build_parser().parse_args(['role', 'claim', 'coordinator', '--takeover', '--to', to])
+        assert planning.plan_takeover(tmp_path, folder, args, {}).asked == f'{to}, {chat}'
+
+
+def the_chat(folder):
+    with _writing(folder) as conn:
+        return msg_store.chat_member(conn, CHAT)
 
 
 def test_codex_member_links_its_chat(folder, tmp_path, monkeypatch, capsys):

@@ -17,7 +17,9 @@ type BoardClosedBar = import('../hooks/board').BoardClosedBar
 type BoardStatus = import('../hooks/board').BoardStatus
 type BoardWait = import('../hooks/board').BoardWait
 type BoardAsk = import('../hooks/board').BoardAsk
+type BoardNeed = import('../hooks/board').BoardNeed
 type BoardRelayed = import('../hooks/board').BoardRelayed
+type BoardDecided = import('../hooks/board').BoardDecided
 type BoardJob = import('../hooks/board').BoardJob
 type BoardStuck = import('../hooks/board').BoardStuck
 type BoardProject = import('../hooks/board').BoardProject
@@ -36,6 +38,8 @@ type AccountRequest = import('../../sinter-extension/messages').AccountRequest
 type Usage = import('../hooks/board').Usage
 type ModState = import('../hooks/board').ModState
 type RequestResult = import('../hooks/board').RequestResult
+// `noMachineId`: set where the coordinator is outside Claude and nothing goes on by itself on this machine.
+type PageBoard = Board & { noMachineId?: boolean }
 type PageMessage = import('../../sinter-extension/messages').PageMessage
 type ExtensionMessage = import('../../sinter-extension/messages').ExtensionMessage
 type RequestPayload = import('../../sinter-extension/messages').RequestPayload
@@ -53,7 +57,13 @@ type JobRef = { handle: string; stage: string }
 // A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
 type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
   ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string
-  closed?: string // closed: an open-me closed session's id (j161), its Reopen's target
+  closed?: string // a closed session's id, its Reopen's target: open me, or its question waits
+  gone?: boolean // that session's conversation is gone: said, no Reopen
+  away?: boolean // its session is not running: its command is shown, never typed into a terminal
+  atPc?: boolean // the part it is drawn in; absent in older data, which has no parts
+  also?: string[] // the other sessions that ask the same
+  other?: string // a kind this page does not know: drawn by its words
+  offer?: string // an offered session's uuid: its button asks VS Code's Start question again
   closedTerminal?: boolean // that session is route D's (board terminalTab): Reopen opens its launch terminal
   later?: boolean; sameAs?: string } // j171: the ask's own marks, as sessions.py writes them
 // A closed session's column (j161): dimmed after the running ones; `text` what the readout says of it.
@@ -63,6 +73,8 @@ type CommandNeed = Need & { session: string; run: string; ask: AskRef }
 // ('' none), `jobsDiffer` when they name different ones (each item then leads with its own).
 type NeedGroup = { key: string; name: string; term: string | null; space: string | null; needs: Need[]; now: boolean
   age: number | null; job: string; jobsDiffer: boolean }
+// A part of Needs you with its own count: the questions, or what only the PC can do.
+type NeedPart = { title: string; count: number; groups: NeedGroup[] }
 // A viewer's open or shut for a NeedGroup, with the keys of its items waiting now when chosen.
 type NeedChoice = { open: boolean; now: string[] }
 // Whoever may ask you something: a session or the coordinator, as Needs you reads them.
@@ -76,7 +88,11 @@ type RoleMemberChat = RoleMember & { row?: string | null; state?: string }
 // One chat drawn in a role row: the board row it joins by `row`.
 type RoleChat = { chat: BoardChat; kind: 'session' | 'coordinator' | 'antigravity' | 'pi' | 'codex'; rank: number; name: string
   session?: BoardSession; outside?: AgBoardRow | PiBoardRow | CodexBoardRow }
-type RoleRow = { role: RoleLine; title: string; chats: RoleChat[]; members: RoleMemberChat[]; rank: number }
+// `first`: the holder's line when its full row is not here (closed, or drawn under another role). `standby`: one line per
+// standby chat; `chat` its full row, null when it has none here.
+type RoleStandby = { key: string; name: string; text: string; chat: RoleChat | null }
+type RoleRow = { role: RoleLine; title: string; first: RoleMemberChat | null; chats: RoleChat[]; standby: RoleStandby[]
+  members: RoleMemberChat[]; rank: number }
 // The Sessions list by role: the coordinator's role, the others by state group, then the board left with no role.
 type RoleBoard = { coordinator: RoleRow | null; roles: RoleRow[]; noRole: Board }
 type SpaceGroup = { name: string; purpose: string; running: BoardSession[]; gone: BoardGone[]; needs: number }

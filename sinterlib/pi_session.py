@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 from sinterlib import antigravity, config
-from sinterlib.config import Refusal, Want
+from sinterlib.config import PI, Refusal, Want
+from sinterlib.own_command import sinter_command
 
 SKILL_SOURCE = 'skills/sessions/skill'  # under the checkout: the extension's sources and the installer
 SKILL_FOLDER = Path(__file__).resolve().parents[1] / SKILL_SOURCE
@@ -20,6 +21,10 @@ PREFIX_UNSAFE = ('Pi session extension not installed: the command prefix {prefix
                  'it unquoted into shell lines, so each of its two paths may hold only letters, digits, _ . / : - and ~ '
                  'past its first character. Set "python" in {label} to an interpreter path made of those (an 8.3 short '
                  'name avoids a space), and keep the Claude config path to them too.')
+PI_OWNS = ("Pi session extension ({folder}): left as it is: Pi's own Sinter install ({record}) keeps it. To bring it and "
+           f"Pi's rules and skills up to date: {sinter_command('install --harness pi --apply')}")
+PI_LEFT = ("Sinter for Pi ({record}) runs from Claude Code's install and stops working without it. Take it out too: "
+           f"{sinter_command('uninstall --harness pi')}")
 
 
 def installer():
@@ -47,8 +52,8 @@ def agent_dir(env) -> tuple[Path | None, str]:
 
 def _command(ctx, module) -> tuple[str, str, str]:
     """(python, prefix, script): find_interpreter's absolute path, the Claude tree's sessions.py (script) and both as a
-    prefix; session-command.json carries script as `sessions`. InstallRefused: the Store
-    alias, not on PATH, a path a pasted shell line breaks on (never quoted, T9-d)."""
+    prefix; session-command.json carries script as `sessions`. InstallRefused: the Store alias, not on
+    PATH, a path a pasted shell line breaks on (never quoted, T9-d)."""
     python = ctx.values['python']
     try:
         found = antigravity.find_interpreter(python)
@@ -57,7 +62,8 @@ def _command(ctx, module) -> tuple[str, str, str]:
     if found is None:
         raise module.InstallRefused(NOT_ON_PATH.format(python=python, label=config.context_list_label(ctx)))
     found = module.checked_python(found)
-    script = f"{ctx.values['claude']}/{SESSIONS_SCRIPT}"
+    claude = ctx.values['claude_config'] if ctx.harness == PI else ctx.values['claude']
+    script = f'{claude}/{SESSIONS_SCRIPT}'
     prefix = f'{found} {script}'
     for path in (found, script):
         character = antigravity.unsafe_character(path)
@@ -106,6 +112,9 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
     refusal -> its line, the rest of the install unchanged. T9-e, as the Claude tree's pi-command.json goes: files-only,
     no sessions skill or a refused prefix -> an installed extension goes too (a plan says it would), one line."""
     module = installer()
+    owned = _pi_owned(module, ctx.pi_agent, PI_OWNS)
+    if owned:
+        return owned, False
     if config.files_only(ctx) or not any(item.id == SESSIONS_SKILL_FILE and item.new is not None for item in items):
         return _removal(ctx, module, apply)
     if ctx.pi_agent is None or module is None:
@@ -124,6 +133,15 @@ def install_lines(ctx, items: list, apply: bool) -> tuple[list[str], bool]:
         return [str(error)], True
     except module.InstallRefused as error:
         return [str(error)], False
+
+
+def _pi_owned(module, agent: Path | None, text: str) -> list[str]:
+    """[`text`] while Pi's own install records the extension: it is left as it is, whatever the list."""
+    if module is None or agent is None:
+        return []
+    record = module.pi_record(agent)
+    return [] if record is None else [text.format(folder=module.extension_dir(agent).as_posix(),
+                                                  record=record.as_posix())]
 
 
 def _removal(ctx, module, apply: bool) -> tuple[list[str], bool]:
@@ -147,4 +165,8 @@ def uninstall_lines(env, apply: bool) -> tuple[list[str], bool]:
     agent, problem = agent_dir(env)
     if agent is None:
         return ([problem] if problem else []), False
-    return _uninstall(installer(), agent, apply)
+    module = installer()
+    owned = _pi_owned(module, agent, PI_LEFT)
+    if owned:
+        return owned, False
+    return _uninstall(module, agent, apply)

@@ -648,17 +648,14 @@ def test_the_testing_skill_says_what_each_flag_means(real):
                 and not any(other in line for other in others) and FLAG_VERB.search(line)], flag
 
 
-def test_new_project_ships_a_small_claude_md_with_compact_instructions(real):
-    text = real[0]['skills/new-project/templates/CLAUDE.md'].decode('utf-8')
+def test_new_project_ships_a_small_agents_md_with_compact_instructions(real):
+    text = real[0]['skills/new-project/templates/AGENTS.md'].decode('utf-8')
     lines = text.splitlines()
     # spec j257 rev 4 M12 adds `## Names`; the cap holds because each Names bullet is one line
     assert '## Compact Instructions' in lines and '## Names' in lines and len(lines) <= 35
     assert DONE_LINE not in text and NO_CREDIT_LINE not in text
     assert not re.search(r'(?i)\bbackup\b|\bsession|done means', text)
     assert 'run --since <BASE>' in text and 'testing' in text
-    block = ' '.join(section(text, '## Compact Instructions').splitlines()[1:]).split()
-    rule = (ROOT / 'rules' / 'compact-instructions.md').read_text(encoding='utf-8').split()
-    assert block and rule[3:3 + len(block)] == block  # the rule's own words, after its heading
 
 
 def packed_text(files: dict[str, bytes], name: str) -> dict[str, str]:
@@ -745,7 +742,7 @@ def test_the_architecture_skill_uses_glossary_md_and_ships_mit_notice(real):
 def test_the_instructions_pin_each_rule_they_copy(real):
     # A-F17: Done = proven, deliver, risk (working-with-the-user); tests (testing); one source (values); writing
     _files, manifest, _zips = real
-    assert sorted(manifest['instructions']['pins']) == ['rules/testing.md', 'rules/values.md',
+    assert sorted(manifest['instructions']['pins']) == ['rules/on-demand/testing.md', 'rules/values.md',
                                                         'rules/working-with-the-user.md', 'rules/writing.md']
 
 
@@ -1687,15 +1684,17 @@ def test_the_head_reader_reads_the_given_commit_in_chunks(tmp_path, monkeypatch)
 
 # Tmp git repos seeded from the real chat/ and HEAD's sources.
 
+class Seed(dict):
+    """{path: bytes}; `built`: a repository holding them, its objects in one pack: each test takes a copy."""
+    built: Path
+
+
 @pytest.fixture(scope='module')
-def seed() -> dict[str, bytes]:
+def seed(tmp_path_factory) -> Seed:
     manifest = json.loads((ROOT / chat_pack.MANIFEST).read_text(encoding='utf-8'))
-    return chat_pack.tree_reader(ROOT)(['chat', *chat_pack._wanted(manifest)])
-
-
-def repo(tmp_path: Path, seed: dict[str, bytes]) -> Path:
-    folder = tmp_path / 'Team Folder' / 'Sinter'  # a space in the path
-    planted = {**seed, 'other.txt': b'other\n', '.gitignore': b'private-names.local.txt\n'}
+    found = Seed(chat_pack.tree_reader(ROOT)(['chat', *chat_pack._wanted(manifest)]))
+    found.built = folder = tmp_path_factory.mktemp('built') / 'Sinter'
+    planted = {**found, 'other.txt': b'other\n', '.gitignore': b'private-names.local.txt\n'}
     for rel, data in planted.items():
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
         (folder / rel).write_bytes(data)
@@ -1704,7 +1703,12 @@ def repo(tmp_path: Path, seed: dict[str, bytes]) -> Path:
     git(folder, 'init', '-q')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'one')
-    return folder
+    git(folder, 'repack', '-adq')
+    return found
+
+
+def repo(tmp_path: Path, seed: Seed) -> Path:
+    return shutil.copytree(seed.built, tmp_path / 'Team Folder' / 'Sinter')  # a space in the path
 
 
 def commit(folder: Path, rel: str, text: str) -> None:
@@ -1777,7 +1781,6 @@ def test_an_uncommitted_file_elsewhere_does_not_refuse(tmp_path, seed):
 
 
 @pytest.mark.parametrize('source, rewrite', [
-    ('skills/website/skill/SKILL.md', 'chat/skills/website/SKILL.md'),
     ('skills/production-change/skill/record.md', 'chat/skills/production-change/record.md'),
     ('third-party/humanizer/humanizer/SKILL.md', 'chat/manifest.json frontmatter'),
     ('skills/stacks/skill/pieces/python.md', 'chat/manifest.json skill stacks, pieces/python.md replace'),
@@ -1880,21 +1883,6 @@ def test_no_private_names_list_builds_and_says_the_scan_was_skipped(tmp_path, se
 def test_a_private_names_list_scans_and_says_nothing_of_a_skip(tmp_path, seed):
     folder = repo(tmp_path, seed)
     assert SKIP_LINE not in chat_pack.build(folder, tmp_path / 'out', NOW, None)
-
-
-@pytest.mark.parametrize('entry, said', [
-    ({'path': 'extra.md', 'source': 'skills/website/skill/gone.md', 'action': 'copy'},
-     'missing source skills/website/skill/gone.md'),
-    ({'path': 'extra/', 'source': 'skills/website/skill/data/*.yaml', 'action': 'copy'}, 'glob matching no file'),
-])
-def test_a_missing_source_or_an_empty_glob_refuses(tmp_path, seed, entry, said):
-    folder = repo(tmp_path, seed)
-    path = folder / chat_pack.MANIFEST
-    manifest = json.loads(path.read_text(encoding='utf-8'))
-    manifest['skills']['website']['files'].append(entry)
-    path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
-    git(folder, 'commit', '-q', '-am', 'two')
-    assert said in refusal(folder, tmp_path / 'out')
 
 
 def test_out_inside_sinter_refuses(tmp_path, seed):

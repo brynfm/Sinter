@@ -1,6 +1,6 @@
-"""Every harness list in the code pinned to `SK/harnesses.json` (j530 spec D4, test T6); the ratchet on hard-coded
-harness comparisons; truth cases. Each pin is a plain check function: the drift test patches one table cell and expects
-its AssertionError, the rename test deletes the pinned object and expects an AttributeError (no skip, no default).
+"""Every harness list in the code pinned to `SK/harnesses.json` (j530 spec D4, test T6); truth cases. Each pin is a plain
+check function: the drift test patches one table cell and expects its AssertionError, the rename test deletes the pinned
+object and expects an AttributeError (no skip, no default). The ratchet on hard-coded comparisons: test_module_scans.py.
 Process rows are fabricated here: no real process list, home or database outside the test's temp folder."""
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import importlib.util
 import io
 import json
 import re
-import warnings
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -35,8 +34,6 @@ from test_restore import Calls, gone, put_list, restore, set_mode
 
 SKILL = Path(harness_table.__file__).resolve().parent
 REPO = SKILL.parents[2]
-PIN_FILE = Path(__file__).with_name('harness_comparisons.json')
-RATCHET_SKIPS = ('harness_table.py', 'sessions_harness_verb.py')  # the table's own reader and verb
 WORKSPACE_TOOLS = REPO / 'mods' / 'sinter-extension' / 'workspace' / 'tools.py'
 RUNTIME = REPO / 'mods' / 'sinter-extension' / 'workspaceRuntime.ts'
 ZED = REPO / 'scripts' / 'sinter_zed.py'
@@ -652,91 +649,3 @@ def test_a_moved_source_line_says_so(case, request, monkeypatch, tmp_path):
     with pytest.raises(AssertionError) as failed:
         PINS[name][0](request)
     assert str(failed.value).splitlines()[0] == moved(where)
-
-
-# -- ratchet: no new hard-coded harness comparison in SK/*.py --------------------------------------------------------
-
-def harness_strings() -> frozenset[str]:
-    """Table names, non-empty row prefixes, process names: what a hard-coded harness comparison holds."""
-    found: set[str] = set()
-    for name, harness in harnesses().items():
-        found.add(name)
-        found.update(harness.process_names)
-        if harness.row_prefix:
-            found.add(harness.row_prefix)
-    return frozenset(found)
-
-
-def holds_harness_string(node: ast.expr, strings: frozenset[str]) -> bool:
-    """A string constant in `strings`, or a tuple, set or list literal holding one."""
-    items = node.elts if isinstance(node, (ast.Tuple, ast.Set, ast.List)) else [node]
-    return any(isinstance(item, ast.Constant) and isinstance(item.value, str) and item.value in strings
-               for item in items)
-
-
-def count_harness_comparisons(path: Path) -> int:
-    """`Compare` nodes where one operand holds a harness string and another is a Name or Attribute."""
-    strings = harness_strings()
-    count = 0
-    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'), filename=str(path))):
-        if not isinstance(node, ast.Compare):
-            continue
-        operands = [node.left, *node.comparators]
-        if any(holds_harness_string(operand, strings)
-               and any(isinstance(other, (ast.Name, ast.Attribute)) for other in operands if other is not operand)
-               for operand in operands):
-            count += 1
-    return count
-
-
-def check_comparison_ratchet(folder: Path, pinned: Mapping[str, int]) -> list[str]:
-    """Each folder/*.py (RATCHET_SKIPS aside) at or under its pinned count (absent = 0): a rise -> AssertionError;
-    returns a line per fall, to lower the pin file by hand."""
-    counts = {path.name: count_harness_comparisons(path) for path in sorted(folder.glob('*.py'))
-              if path.name not in RATCHET_SKIPS}
-    rises = [f'{name}: {count} harness comparisons, pinned {pinned.get(name, 0)}: read harness_table instead'
-             for name, count in counts.items() if count > pinned.get(name, 0)]
-    assert not rises, '; '.join(rises)
-    return [f'lower {name} to {counts.get(name, 0)} in harness_comparisons.json'
-            for name in sorted(pinned) if counts.get(name, 0) < pinned[name]]
-
-
-def report_ratchet(folder: Path, pinned: Mapping[str, int]) -> None:
-    """A fall passes (spec D4) and warns: the run summary shows a warning; print is captured on a pass."""
-    for line in check_comparison_ratchet(folder, pinned):
-        warnings.warn(UserWarning(line))
-
-
-def test_no_new_harness_comparisons():
-    report_ratchet(SKILL, json.loads(PIN_FILE.read_text(encoding='utf-8')))
-
-
-@pytest.mark.parametrize('source, count', [
-    ('harness == "pi"', 1), ('"claude" in name', 1), ('row.kind in ("claude", "agy")', 1),
-    ('first < "ag-" < last', 1), ('row.id.startswith("pi-")', 0), ('kind(row) == "codex"', 0), ('"pi" == "pi"', 0),
-    ('harness == other', 0), ('harness == "gemini"', 0),
-])
-def test_count_harness_comparisons_forms(tmp_path, source, count):
-    path = tmp_path / 'sample.py'
-    path.write_text(f'value = {source}', encoding='utf-8')
-    assert count_harness_comparisons(path) == count
-
-
-SAMPLE = chr(10).join(['def sample(harness, row):', '    if harness == "pi":', '        return 1',
-                       '    return row.kind in ("claude", "agy")', ''])  # two comparisons
-
-
-def test_the_ratchet_fails_on_one_more_and_passes_on_one_fewer(tmp_path):
-    (tmp_path / 'sample.py').write_text(SAMPLE, encoding='utf-8')
-    with pytest.raises(AssertionError, match='sample.py: 2 harness comparisons, pinned 1: read harness_table instead'):
-        check_comparison_ratchet(tmp_path, {'sample.py': 1})
-    with pytest.raises(AssertionError, match='pinned 0: read harness_table instead'):
-        check_comparison_ratchet(tmp_path, {})  # a file absent from the pin file counts 0
-    assert check_comparison_ratchet(tmp_path, {'sample.py': 3}) == ['lower sample.py to 2 in harness_comparisons.json']
-    assert check_comparison_ratchet(tmp_path, {'sample.py': 2}) == []
-
-
-def test_a_ratchet_fall_shows_as_a_warning(tmp_path):
-    (tmp_path / 'sample.py').write_text(SAMPLE, encoding='utf-8')
-    with pytest.warns(UserWarning, match='lower sample.py to 2 in harness_comparisons.json'):
-        report_ratchet(tmp_path, {'sample.py': 3})

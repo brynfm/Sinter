@@ -211,6 +211,8 @@ def local_runner(tmp_path, monkeypatch):
 
 def test_local_run_key_only_in_pi_env(local_runner):
     pi_env = local_runner.pi_env()
+    by_name = 'NoDefaultCurrentDirectoryInExePath'  # Pi never finds a program in the clone; the test command does
+    assert (by_name in pi_env, by_name in local_runner.env) == (sys.platform == 'win32', False)
     assert pi_env[VARIABLE] == KEY
     assert VARIABLE not in local_runner.env
     api = runner._Runner(local_runner.state, 'j8-1')

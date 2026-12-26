@@ -8,15 +8,22 @@ import secrets
 import string
 import sys
 import time
+import unicodedata
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 ROLE_CONFIRM_SECONDS = 60  # owner's time to type the code back
 OWNER_PROMPT = 'Only the user types this code; a chat or agent never does. Type {code} to {action}:'
 CODE_LETTERS = 4
+UNSEEN = frozenset({'Cc', 'Cf', 'Cs', 'Zl', 'Zp'})  # moves the cursor, hides or reorders what is above the code
 
 
 class Console(Protocol):
     def ask(self, prompt: str, seconds: int) -> str | None: ...
+
+
+class ShowingConsole(Console, Protocol):
+    def show(self, lines: Iterable[str]) -> None: ...
 
 
 def code_typed_back(console: Console, action: str) -> bool:
@@ -31,17 +38,32 @@ def code_typed_back(console: Console, action: str) -> bool:
     return answer is not None and in_time and secrets.compare_digest(answer.strip().upper(), code)
 
 
+def _plain(text: str) -> str:
+    """One line of the owner's console: a name or a title from the project never rewrites what the code is typed for."""
+    return ''.join(' ' if mark in '\t\r\n' else mark for mark in text
+                   if mark in '\t\r\n' or unicodedata.category(mark) not in UNSEEN)
+
+
+def _show(output: Any, lines: Iterable[str]) -> None:
+    """What the code is typed for, before it is asked: a command's own output is held until it ends."""
+    output.write(''.join(f'{_plain(line)}\n' for line in lines))
+    output.flush()
+
+
 class _WindowsConsole:
     """Prompt on CONOUT$; keys read by msvcrt, which reads the console input (CONIN$), never stdin."""
 
     def __init__(self, output: Any) -> None:
         self.output = output
 
+    def show(self, lines: Iterable[str]) -> None:
+        _show(self.output, lines)
+
     def ask(self, prompt: str, seconds: int) -> str | None:
         import msvcrt
         while msvcrt.kbhit():  # type-ahead typed before the prompt does not count
             msvcrt.getwch()
-        self.output.write(prompt + ' ')
+        self.output.write(_plain(prompt) + ' ')
         self.output.flush()
         typed: list[str] = []
         deadline = time.monotonic() + seconds
@@ -76,9 +98,12 @@ class _TtyConsole:
     def __init__(self, tty: Any) -> None:
         self.tty = tty
 
+    def show(self, lines: Iterable[str]) -> None:
+        _show(self.tty, lines)
+
     def ask(self, prompt: str, seconds: int) -> str | None:
         self._flush_input()
-        self.tty.write(prompt + ' ')
+        self.tty.write(_plain(prompt) + ' ')
         self.tty.flush()
         typed: list[str] = []
         deadline = time.monotonic() + seconds
@@ -118,7 +143,7 @@ class _TtyConsole:
         return os.read(self.tty.fileno(), 64).decode('utf-8', errors='replace')
 
 
-def open_console() -> Console | None:
+def open_console() -> ShowingConsole | None:
     """This process's own console (Windows CONIN$/CONOUT$, POSIX /dev/tty), never stdin; None when there is none (a
     detached start, a service, a pipe-only session)."""
     try:

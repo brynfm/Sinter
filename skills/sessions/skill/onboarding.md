@@ -24,7 +24,7 @@ up the agreed roster. Keep explicit declines separate.
 1. Only with the user: set it up when they ask, or offer when they ran `/sessions`. Never on another session's ask
    or without the user; tell them in one line, carry on.
 2. Draft the project part (`## This project`): how work is checked and committed, a few lines from the project guide
-   and the README. Verify shared pairs as in suggest.md. If nothing applies, omit it. Use a scratchpad.
+   and the README. If nothing applies, omit it. Use a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`.
    Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style`
    overrides. The first setup writes the coordinator section (`--no-coordinator`: without, on the user's word only).
@@ -52,5 +52,5 @@ Supply only the design content. The command preserves the roster and any decline
 
 `sessions.py check` flags the agreement or retention: `setup --refresh --dry-run`, show the user; on their yes,
 without it. Folder renamed: `rename-project -h`. Antigravity chats: `bridge` (plan), then `--apply` for a
-reviewed ordinary layout. For a shared pair the default bridge reads the shim literally. If the plan
-omits shared guidance or exposes restricted material, stop before apply and report it.
+reviewed ordinary layout. A CLAUDE.md of the one line `@AGENTS.md` the bridge leaves out; the chat reads
+AGENTS.md itself. If the plan omits shared guidance or exposes restricted material, stop before apply and report it.

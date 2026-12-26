@@ -174,6 +174,29 @@ test('in a project not set up for /sessions: no line and no run', async ($, on) 
   expect(w.statuses).toEqual([])
 })
 
+test("j964: the coordinator's triggers start no line run while a tick just drew the line or is about to; after a tick that gave none they do",
+  async ($, on) => {
+  const w = engine(on, { advance: [] })
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  const trigger = async () => {
+    const before = w.startsOf('here')
+    await $.turn.complete(turnDone('answer'))
+    await w.clock.advance(1_000)
+    return w.startsOf('here') - before
+  }
+  expect(await trigger()).toBe(0) // 10 s after the first tick
+  await w.clock.advance(59_000)
+  expect(await trigger()).toBe(1) // 70 s after it, 50 s before the next: read as ever
+  await w.clock.advance(29_000)
+  expect(await trigger()).toBe(0) // 20 s before it
+  w.world.hereExit = 1 // its line part fails
+  await w.clock.advance(25_000)
+  expect(w.ticks().length).toBe(2)
+  w.world.hereExit = 0
+  expect(await trigger()).toBe(1)
+})
+
 test("the coordinator's line is read again with each board it reads", async ($, on) => {
   const w = engine(on, {})
   await $.session.start(START)

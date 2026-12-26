@@ -1,0 +1,12 @@
+{
+  "testing": {
+    "line": "Tests: before you run, write or map any, `cat ~/.agents/sinter/rules/testing.md`. Where the project has `.claude/tests.json`, the run is `{run_command} testing/testing.py run --since <BASE>`, once, when the work is done. For the server: `{run_command} sessions/sessions.py push` in the user's own terminal tests and pushes the batch.",
+    "first": "In a Codex chat:\n\n- `testing.py` below is `{run_command} testing/testing.py`: one plain line from the project's folder, nothing else on it.\n- A run here is a help, never proof. Sinter notes it in the project's own folder, where git ignores\n  `.claude/session-roles/`, and `testing.py status` shows it apart. When the work is committed and the user\n  wants it on the server, give them one line, once per batch: `{run_command} sessions/sessions.py push`. In their own\n  terminal it runs the tests still missing and pushes only when they pass. A landing (`sessions.py land`) needs\n  `{run_command} testing/testing.py run --since <BASE>` from that terminal.\n- `testing.py behind`, `checked`, `forget-peaks` and `worth --judged` write what later runs rely on. They refuse here:\n  they are the user's to run.\n",
+    "instead": [
+      [
+        "Your own run: the turn's last step, `run_in_background`, `cd <tree> && python\n  <testing.py> run ... --queue > <file> 2>&1`; end the turn; its end wakes you: read the file's tail; `reserved` ->\n  again. Builder agents, or no background tasks (Pi, Codex, chat): foreground.",
+        "The turn's last step, in the\n  foreground, with a timeout that covers it; `reserved` -> `testing.py turn --wait`, then again."
+      ]
+    ]
+  }
+}

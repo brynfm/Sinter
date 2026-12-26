@@ -51,8 +51,6 @@ PAIRS: tuple[Pair, ...] = (
 """),
     # Else two rows claim the one review.
     Pair('agents', ONE_REVIEW, ', or final whole-branch review, the most demanding work included', ''),
-    Pair('agents', ONE_REVIEW,
-         '`xhigh` only: final review of risky work; the riskiest work', '`xhigh` only: the riskiest work'),
     Pair('agents', ('economy',), '`modelSettings.opus.effortLevel`', '`modelSettings.sonnet.effortLevel`'),
     *(Pair('compacting', (level,), '`settings/shared.json`', f'`settings/levels/{level}.json`')
       for level in ('economy', 'standard', 'extended')),

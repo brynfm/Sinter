@@ -36,7 +36,9 @@ from sessions_base import board_page, command_word, NOT_SET_UP, process_state, r
 from sessions_directory import build_directory, Caller, find_caller, _mine
 from sessions_files import _reading, _writing, load_session_files, write_atomic
 from sessions_launch import (brief_copy, child_env, env_delta, launch_argv, manual_steps, model_allowed, MODEL_RULE)
+from sessions_links import linked_folder
 from sessions_pi_job import BREAKAWAY, BREAKAWAY_FROM_JOB, job_stance, TRAPPED
+from sessions_relayed import is_user_press, TAKEN_NAME
 
 CREATE_NEW_CONSOLE = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0x00000010)
 STARTED, FAILED, CANNOT, UNCLAIMED, DID_NOT_START = 'started', 'failed', 'cannot', 'unclaimed', 'did not start'
@@ -122,7 +124,7 @@ def ask_vscode(folder: Path, request: Mapping[str, Any], waits: Waits) -> str:
     asked = folder / f'open-{uuid}.json'
     try:
         write_atomic(asked, json.dumps(dict(request)))
-    except OSError:
+    except (OSError, Refusal):
         if not _present(asked):  # never out: no window can take it
             return UNCLAIMED
     deadline = waits.clock() + OPEN_CLAIM_SECONDS
@@ -193,6 +195,8 @@ def sweep_markers(folder: Path, now: float) -> list[str]:
     """Route D's files in board folder `folder` older than OPEN_MARKER_SECONDS at `now` (epoch seconds, against each
     mtime): requests, claims, answers, withdrawals and their temp files, left by a run that ended early or a terminal
     whose process id never came. Deleted; their names returned. Younger ones, and every other file, untouched."""
+    if linked_folder(folder) is not None:
+        return []
     try:
         names = os.listdir(folder)
     except OSError:
@@ -225,6 +229,8 @@ def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str 
     sessions' names -> their ids (j427: a second row of the name would show beside the closed one)."""
     if not name:
         return '', 'the session needs a name (--name).'
+    if is_user_press(name):
+        return '', TAKEN_NAME.format(name=name) + '.'
     try:
         brief = read_text_file(brief_file)
     except (OSError, Refusal) as error:

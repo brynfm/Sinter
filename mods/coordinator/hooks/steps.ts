@@ -4,7 +4,6 @@
 
 import type { EngineInterface } from 'claude-code'
 import { type Advance, digestText } from './advance.ts'
-import { agentsRunning } from './agents.ts'
 import { type Board, type DashboardData, dataScript, type Notice } from './board.ts'
 import type { Cycle } from './cycle.ts'
 import {
@@ -13,9 +12,11 @@ import {
 } from './decide.ts'
 import { fableReadEvery } from './fable.ts'
 import { FABLE_READ_MS, startFableReading } from './fableguard.ts'
-import { type BeforeWake, iso, live, MIN, note } from './live.ts'
+import { BUSY_EXPIRES_MS, isIdle, submitOwn } from './idle.ts'
+import { type BeforeWake, flushLog, iso, live, MIN, note, tidyLogs } from './live.ts'
 import { PANE_COMMAND, REOPEN_ASK, REOPEN_FAILED } from './pane.ts'
 import { clearCarried, readHeld } from './routinedone.ts'
+import { writeOwn } from './ownfolder.ts'
 import { projectRoot, python, type Ran, readPid, runSessions, sessionsScript } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
 import { SESSIONS_TOOL_SPEC } from './sessionstool.ts'
@@ -32,7 +33,6 @@ const LIVE_AHEAD_MS = 5 * MIN // a kept row stamped further ahead is dropped: a 
 const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const AGREEMENT_RECHECK_MS = 30 * MIN
 
-const BUSY_EXPIRES_MS = 30 * MIN // a turn with no end seen (a background agent's) stops counting as busy
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
 
 const NOTICES_KEPT = 20
@@ -47,6 +47,8 @@ const TOKENS_KEY = 'tokens' // in $.store, machine-wide as the token store is: o
 
 const FINISHED_KEY = 'finished' // j161 4c: {[sessionId]: commit hash told}
 const FINISHED_KEPT = 100 // sessions remembered: the newest
+
+const PROGRAMS_TIMEOUT_MS = 15_000
 
 export type Tick = {
   board?: Board
@@ -102,9 +104,11 @@ async function dailyProjectStep($: EngineInterface, prefix: string, command: str
 // waits a day; a changed setting runs it at once. Never stops the tick: the board matters more. The project's
 // daily backup runs first, then its export snapshot.
 export async function tidy($: EngineInterface, _tick: Tick): Promise<number | undefined> {
+  flushLog($)
   await dailyProjectStep($, BACKUP_KEY, 'backup')
   await dailyProjectStep($, SNAPSHOT_KEY, 'snapshot')
   const now = await $.clock.now()
+  tidyLogs($, now)
   const { subagentDays, conversationDays } = live.keep
   const mark = (await $.store.get(TIDY_KEY)) as { at: number; subagentDays: number; conversationDays: number } | undefined
   const same = mark && mark.subagentDays === subagentDays && mark.conversationDays === conversationDays
@@ -236,10 +240,7 @@ export async function finishedCheck($: EngineInterface, board: Board) {
     return
   }
   const now = await $.clock.now()
-  if (live.busySince !== null && now - live.busySince < BUSY_EXPIRES_MS) return
-  if (live.asked !== null || live.finishedSending === commit.hash) return // review I3: a question waits on the user
-  // N1: an agent at work or a call still running is no idle time (the prompt would queue and enter at the turn's end)
-  if (live.toolsInFlight > 0 || agentsRunning(live.agents, now) > 0) return
+  if (!isIdle(now) || live.finishedSending === commit.hash) return
   if (now - Math.max(commit.at, live.lastActiveMs ?? commit.at, live.lastToolMs ?? commit.at) < minutes * MIN) return
   if (!job.current || job.owner.id !== id) return
   const parsed = job.finishedAt ? Date.parse(job.finishedAt) : Number.NaN // sessions.py's rule (review I1)
@@ -252,10 +253,10 @@ export async function finishedCheck($: EngineInterface, board: Board) {
   // Marked told only once it entered (review m2): a dropped or failed one is tried at the next check, with no
   // back-off (a drop costs no turn). A store write failing after it entered repeats it after the next idle span.
   const text = `j${commit.job} still open: job j${commit.job} done, or say what is left (coordinator mod)`
-  let submitted: ReturnType<typeof $.prompt.submit>
+  let submitted: ReturnType<typeof submitOwn>
   live.finishedSending = commit.hash
   try {
-    submitted = $.prompt.submit({ text })
+    submitted = submitOwn($, text, now)
   } catch (error) {
     live.finishedSending = null // N3: a submit that throws at once leaves nothing entering
     throw error
@@ -306,7 +307,7 @@ export async function writeLiveList($: EngineInterface, tick: Tick): Promise<num
     const shape = (list: LiveRow[]) => JSON.stringify(list.map(row => [row.id, row.name ?? null, row.coordinator === true]))
     const newest = Math.max(...old.map(row => Date.parse(String(row.at))).filter(Number.isFinite), -Infinity)
     if (shape(old) === shape(rows) && now - newest < LIVE_LIST_MS) return undefined
-    await $.fs.write(path, JSON.stringify(rows))
+    await writeOwn($, path, JSON.stringify(rows))
   } catch (error) {
     await note($, `live list not written: ${String(error).slice(0, 160)}`).catch(() => {})
   }
@@ -323,7 +324,7 @@ async function copyPageFiles($: EngineInterface, from: string, to: string) {
     } catch {
       // Not copied yet.
     }
-    if (old !== text) await $.fs.write(`${to}/${file}`, text)
+    if (old !== text) await writeOwn($, `${to}/${file}`, text)
   }
 }
 
@@ -362,8 +363,15 @@ export async function heavy($: EngineInterface, tick: Tick): Promise<number | un
   if (await screenShareOn($)) tick.heavy = true
   if (tick.heavy || live.heavyPrograms.length === 0) return undefined
   const windows = live.platform === 'windows'
-  const ran = await $.process.run(windows ? ['tasklist', '/FO', 'CSV', '/NH'] : ['ps', '-A', '-o', 'comm='], { timeoutMs: 15_000 })
-  tick.heavy = isRunning(windows ? tasklistNames(ran.stdout) : psNames(ran.stdout), live.heavyPrograms)
+  const asked = await $.clock.now()
+  try {
+    const ran = await $.process.run(windows ? ['tasklist', '/FO', 'CSV', '/NH'] : ['ps', '-A', '-o', 'comm='], { timeoutMs: PROGRAMS_TIMEOUT_MS })
+    tick.heavy = isRunning(windows ? tasklistNames(ran.stdout) : psNames(ran.stdout), live.heavyPrograms)
+  } catch (error) {
+    // No list in time = a machine at its limit: the toasts wait. One refused at once says nothing: they go out.
+    tick.heavy = (await $.clock.now()) - asked >= PROGRAMS_TIMEOUT_MS
+    await note($, `heavy failed: ${String(error).slice(0, 160)}`)
+  }
   return undefined
 }
 
@@ -462,7 +470,7 @@ async function reopen($: EngineInterface, tick: Tick) {
   const failed = JSON.stringify(choice.failed)
   const before = await $.fs.read(`${folder}/${REOPEN_FAILED}`).catch(() => null)
   if (before !== failed && (before !== null || Object.keys(choice.failed).length > 0))
-    await $.fs.write(`${folder}/${REOPEN_FAILED}`, failed)
+    await writeOwn($, `${folder}/${REOPEN_FAILED}`, failed)
   if (!choice.target || !board.today) return
   // I1: an advance since the board read (this tick's, a Done's) that granted or failed may hold the free place now.
   const placesMoved = async () => {
@@ -481,7 +489,7 @@ async function reopen($: EngineInterface, tick: Tick) {
   if (await placesMoved()) return note($, heldByAdvance)
   // M-a: clock read again after the waits: the extension drops an ask older than ASK_FRESH_MS (sinter-extension board.ts).
   const written = await $.clock.now()
-  await $.fs.write(`${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(written) }))
+  await writeOwn($, `${folder}/${REOPEN_ASK}`, JSON.stringify({ id: choice.target.id, at: iso(written) }))
   memory.reopens = reopenWritten(memory.reopens, choice.target.id, board.today.date, written)
   await note($, `reopen asked: ${choice.target.name}`)
 }
@@ -582,17 +590,30 @@ export async function wake($: EngineInterface, tick: Tick): Promise<number | und
   await logWake($, now, reasons.map(r => r.key), held.length)
   const digest = held.length === 0 ? null : digestText(held)
   const text = digest === null ? wakePrompt(reasons) : `${wakePrompt(reasons)}\n\n${digest}`
-  $.prompt.submit({ text }).then(async result => {
+  submitOwn($, text, now).then(async result => {
     if (result.drop !== undefined) return refused()
     if (digest !== null && result.text.includes(digest)) await clearCarried($, held)
   }, refused)
   return undefined
 }
 
-export async function publish($: EngineInterface, tick: Tick): Promise<number | undefined> {
+// The page of a round that ended early: what the round did not reach stands as last written, a page with no board would
+// refuse every press. With no board read, the seat may have moved since: another writer's page stays.
+export async function publishEnded($: EngineInterface, tick: Tick): Promise<void> {
+  const last = live.page
+  if (!tick.board) {
+    if (last === null) return
+    const there = await $.fs.read(`${live.dashboard}/board-data.js`)
+    if (there !== dataScript(last)) return
+  }
+  await publish($, tick, last)
+}
+
+export async function publish($: EngineInterface, tick: Tick, kept: DashboardData | null = null): Promise<number | undefined> {
   if (!live.dashboard) return undefined
   const now = await $.clock.now()
   const hold = tick.decision?.memory.holdUntil ?? null
+  const holdUntil = hold === null ? null : iso(hold)
   // The freshest figures: the coordinator's own, as old as its last turn, or the newest any session wrote.
   const readAt = live.lastActiveMs === null ? null : iso(live.lastActiveMs)
   const reading = tick.reading ?? readUsage(tick)
@@ -601,20 +622,21 @@ export async function publish($: EngineInterface, tick: Tick): Promise<number | 
       ? { fiveHour: reading.fiveHour, sevenDay: reading.sevenDay, readAt: reading.at }
       : { ...(tick.usage ?? { fiveHour: null, sevenDay: null }), readAt }
   const data: DashboardData = {
-    board: tick.board ?? null,
+    board: tick.board ?? kept?.board ?? null,
     error: tick.error ?? null,
-    usage,
+    usage: kept && !tick.board ? kept.usage : usage,
     mod: {
       writtenAt: iso(now),
       nextTickAt: iso(now + TICK_MS),
       lastWake: live.lastWake,
-      holdUntil: hold === null ? null : iso(hold),
+      holdUntil: kept && !tick.decision ? kept.mod.holdUntil : holdUntil,
       log: live.log,
-      notices: tick.notices ?? [],
+      notices: tick.notices ?? kept?.mod.notices ?? [],
       requests: live.requests,
     },
   }
-  await $.fs.write(`${live.dashboard}/board-data.js`, dataScript(data))
+  await writeOwn($, `${live.dashboard}/board-data.js`, dataScript(data))
+  live.page = data
   return undefined
 }
 

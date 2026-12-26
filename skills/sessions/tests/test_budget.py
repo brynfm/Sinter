@@ -182,7 +182,7 @@ def test_grant_refuses_while_paused_but_still_takes_a_grant_back(tmp_path, capsy
 def test_the_board_shows_the_pause_and_today(tmp_path):
     paced(tmp_path, day=PAUSED)
     text = board_text(tmp_path)
-    assert (f'Day: open since {sessions._clock(DAY["id"])}, normal day, 0 of 3 places held, tasks unlimited, paused '
+    assert (f'Day: open since {sessions._clock(DAY["id"])}, normal day, 0 of 3 places in use, tasks unlimited, paused '
             f'until {when_text(UNTIL, NOW)} (Robin is playing).') in text
     data = board_json(tmp_path)
     assert (data['day']['pausedUntil'], data['day']['pauseReason']) == (UNTIL, 'Robin is playing')

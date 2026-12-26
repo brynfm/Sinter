@@ -22,13 +22,6 @@ def test_only_the_coordinator_sends_a_task_and_only_to_a_codex_chat(world, tmp_p
     assert world.send(world.a, X, 'Rename the file.', kind='task') == 0
 
 
-def test_a_codex_chat_seated_as_coordinator_sends_no_task(world, tmp_path):
-    coordinator_is_a(world, tmp_path)
-    world.seat('coordinator', Y)
-    assert refused(world.send, Y, X, 'Rename the file.', kind='task') == task.ONLY_COORDINATOR
-    assert refused(world.send, world.a, X, 'Rename the file.', kind='task') == task.ONLY_COORDINATOR  # no longer it
-
-
 def test_a_task_has_its_own_header_limits_and_notice(world, tmp_path, rung, capsys):
     coordinator_is_a(world, tmp_path)
     world.send(world.a, CHAT, 'Rename the file.', kind='question')

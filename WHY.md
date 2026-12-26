@@ -16,6 +16,7 @@ These act whatever the model decides. The first three exist because of a recorde
 | Search over a whole drive or home folder | Refused | Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30) | `mods/guard/hooks/drivesearch.ts` |
 | Helper agent past its context cap | Warned near the cap, then its tool calls are refused | Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions | `mods/guard/hooks/cap.ts` |
 | Shell command naming Claude's login file, history or `~/.claude.json` | Refused | Each machine denies the Read tool these files; a shell command such as `cat` would still read them | `mods/guard/hooks/claudefiles.ts` |
+| Shell command naming the login or chat records of Codex, Pi, Gemini CLI or Antigravity, or searching a folder that holds them | Refused | No Sinter work needs another tool's sign-in or conversations; their settings and other files stay readable | `mods/guard/hooks/toolfiles.ts` |
 | Conversation compacted | The handover note the model wrote beforehand is fed back in, to that conversation only | Compaction drops detail the next step needs | `hooks/compact-handoff.py` |
 | Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
 | Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
@@ -53,10 +54,11 @@ settings are backed up. `uninstall` puts those back and lists what is left for y
 marketplaces, VS Code extensions and the logon task.
 
 For Antigravity, install writes one plugin folder and Sinter's record under `~/.gemini`. For Codex it writes an
-`AGENTS.md`, a hook file, the guard and a few skills; [INSTALL.md](INSTALL.md#openai-codex) lists them.
+`AGENTS.md`, a hook file, the guard, a few skills and, where Claude Code has no Sinter, the scripts they run;
+[INSTALL.md](INSTALL.md#openai-codex) lists them.
 
 Every install needs Git and Python 3 (the minimum version is the check at the top of `sinter.py`), and the tool it
-installs into. Codex and Pi also need Sinter for Claude Code on the same machine for now. The licence is Apache 2.0.
+installs into. Pi's part comes with the Claude Code install for now. The licence is Apache 2.0.
 
 ## What it costs
 

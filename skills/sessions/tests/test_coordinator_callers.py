@@ -8,6 +8,7 @@ import sessions
 import sessions_advance
 import sessions_coordination
 import sessions_day
+import sessions_park_verb
 import sessions_external as external
 import sessions_gpu
 import sessions_key
@@ -68,7 +69,7 @@ FORGED = [
      COORDINATORS_ONLY),
     ('remote', lambda root: sessions_remote.run_remote(root, terrain(root), NOW, 'on', state_of=alive),
      COORDINATORS_ONLY),
-    ('park', lambda root: sessions_day.run_park(root, terrain(root), NOW, 'guns', 'x', None, False, state_of=alive),
+    ('park', lambda root: sessions_park_verb.run_park(root, terrain(root), NOW, 'guns', 'x', None, False, state_of=alive),
      'Only the coordinator parks another session'),
     ('key', lambda root: sessions_key.run_key(root, terrain(root), NOW, 'ships', 'on', state_of=alive),
      sessions_key.WHO_MAY),

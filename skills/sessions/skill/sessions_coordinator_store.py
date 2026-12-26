@@ -3,13 +3,15 @@ queue as queued jobs, the triage stamps, and the role's deletion. sessions_store
 `store.<name>`; load sessions_store first, never this module."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 
-from sessions_base import RETITLED
+from sessions_base import CODEX_CHAT_ID, RETITLED
 from sessions_store import (CONVERSATION_ID, Connection, NEW_NOTE, QUEUED_TO, _after_targets, _history, _promote,
-                            _queue_ids, _sender_name, _VISIBLE_JOB, classified, close_job, party, sanitize)
+                            _queue_ids, _sender_name, _VISIBLE_JOB, after_commit, classified, close_job, party, sanitize)
 
 
 def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iterable[int] = (),
@@ -39,6 +41,7 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
             if conn.execute('SELECT 1 FROM jobs WHERE id = ?', (number,)).fetchone() is not None:
                 raise ValueError(f'queue id j{number} is already a job (another writer took it): nothing saved')
         conn.execute('INSERT OR REPLACE INTO coordinator (only, data) VALUES (1, ?)', (json.dumps(stored),))
+        _mark(conn, stored)
         finished = {number for row in conn.execute('SELECT queue_done FROM sessions')
                     for number in json.loads(row['queue_done'])}
         sender = party(conn, holder, None) if holder else None
@@ -59,7 +62,8 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
                     conn.execute("INSERT INTO jobs (id, owner, title, text, origin, origin_from, origin_id, "
                                  "owner_name, created_at, closed_at, closed_how, stage, stage_at) "
                                  "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)",
-                                 (number, owner, entry.get('job') or '', entry.get('text') or '', sender, holder, name,
+                                 (number, owner, entry.get('job') or '', entry.get('text') or '', sender,
+                                  queued_by(entry.get('by')) or holder, name,
                                   entry.get('queued') or '', stamp if closed else None, 'done' if closed else None,
                                   stage, stamp))
                     _history(conn, number, stage, stamp, 'command', NEW_NOTE)
@@ -83,6 +87,41 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
                     conn.execute('UPDATE jobs SET owner = ?, owner_name = ?, title = ?, text = ?, created_at = ? '
                                  'WHERE id = ?', (owner, name, entry.get('job') or '', body or '',
                                                  entry.get('queued') or '', number))
+
+
+RUNS_FROM = 'runsFrom'  # written by a coordinator outside Claude alone (sessions_plan_run.runs_from)
+SEAT_FROM = 'seatFrom'  # the same facts, written where such a coordinator took the seat (sessions_seat_move.take)
+MARKS: list[tuple[Path, str]] = []  # the stores whose plan may go on by what this process saved, each with the close that did it
+
+
+def _mark(conn: Connection, data: Mapping, cause: str = '') -> None:
+    """After the commit; a rollback drops it. Nothing where a Claude chat has the seat: its mod advances."""
+    if data.get(RUNS_FROM) and not data.get('holder'):
+        after_commit(conn, lambda: MARKS.append((conn.path, cause)))
+
+
+def note_pacing(conn: Connection, data: Mapping) -> None:
+    """In a write of the pacing record that does not pass write_coordinator."""
+    _mark(conn, data)
+
+
+def note_close(conn: Connection, number: int, owner: int) -> None:
+    """In the write that closes job `number` of chat `owner`: what may go on by it does so after the commit. Never fails
+    the close."""
+    with contextlib.suppress(Exception):
+        found = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
+        if found is None:
+            return
+        if f'"{RUNS_FROM}"' in found['data']:  # as text, both: with neither, nothing more is read
+            _mark(conn, json.loads(found['data']), f'close j{number}')
+        if '"giver"' in found['data']:
+            from sessions_claude_wake import job_closed  # call time: it loads most of the skill
+            job_closed(conn, owner, json.loads(found['data']))
+
+
+def queued_by(origin_id: object) -> str | None:
+    """The Codex chat that queued a job as coordinator, by the job's `origin_id`; None: a Claude coordinator."""
+    return origin_id if isinstance(origin_id, str) and CODEX_CHAT_ID.fullmatch(origin_id) else None
 
 
 def queue_work(conn: Connection, owner_id: str, owner_name: str, sender: int | None, sender_id: str,
@@ -118,7 +157,8 @@ def _drop_queued(conn: Connection, rows: Iterable[sqlite3.Row], stamp: str) -> l
 
 def read_coordinator(conn: Connection) -> dict | None:
     """The coordinator's data as last written, its `queue` from the open queued jobs (by id, under each owner's
-    current conversation id), an item filed by a session carrying its `sender` {id, name}, and the open cleared outside
+    current conversation id), an item filed by a session carrying its `sender` {id, name}, one
+    queued by a coordinator outside Claude its chat id (`by`), and the open cleared outside
     jobs carrying `external` (their outside name: j58 R1, the target's backlog reads them here; cleaned to one line as
     at filing: the database is same-user writable); None when no session took the role."""
     with classified(conn.path):
@@ -135,12 +175,13 @@ def read_coordinator(conn: Connection) -> dict | None:
         held = queue.setdefault(job['conversation_id'], {'name': job['owner_name'], 'items': []})
         held['name'] = job['owner_name'] or held['name']  # by id: the newest job's name, so a rename shows
         hidden = bool(job['title']) and is_sender_title(job['title'])  # j571 (j461 S-M3): its line, never its body
+        by = queued_by(job['origin_id'])
+        origin: dict[str, object] = (
+            {'external': ' '.join(sanitize(job['origin_name'] or '').split())} if job['origin'] == 'external' else
+            {'sender': {'id': job['origin_id'], 'name': job['origin_name']}} if job['origin_name'] and job['origin_id'] else
+            {'by': by} if by else {})
         held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['title'] if hidden else job['text'],
-                              'queued': job['created_at'],
-                              **({'external': ' '.join(sanitize(job['origin_name'] or '').split())}
-                                 if job['origin'] == 'external' else
-                                 {'sender': {'id': job['origin_id'], 'name': job['origin_name']}}
-                                 if job['origin_name'] and job['origin_id'] else {})})
+                              'queued': job['created_at'], **origin})
     if queue:
         data['queue'] = queue
     return data

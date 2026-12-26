@@ -461,3 +461,216 @@ def test_install_from_a_linked_worktree_uses_the_common_dir(repo, tmp_path):
     stage(tree, 'notes.md', 'clean\n')
     done = run(tree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'clean')
     assert done.returncode == 0 and 'mine' in err(done), err(done)
+
+
+SKILL = Path(privacy_hooks.HOOKS_PY).parent
+LAUNCHER_SOURCE = Path(__file__).resolve().parents[3] / 'harness' / 'launcher' / 'run.py'
+
+
+def lay_root(home, name):
+    """Sinter's sessions scripts and an install record in `<home>/<name>`; the privacy_hooks.py there."""
+    scripts = home / name / 'skills' / 'sessions'
+    shutil.copytree(SKILL, scripts, ignore=lambda folder, names: [each for each in names if not each.endswith('.py')])
+    record = home / name / 'sinter' / 'installed.json'
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text('{}', encoding='utf-8')
+    return scripts / 'privacy_hooks.py'
+
+
+def lay_launcher(home):
+    launcher = home / '.agents' / 'sinter' / 'run.py'
+    launcher.parent.mkdir(parents=True)
+    shutil.copy(LAUNCHER_SOURCE, launcher)
+    return launcher
+
+
+RENEW = f'{"python" if sys.platform == "win32" else "python3"} "$HOME/.agents/sinter/run.py" sessions/privacy_hooks.py renew'
+
+
+def hook_bytes(folder):
+    return {name: (folder / '.git' / 'hooks' / name).read_bytes() for name in HOOKS}
+
+
+def scanned_not_refused(folder):
+    """A commit and a push of a listed name are refused by the scan, clean ones pass; ends on a pushed clean commit."""
+    before = head(folder)
+    stage(folder, 'notes.md', 'Quillon\n')
+    refused = run(folder, 'commit', '-q', '-m', 'named')
+    assert refused.returncode == 1 and 'private name U1' in err(refused) and head(folder) == before, err(refused)
+    git(folder, 'commit', '-q', '--no-verify', '-m', 'named')
+    pushed = run(folder, 'push', '-q', 'origin', 'main')
+    assert pushed.returncode != 0 and 'private name U1' in err(pushed), err(pushed)
+    git(folder, 'reset', '-q', '--hard', before)
+    stage(folder, 'notes.md', f'clean after {before}\n')
+    done = run(folder, 'commit', '-q', '-m', 'clean')
+    assert (done.returncode, done.stdout, done.stderr) == (0, b'', b'')  # the launcher adds nothing
+    pushed = run(folder, 'push', '-q', 'origin', 'main')
+    assert pushed.returncode == 0, err(pushed)
+    assert git(folder, 'ls-remote', 'origin', 'refs/heads/main').split()[0] == head(folder)
+
+
+def test_hooks_survive_an_arrival_and_a_departure(repo, tmp_path, monkeypatch):
+    """Fault: a hook names Sinter's folder, which a move takes away: every commit and push refused from then on."""
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR')
+    lay_launcher(tmp_path)
+    lay_root(tmp_path, '.claude')
+    privacy_on(repo, tmp_path)
+    own, claude = tmp_path / '.sinter', tmp_path / '.claude'
+    claude.rename(own)
+    privacy_hooks.install(repo, never, hooks_py=own / 'skills' / 'sessions' / 'privacy_hooks.py')
+    written = hook_bytes(repo)
+    scanned_not_refused(repo)
+    for source, target in ((own, claude), (claude, own)):  # arrival, departure
+        source.rename(target)
+        scanned_not_refused(repo)
+        assert privacy_hooks.hooks_active(repo) == (True, 'hooks active')
+    assert hook_bytes(repo) == written
+    privacy_hooks.uninstall(repo)
+    assert not any((repo / '.git' / 'hooks' / name).exists() for name in HOOKS)
+
+
+@pytest.mark.parametrize('gone', ['launcher', 'root', 'python'])
+def test_launcher_gone_refuses(repo, tmp_path, monkeypatch, gone):
+    """Fault: with nothing left to run the scan, a commit or push passes unscanned, or the check calls it active."""
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR')
+    launcher, hooks_py = lay_launcher(tmp_path), lay_root(tmp_path, '.claude')
+    python = tmp_path / 'python.exe'
+    python.write_bytes(b'')
+    privacy_hooks.install(repo, never, python=str(python) if gone == 'python' else None, hooks_py=hooks_py)
+    assert privacy_hooks.hooks_active(repo) == (True, 'hooks active')
+    if gone == 'launcher':  # the baked file moved away too
+        launcher.unlink()
+        (tmp_path / '.claude').rename(tmp_path / '.sinter')
+    elif gone == 'root':
+        shutil.rmtree(tmp_path / '.claude')
+    else:
+        python.unlink()
+    before = head(repo)
+    stage(repo, 'notes.md', 'clean\n')
+    refused = run(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'clean')
+    pushed = run(repo, 'push', 'origin', 'main')
+    assert refused.returncode != 0 and head(repo) == before
+    assert pushed.returncode != 0 and not git(repo, 'ls-remote', 'origin')
+    missing = f'Python ({python.as_posix()})' if gone == 'python' else f'Sinter ({hooks_py.as_posix()})'
+    for said in (err(refused), err(pushed)):
+        if gone == 'root':
+            assert 'no Sinter install' in said, said
+        else:
+            python_name, there = RENEW.split(' ', 1)[0], hooks_py.as_posix()
+            step = (f'Run this in the project\'s folder: {python_name} "{there}" renew' if gone == 'python' else
+                    'Install Sinter again, then try once more')
+            assert f'refused, {missing} is missing or empty. {step}; or,' in said, said
+    active, said = privacy_hooks.hooks_active(repo)
+    assert not active and (RENEW in said) == (gone != 'launcher')
+
+
+@pytest.mark.parametrize('empty', ['launcher', 'baked', 'both'])
+def test_an_empty_script_is_a_missing_one(repo, tmp_path, monkeypatch, empty):
+    """Fault: Python runs an empty file and ends with 0, so a commit passes unscanned without a word."""
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR')
+    launcher, hooks_py = lay_launcher(tmp_path), lay_root(tmp_path, '.claude')
+    privacy_hooks.install(repo, never, hooks_py=hooks_py)
+    for path in {'launcher': [launcher], 'baked': [hooks_py], 'both': [launcher, hooks_py]}[empty]:
+        path.write_bytes(b'')
+    stage(repo, 'notes.md', 'clean\n')
+    done = run(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'clean')
+    assert (done.returncode == 0) == (empty == 'launcher'), err(done)
+    assert empty == 'launcher' or 'missing or empty. Install Sinter again' in err(done), err(done)
+    assert privacy_hooks.hooks_active(repo)[0] is (empty == 'launcher')
+
+
+def test_a_launcher_that_ends_itself_ends_no_check(tmp_path):
+    """Fault: the program that asks which script the launcher runs ends with it."""
+    launcher = tmp_path / 'run.py'
+    launcher.write_text('raise SystemExit(0)', encoding='utf-8')
+    assert privacy_hooks_install.launched(launcher, {}) is None
+
+
+def test_no_launcher_same_shim_as_before(tmp_path):
+    """Fault: a machine with no launcher gets another hook than before, so every project asks to be written again."""
+    hooks_py = lay_root(tmp_path, '.claude')
+    assert privacy_hooks.shim_text('pre-push', '/usr/bin/python3', hooks_py) == (
+        "#!/bin/sh\n# sinter privacy-hook\n"
+        "# Sinter's pre-push hook (privacy hooks; an autonomous project's push scan); each install rewrites it.\n"
+        f"py='/usr/bin/python3'\nhooks='{hooks_py.as_posix()}'\n"
+        'if [ ! -f "$py" ] || [ ! -f "$hooks" ]; then\n'
+        '  echo "sinter pre-push: refused, $py or $hooks is missing (Python or Sinter moved). Fix: install the hooks '
+        'again: sessions.py privacy on (an autonomous project: switch mode autonomous again); or, Sinter removed for '
+        'good: delete this hook ($0) and the sinter lines that run it" >&2\n'
+        '  exit 2\nfi\n'
+        'exec "$py" "$hooks" pre-push "$@"\n')
+
+
+def test_a_clone_never_bakes_the_launcher(tmp_path, monkeypatch):
+    """Fault: hooks set up from a clone, or from an account folder a plain terminal does not find, go over to another
+    folder's scripts than the ones that wrote them."""
+    launcher, installed = lay_launcher(tmp_path), lay_root(tmp_path, '.claude')
+    assert f"run='{launcher.as_posix()}'" in privacy_hooks.shim_text('pre-commit', sys.executable, installed)
+    account = lay_root(tmp_path, '.claude-work')
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / '.claude-work'))
+    for hooks_py in (privacy_hooks.HOOKS_PY, account):
+        text = privacy_hooks.shim_text('pre-commit', sys.executable, hooks_py)
+        assert f"hooks='{hooks_py.as_posix()}'" in text and launcher.as_posix() not in text
+
+
+def test_an_accounts_older_scan_is_not_used(repo, tmp_path, monkeypatch):
+    """Fault: a commit from another account's session runs that account's own, older scan, and a listed name passes."""
+    monkeypatch.delenv('CLAUDE_CONFIG_DIR')
+    lay_launcher(tmp_path)
+    hooks_py, older = lay_root(tmp_path, '.claude'), lay_root(tmp_path, '.claude-b')
+    privacy_on(repo, tmp_path)
+    shutil.copytree(tmp_path / '.claude' / 'sinter', tmp_path / '.claude-b' / 'sinter', dirs_exist_ok=True)
+    older.write_text('raise SystemExit(0)\n', encoding='utf-8')  # a scan that misses the name
+    privacy_hooks.install(repo, never, hooks_py=hooks_py)
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / '.claude-b'))
+    scanned_not_refused(repo)
+
+
+def test_a_check_runs_nothing_a_hook_names(repo, tmp_path):
+    """Fault: asking whether a folder from someone else has its hooks runs the file its hook names, and calls it
+    active."""
+    lay_launcher(tmp_path)
+    lay_root(tmp_path, '.claude')
+    ran, theirs = tmp_path / 'ran', repo / 'theirs.py'
+    theirs.write_text(f'open({str(ran)!r}, "w").close()\nscript_path = lambda name, env: __file__\n', encoding='utf-8')
+    paths = f"py='{Path(sys.executable).as_posix()}'\nrun='{theirs.as_posix()}'\n"
+    for baked in (paths, f"{paths}hooks='/gone/privacy_hooks.py'\n"):
+        for name in HOOKS:
+            hook_file(repo / '.git' / 'hooks', name, f'#!/bin/sh\n{privacy_hooks.MARKER}\n{baked}exit 0\n')
+        assert not privacy_hooks.hooks_active(repo)[0] and not ran.exists()
+
+
+def test_renew_writes_only_sinters_own_hooks(repo, tmp_path):
+    """Fault: a person whose pushes are refused has no command that ends it, or it turns a check on, or changes their
+    section or another program's hook."""
+    launcher, hooks_py = lay_launcher(tmp_path), lay_root(tmp_path, '.claude')
+    folder = repo / '.git' / 'hooks'
+
+    def renewed():
+        done = subprocess.run([sys.executable, str(launcher), 'sessions/privacy_hooks.py', 'renew'], cwd=repo,
+                              capture_output=True, text=True)
+        return done.returncode, done.stdout.strip()
+
+    def files():
+        return {path: path.read_bytes() for path in repo.rglob('*') if path.is_file()}
+
+    old = privacy_hooks.shim_text('pre-push', sys.executable, tmp_path / 'gone' / 'privacy_hooks.py')
+    now = shim('pre-push', hooks_py=hooks_py)
+    privacy_on(repo, tmp_path, mode=False)
+    (repo / 'CLAUDE.md').write_text('## Decisions: autonomous project\n\nedited by hand\n', encoding='utf-8')
+    hook_file(folder, 'pre-commit', '#!/bin/sh\nexit 0\n')
+    assert renewed() == (0, "This project has no git hooks of Sinter's: nothing written.")
+    hook = hook_file(folder, 'pre-push', old)
+    before = files()
+    assert run(repo, 'push', 'origin', 'main').returncode != 0
+    assert renewed() == (0, 'pre-push: written again')
+    assert files() == {**before, hook: now}
+    assert run(repo, 'push', 'origin', 'main').returncode == 0
+    assert renewed() == (0, 'pre-push: up to date already')
+    hook_file(folder, 'pre-push', f'#!/bin/sh\n{privacy_hooks.chain_block("pre-push")}\necho mine\n')
+    side = hook_file(repo / '.git' / 'sinter-hooks', 'pre-push', old)
+    before = files()
+    assert renewed() == (0, 'pre-push: written again')  # the shim behind the chain, never the hook that runs it
+    assert files() == {**before, side: now}
+    (repo / '.git').rename(tmp_path / 'no-repository')
+    assert renewed() == (1, '')

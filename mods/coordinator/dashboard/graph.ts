@@ -67,7 +67,7 @@ const setAgents = (col: HTMLElement, id: string, count: number | undefined, coor
   return col
 }
 
-const renderGraph = (board: Board | null, needs: Need[]): void => {
+const renderGraph = (board: Board | null): void => {
   const box = byId('bars')
   box.style.setProperty('--cold', String(GRAPH_COLD / 100)) // the cold line's height: style.css .graph-cold
   const strip = document.getElementById('agents-strip') // an older index.html has none
@@ -112,14 +112,14 @@ const renderGraph = (board: Board | null, needs: Need[]): void => {
   }
   for (const [id, bar] of bars) if (!seen.has(id)) { bar.remove(); bars.delete(id) }
   for (const [id, col] of agentCols) if (!seen.has(id)) { col.remove(); agentCols.delete(id) }
-  renderReadout(board, needs)
+  renderReadout(board)
 }
 
 const point = (id: string | null): void => {
   pointed = id
   for (const [key, bar] of bars) bar.classList.toggle('pointed', key === id)
   for (const [key, col] of agentCols) col.classList.toggle('pointed', key === id)
-  renderReadout(data && data.board, null)
+  renderReadout(data && data.board)
 }
 
 // A terminal cursor: blinks while the mod writes on time, solid red when its data is stale (CSS, `.board.stale`).
@@ -134,7 +134,7 @@ const readoutWords = (board: Board, needs: number): string[] => {
     ...(kinds.empty ? [`${kinds.empty} no tasks`] : []), ...(kinds.unknown ? [`${kinds.unknown} unknown`] : []), ...(agents ? [`${agents} agent${agents === 1 ? '' : 's'}`] : [])]
 }
 
-const renderReadout = (board: Board | null | undefined, needsList: Need[] | null): void => {
+const renderReadout = (board: Board | null | undefined): void => {
   const out = byId('readout')
   out.title = ''
   if (!board) return fill(out)
@@ -154,8 +154,7 @@ const renderReadout = (board: Board | null | undefined, needsList: Need[] | null
     return fill(out, h('b', {}, nameOf(s)), '  ', h(`span${st.tone ? `.${st.tone}` : ''}`, {}, st.text),
       ...agentsNote(s.agents), s.place ? ` · ${placeWhy(s)}` : null, cursor(), what ? h('span.what', {}, what) : null)
   }
-  const needs = needsList ? needsCount(needsList) : boardNeedsCount(board)
-  const parts = readoutWords(board, needs).map(word => (/ needs? you$/.test(word) ? h('span.warn', {}, word)
+  const parts = readoutWords(board, boardNeedsCount(board)).map(word => (/ needs? you$/.test(word) ? h('span.warn', {}, word)
     : / no tasks$/.test(word) ? h('span.empty-count', {}, word) : / agents?$/.test(word) ? h('span.on', {}, word) : word))
   // What the graph's marks mean: its title, never on show (the user, 2026-10-30).
   const legend = `Taller: worked more recently · over the dashed line: cache warm, the height over it the time left${board.contextCap ? ` · fill: context used of ${Math.round(board.contextCap / 1000)}k` : ''}` +

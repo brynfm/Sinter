@@ -17,7 +17,7 @@ import outside_hook_process as process
 import sessions_outside_rows as outside_rows
 import sessions_store as store
 from sessions_base import Refusal
-from sessions_coordination import _coordinator_from
+from sessions_seat import record_in
 from sessions_high_water import inherit
 from sessions_store import Connection
 
@@ -94,7 +94,7 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     old_row, new_row = holder['sessionId'], own['sessionId']
     inherit(old_row, new_row, datetime.now(timezone.utc))  # rev 2.5 N5: fails -> raises, the takeover rolls back
     data = store.read_coordinator(conn)
-    coordinator = _coordinator_from(data) if data is not None else None
+    coordinator = record_in(conn, data)
     today = coordinator.day.id if coordinator is not None and coordinator.day is not None else None
     grants = data.get('grants') if data is not None else None
     grant = grants.get(old_row) if isinstance(grants, dict) else None

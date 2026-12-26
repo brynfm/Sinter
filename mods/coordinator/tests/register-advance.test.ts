@@ -23,7 +23,7 @@ test("a routine Done is held once advance ran after the settle: its sends went o
   const heres = w.heres().length
   const delivered = $.session.receive(peer(wrapped(DONE)))
   await w.clock.advance(1_000)
-  expect(w.heres().length).toBe(heres + 1) // the status line read again, as for every delivery
+  expect(w.heres().length).toBe(heres) // the coordinator's tick drew the line just now: no run for a delivery
   await w.clock.advance(3_000)
   expect(w.advances().length).toBe(2) // the start's board read and the poke's: the Done's waits out the settle
   await w.clock.advance(6_000)

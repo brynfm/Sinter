@@ -23,6 +23,7 @@ const UNDER = IS_POSIX_HOST ? '/worktrees/Super' : 'C:/worktrees/Super'
 const TEMP = IS_POSIX_HOST ? '/scratch/robin' : `${ROBIN_HOME}/AppData/Local/Temp`
 const SCRATCH = `${TEMP}/scratchpad/repo`
 const DISK = new Map<string, 'file' | 'dir'>([
+  [`${ROBIN_HOME}/.claude/skills/sessions/sessions.py`, 'file'],
   [`${ACME}/.git`, 'dir'],
   [`${ACME}/.claude/rules/sessions.md`, 'file'],
   [`${ACME}/Plugins`, 'dir'],
@@ -97,7 +98,8 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
   on('fs.exists', ($, e) => {
     if (diskFails) return { deny: 'disk unavailable' }
     if (failsAbove !== undefined && !onDisk(e.path).startsWith(`${failsAbove}/`)) return { deny: 'disk unavailable above' }
-    return { value: DISK.has(onDisk(e.path)) }
+    const path = onDisk(e.path)
+    return { value: path === '/tmp' || DISK.has(path) || [...DISK.keys()].some(known => known.startsWith(`${path}/`)) }
   })
   on('fs.stat', ($, e) => {
     // Where a path lands (the scratch check asks of temp, home and a repository): itself, no link on this disk.
@@ -123,6 +125,19 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
   }
   return { seen, writes }
 }
+
+test('a refused worktree removal hands over the whole command', async ($, on) => {
+  world(on)
+  const got = (await $.tool.call({ tool: 'Bash', command: 'git worktree remove ../x' } as never)) as { deny?: string }
+  expect(got.deny).toContain(`"${ROBIN_HOME}/.claude/skills/sessions/sessions.py" worktrees --remove `)
+})
+
+test('a machine without the /sessions skill: the refused worktree removal names no script', async ($, on) => {
+  world(on, { env: { CLAUDE_CONFIG_DIR: `${ACME}/none` } })
+  const got = (await $.tool.call({ tool: 'Bash', command: 'git worktree remove ../x' } as never)) as { deny?: string }
+  expect(got.deny).toContain('guard G4')
+  expect(got.deny).not.toContain('sessions.py')
+})
 
 // D-F11: the engine's Monitor tool runs a shell command too (claude-code.d.ts BuiltinToolInputs.Monitor.command).
 test('a Monitor command meets the same rules, read as Bash and as PowerShell', async ($, on) => {

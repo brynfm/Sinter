@@ -465,7 +465,7 @@ def test_move_refusal_takes_a_grant_back_by_key(tmp_path, capsys, name):
     with pytest.raises(sessions.Refusal) as refused:
         job(tmp_path, ['j1'], by=GUNS, owner='ships')
     part = command_part(str(refused.value), 'sessions.py grant ')
-    assert part.startswith(f'sessions.py grant {SID_A} --count 0'), part
+    assert part.startswith(f'sessions.py grant {SID_A[:8]} --count 0'), part
     assert_clean([part], name)
 
 

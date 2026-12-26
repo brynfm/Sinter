@@ -8,13 +8,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
+from sinterlib import cache_place
 from sinterlib import contribute as contributing
-from sinterlib import levels
+from sinterlib import levels, on_demand
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.harness import (  # noqa: F401 (config re-exports the harness API: callers unchanged)
-    ANTIGRAVITY, CLAUDE, CLAUDE_ONLY, CODEX, CODEX_PREFIXES, CODEX_RECORDED_NOTE, HARNESS_TRAITS, HARNESSES,
-    NOT_FOR_CODEX, ONLY_ANTIGRAVITY, ONLY_ANTIGRAVITY_APPLY, SWEPT_HARNESSES, HarnessChoice, HarnessTraits,
-    harness_dirs, harness_flag, select_harness, traits)
+    ANTIGRAVITY, CLAUDE, CODEX, CODEX_PREFIXES, HARNESS_TRAITS, HARNESSES, MAIN_COMMANDS, NOT_BUILT,
+    NOT_FOR_ANTIGRAVITY, NOT_FOR_CODEX, NOT_FOR_PI, PI, RECORDED_NOTE, SWEPT_HARNESSES, TOOL_NAMES,
+    UNINSTALL_ANTIGRAVITY, HarnessChoice, HarnessTraits, harness_dirs, harness_flag, select_harness, traits)
 from sinterlib.old_install import reading
 from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, rule_values, unexpand  # noqa: F401
 from sinterlib.rule_assembly import (  # noqa: F401 (config also exports the rule and profile API)
@@ -36,6 +37,8 @@ MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Applicat
 MARKETPLACE_POLICY = 'strictKnownMarketplaces'  # managed: the only marketplaces `marketplace add` accepts
 LOCAL = 'local'  # the machine whose list is its own copy, <claude>/sinter/machine.json, never a repo list (j786)
 LOCAL_LIST_DEFAULT = 'machine.local.json'  # <sinter>/machine.local.json: where the setup writes one; gitignored
+# Sinter's own lists for a tool: machine-<system>.json in <folder>, named <tool>-<system>
+TOOL_LISTS = {ANTIGRAVITY: 'harness/antigravity', CODEX: 'harness/codex', PI: 'harness/pi'}
 INSTALL_KEY = 'install'  # a list's "install": absent = the full install
 INSTALL_FILES = 'files'  # j131 cloud: skills, agents, CLAUDE.md only; no hooks, notice copy, settings, extensions
 CANARY_KEY = 'canary'  # j172 D2: true = installs first, proves `good`; local lists only, never machines/*.json (test)
@@ -52,6 +55,10 @@ NO_GIT = 'no git'  # the record's version when Sinter has neither a clone's comm
 
 class Refusal(Exception):
     """A plain-English reason a command will not go on: printed, exit 1."""
+
+
+class OwnListRefusal(Refusal):
+    """machine.local.json is there and cannot be used."""
 
 
 GENERATED = 'generated'  # Want.source of a file install makes from no Sinter file: adopt never takes it
@@ -87,12 +94,14 @@ class Context:
     renamed_from: str = ''  # the old list name asked for (LIST_RENAMES), shown as RENAMED
     overlay_path: Path | None = None  # local list laid over its kind: machine.local.json, or a `local` list with a base
     tokens_mapped: str = ''  # the list file(s) whose old product tokens map_old_tokens replaced, comma-separated
-    pi_agent: Path | None = None  # Claude: Pi's agent folder (pi_session.agent_dir), there or not; None: not known
+    pi_agent: Path | None = None  # Claude, Pi: Pi's agent folder (pi_session.agent_dir), there or not; None: not known
     pi_agent_problem: str = ''  # Claude: why PI_CODING_AGENT_DIR gives no agent folder, as install's line
     contribute: str = ''  # j376: 'yes' | 'no' (install --contribute, else the record); '' = unanswered
     contribute_from_flag: bool = False  # install --contribute named it: --apply records it
     version: str = ''  # install: Sinter's commit as the run began (apply.sinter_version); '' = read it now
     level_settings: dict | None = None  # the level's own settings file (levels.settings_file), laid over `shared`
+    kind: str = 'claude'  # Codex: whose root it works from, 'claude' or Sinter's 'own' (roots.install_root)
+    packs_added: tuple[str, ...] = ()  # list_overlay.with_plugin_packs: packs the own third_party list lacked
     planned_level: str = ''  # `profile --tier` without --apply: the level this plan is for; no list names it yet
 
 
@@ -137,10 +146,14 @@ def refuse_links(ctx, paths: Iterable[str]) -> None:
     """Antigravity: no write or removal through a link under the plugin root (a hand-built setup links into the clone:
     a --discard or a removal would change tracked files there). The root, skills/, each folder down to a path's
     parent; the data dir's sinter/ and its backup/ (apply prunes old backups there). Codex: codex.refuse_links (its
-    seeds under home, never a walk of home or {claude}/skills)."""
+    seeds under home, never a walk of home or {claude}/skills). Pi: pi_harness.refuse_links."""
     if ctx.harness == CODEX:
         from sinterlib import codex  # here: codex imports config
         codex.refuse_links(ctx.claude, paths)
+        return
+    if ctx.harness == PI:
+        from sinterlib import pi_harness  # here: pi_harness imports config
+        pi_harness.refuse_links(Path(ctx.claude), paths)
         return
     folders = dict.fromkeys([ctx.claude, ctx.claude / 'skills', ctx.data / 'sinter', ctx.data / 'sinter' / 'backup'])
     for item_id in paths:
@@ -190,6 +203,18 @@ def read_json(path: Path, what: str):
         raise Refusal(f'{what} cannot be read: {posix(path)} ({error}).') from None
 
 
+def read_if_there(path: Path) -> bytes | None:
+    """The file's bytes; None only when there is no such file. One that cannot be read refuses: taken for "none", what
+    it says would be left out without a word."""
+    try:
+        return path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        raise Refusal(f'{posix(path)} is there but cannot be read ({error.strerror or error}): is another program using '
+                      'it? Then run this again. Nothing was written.') from None
+
+
 def deep_merge(base: dict, over: dict) -> dict:
     """`over` wins; objects merge key by key, anything else replaces."""
     out = dict(base)
@@ -226,18 +251,32 @@ def managed_files(folder: Path) -> list[Path]:
             *sorted(path for path in (folder / 'managed-settings.d').glob('*.json') if not path.name.startswith('.'))]
 
 
-def _managed_settings() -> list[tuple[Path, dict]]:
-    """Each managed settings file and drop-in that reads as a JSON object, with its data; the rest are skipped."""
-    out = []
+def _managed_settings(unread: list[str] | None = None) -> list[tuple[Path, dict]]:
+    """Each managed settings file and drop-in that reads as a JSON object, with its data; `unread` takes the rest that
+    are there, each with why."""
+    out, unread = [], [] if unread is None else unread
     for folder in managed_folders():
         for path in managed_files(folder):
             try:
                 data = json.loads(path.read_text(encoding='utf-8-sig'))
-            except (OSError, ValueError):
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as error:
+                unread.append(f'{posix(path)} ({getattr(error, "strerror", None) or error})')
                 continue
             if isinstance(data, dict):
                 out.append((path, data))
+            else:
+                unread.append(f'{posix(path)} (not a JSON object)')
     return out
+
+
+def managed_unread_line() -> str | None:
+    """One line of install when a managed settings file is there and cannot be read: its policy is unknown, not none."""
+    unread: list[str] = []
+    _managed_settings(unread)
+    return (f'Managed settings not read: {"; ".join(unread)}. What they say on the sandbox and on marketplaces is unknown '
+            'here: if Bash is sandboxed on this machine, install with --sandbox.') if unread else None
 
 
 def _same_folder(one: str, other: str) -> bool:
@@ -315,14 +354,23 @@ def is_canary(ctx: Context) -> bool:
 
 def machine_source(record, sinter: Path, claude: Path, machine_file=None, machine=None) -> tuple[Path, str]:
     """(file, machine name) of the one machine list (review I1): --machine-file now (recorded `local` on --apply);
-    `local`: the copy <claude>/sinter/machine.json; else machines/<list_name>.json. `machine`: given, else recorded."""
+    `local`: the copy <claude>/sinter/machine.json; <tool>-<system> (TOOL_LISTS): that tool's folder; else machines/<list_name>.json.
+    `machine`: given, else recorded."""
     if machine_file is not None:
         return Path(machine_file).absolute(), LOCAL  # in full wherever it is shown (review M6)
     name = machine or getattr(record, 'machine', '')
     if name == LOCAL:
         return local_list(claude), LOCAL
     name = list_name(sinter, name)
-    return sinter / 'machines' / f'{name}.json', name
+    return repo_list(sinter, name), name
+
+
+def repo_list(sinter: Path, name: str) -> Path:
+    """The file of repo list `name`: <tool>-<system> in that tool's folder, any other in machines/."""
+    tool, _, system = name.partition('-')
+    if system and tool in TOOL_LISTS:
+        return sinter / TOOL_LISTS[tool] / f'machine-{system}.json'
+    return sinter / 'machines' / f'{name}.json'
 
 
 def list_name(sinter: Path, name: str) -> str:
@@ -333,18 +381,35 @@ def list_name(sinter: Path, name: str) -> str:
 
 
 def overlay_source(sinter: Path, name: str) -> tuple[Path, dict] | None:
-    """<sinter>/machine.local.json, its data, when its `base` names repo list `name` (old name too, j104); else None."""
+    """<sinter>/machine.local.json, its data, when its `base` names repo list `name` (an old name counts); else None. One
+    that cannot be read, or whose `base` names no list, refuses: its settings and deny lines would go without a word."""
     path = sinter / LOCAL_LIST_DEFAULT
     if name == LOCAL or not path.is_file():
         return None
-    try:  # review M3: a file no kind install uses (unreadable, or no `base`) never stops one
+    try:
         own = read_json(path, 'The local list')
-    except Refusal:
+    except Refusal as error:
+        raise OwnListRefusal(f'Refused: {error} Correct it there, or move the file away if this machine does not use it. '
+                             'Nothing was written.') from None
+    if not isinstance(own, dict) or 'base' not in own:  # may be a whole list for --machine-file: own_list_unused says so
         return None
-    if not isinstance(own, dict):
+    base = own['base']
+    if not isinstance(base, str) or not NAME.fullmatch(base) or not repo_list(sinter, list_name(sinter, base)).is_file():
+        raise OwnListRefusal(f'Refused: "base" in {posix(path)} names no machine list: {json.dumps(base)}. This install '
+                             f'reads "{name}". Correct it there. Nothing was written.')
+    return (path, own) if list_name(sinter, base) == name else None
+
+
+def own_list_unused(ctx: Context) -> str | None:
+    """One line of install when machine.local.json is there with no `base`, so nothing of it is in this install."""
+    path = ctx.sinter / LOCAL_LIST_DEFAULT
+    if ctx.machine_name == LOCAL or ctx.overlay_path is not None or not path.is_file():
         return None
-    base = own.get('base')
-    return (path, own) if isinstance(base, str) and list_name(sinter, base) == name else None
+    own = read_json(path, 'The local list')
+    if isinstance(own, dict) and 'base' in own:
+        return None
+    return (f'Not used here: {posix(path)}, which has no "base". To lay it over this machine\'s list, add '
+            f'"base": "{ctx.machine_name}" to it.')
 
 
 def base_list(sinter: Path, base, label: str) -> tuple[Path, dict]:
@@ -470,6 +535,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
         overlay, (kind_path, machine) = (path, machine), base_list(sinter, machine['base'], label)
     machine, changed = map_old_tokens(machine)
     mapped = [posix(kind_path)] if changed else []
+    kind_packs = machine.get('third_party', [])
     own, own_label = {}, label  # the local list laid on top (token-mapped), and its label
     from sinterlib import list_overlay  # here: list_overlay imports config (a cycle at the top)
     if overlay is not None:
@@ -485,9 +551,9 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if 'harness' in machine:
         listed = machine['harness']
         if listed not in HARNESSES:
-            raise Refusal(f'"harness" in {label} must be "claude", "antigravity" or "codex".')
-        if listed == CODEX and choice.name != CODEX:  # M7: a list alone never sends an install to ~/.codex
-            raise Refusal(f'The machine list {label} says "harness": "codex": pass --harness codex. Nothing was '
+            raise Refusal(f'"harness" in {label} must be "claude", "antigravity", "codex" or "pi".')
+        if listed in (CODEX, PI) and choice.name != listed:  # M7: a list alone never sends an install to Codex or Pi
+            raise Refusal(f'The machine list {label} says "harness": "{listed}": pass --harness {listed}. Nothing was '
                           'written.')
         if listed != choice.name and choice.fixed:
             raise Refusal(f'The machine list {label} says "harness": "{listed}", but this install is for '
@@ -517,6 +583,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     answer = contributing.answer(contribute, record)
     machine = contributing.with_rule(machine, answer, named)
     shared = read_json(sinter / 'settings' / 'shared.json', 'The shared settings')
+    machine, packs_added = list_overlay.with_plugin_packs(machine, kind_packs, own, shared)
     retire = shared.pop(RETIRE_KEY, {})
     listed = retire.get('settings', []) if isinstance(retire, dict) else []
     if not isinstance(listed, list) or not all(isinstance(each, str) for each in listed):
@@ -525,9 +592,14 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
               'sinter': posix(sinter), **rule_values(machine, claude, env)}
     if selected != CLAUDE:  # {claude} is the write root there; the board commands run the Claude tree's sessions.py
         values['claude_config'] = posix(config_dir(env))
+    kind = 'claude'
+    if selected in (CODEX, PI):
+        from sinterlib import roots  # here: roots imports config
+        root_folder, kind = roots.install_root(env)
+        values['claude_config'] = posix(root_folder)
     values['root'], root_source = _root(machine, values, record, root, root_label)
     pi_agent, pi_agent_problem = None, ''
-    if selected == CLAUDE:
+    if selected in (CLAUDE, PI):
         from sinterlib import pi_session  # here: pi_session imports config (a cycle at the top)
         pi_agent, pi_agent_problem = pi_session.agent_dir(env)
     return Context(sinter, claude, machine_name, machine, shared,
@@ -535,7 +607,8 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
                     'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data, profile_added, renamed_from,
                    overlay[0] if overlay is not None else None, ', '.join(mapped), pi_agent, pi_agent_problem,
-                   answer, contribute is not None, level_settings=_level_settings(sinter, machine, selected))
+                   answer, contribute is not None, level_settings=_level_settings(sinter, machine, selected), kind=kind,
+                   packs_added=packs_added)
 
 
 def _level_settings(sinter: Path, machine: dict, harness: str) -> dict | None:
@@ -575,11 +648,13 @@ def files_only(ctx: Context) -> bool:
 
 def desired_settings(ctx: Context) -> dict:
     """Shared, the level's over it, the machine's over both, then its `settings_remove`: a local list's way to drop a
-    shared setting (a key naming nothing is passed over: shared.json may drop it first). A files-only install: none."""
+    shared setting (a key naming nothing is passed over: shared.json may drop it first). The cache folder's come
+    before the removal, so it drops those too. A files-only install: none."""
     if files_only(ctx):
         return {}
     base = deep_merge(ctx.shared, ctx.level_settings or {})
     merged = deep_merge(expand(base, ctx.values), expand(ctx.machine.get('settings', {}), ctx.values))
+    merged = cache_place.with_cache(ctx, merged)
     remove = ctx.machine.get('settings_remove', [])
     if not isinstance(remove, list) or not all(isinstance(key, str) for key in remove):
         raise Refusal(f'"settings_remove" in {context_list_label(ctx)} must be a list of dotted keys.')
@@ -641,6 +716,8 @@ def sessions_notes(ctx: Context) -> list[str]:
         return []
     found = [f'rule {name}' if name != OWN_PART else f'sinter/{OWN_RULES_FILE}'
              for name, data in rule_parts(ctx) if SESSIONS_SCRIPT in data]
+    found += [f'rule {name}' for name in on_demand.named(ctx)
+              if f'rule {name}' not in found and SESSIONS_SCRIPT in on_demand.text(ctx, name)]
     for path, want in skills_wanted(ctx).items():
         parts = path.split('/')
         if len(parts) == 3 and parts[2] == 'SKILL.md' and SESSIONS_SCRIPT in want.data:
@@ -733,6 +810,9 @@ def desired(ctx: Context) -> dict:
     if ctx.harness == CODEX:
         from sinterlib import codex  # here: codex imports config
         return codex.desired(ctx)
+    if ctx.harness == PI:
+        from sinterlib import pi_harness  # here: pi_harness imports config
+        return pi_harness.desired(ctx)
     out = pi_session.with_prefix_copy(ctx, antigravity.with_claude_prefix_copy(ctx, skills_wanted(ctx)))
     # Before the hooks: sinter-notice.py runs this copy, never <sinter>'s (sandboxed Bash may write <sinter>; hooks run
     # outside the sandbox). A files-only install has neither.
@@ -748,7 +828,7 @@ def desired(ctx: Context) -> dict:
             if script.is_file():
                 out[f'sinter/notice/{source}'] = Want(script.read_bytes(), source)
     modules = () if files_only(ctx) else (ctx.sinter / 'sinterlib').glob('*.py')
-    first = ('adopt.py', 'harness.py', 'levels.py', 'rule_assembly.py')
+    first = ('adopt.py', 'cache_place.py', 'harness.py', 'levels.py', 'on_demand.py', 'rule_assembly.py')
     for module in sorted(modules, key=lambda path: (path.name not in first, path)):
         out[f'sinter/notice/sinterlib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.sinter)))
     hooks = ctx.sinter / 'hooks'
@@ -759,6 +839,7 @@ def desired(ctx: Context) -> dict:
     for definition in sorted(agents.iterdir()) if agents.is_dir() else []:
         if definition.is_file() and definition.suffix == '.md':
             out[f'agents/{definition.name}'] = Want(definition.read_bytes(), posix(definition.relative_to(ctx.sinter)))
+    out.update(on_demand.files(ctx))
     out[CLAUDE_MD] = Want(assemble_rules(ctx), 'rules')
     return out
 

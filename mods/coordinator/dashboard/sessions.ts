@@ -11,7 +11,7 @@ const termTarget = (board: Board | null | undefined, id: string | null): { id: s
   const s = board.sessions.find(x => x.id === id)
   if (s) return { id: s.id, name: nameOf(s) }
   const co = board.coordinator
-  return co && co.running && co.id === id ? { id: co.id, name: co.name || 'coordinator' } : null
+  return co && co.running && co.id === id && !isOutsideClaude(co) ? { id: co.id, name: co.name || 'coordinator' } : null
 }
 
 // The side bar's term, beside a running session's name wherever it appears (user, 2026-10-14: no scrolling to
@@ -30,13 +30,20 @@ const termControl = (board: Board | null | undefined, id: string | null): HTMLEl
 // own, counted in nothing (sessions.py leaves it out of `sessions` and of the day's working). Null with no coordinator
 // or when the filter leaves it out.
 const coordinatorBusy = (co: BoardCoordinator): boolean => co.isBusy ?? (co.state === 'busy')
+// Outside Claude nobody can look into the chat: when it was last seen; `running` false says it has left.
+const outsideSeatState = (co: BoardCoordinator): { text: string; tone: string } => {
+  const seen = ms(co.lastSeen)
+  return !co.running ? { text: 'its chat has left', tone: 'warn' }
+    : { text: Number.isFinite(seen) ? `last seen ${dateClockOf(seen)}` : 'never seen', tone: '' }
+}
 const coordinatorEntry = (board: Board | null | undefined, query = ''): { id: string; name: string; state: { text: string; tone: string } } | null => {
   const co = board && board.coordinator
   if (!co) return null
   const name = co.name || 'coordinator'
   const q = String(query || '').trim().toLowerCase()
   if (q && !name.toLowerCase().includes(q) && !'coordinator'.includes(q)) return null
-  const state = !co.running ? { text: 'not running', tone: 'warn' }
+  const state = isOutsideClaude(co) ? outsideSeatState(co)
+    : !co.running ? { text: 'not running', tone: 'warn' }
     : co.state === 'waiting' ? { text: 'waiting for you', tone: 'warn' }
       : coordinatorBusy(co) ? { text: 'busy', tone: 'on' } : { text: co.state === 'busy' ? 'idle' : co.state || 'idle', tone: '' }
   return { id: co.id, name, state }
@@ -46,7 +53,7 @@ const coordinatorItem = (board: Board, query: string): HTMLElement | null => {
   const co = coordinatorEntry(board, query)
   if (!co) return null
   return h('li.row.coordinator', { id: `row-${co.id}` },
-    h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+    h('div.row-top.wraps', {}, sessionLink(isOutsideClaude(board.coordinator) ? null : co.id, co.name),
       h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
       ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
       fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))
@@ -123,8 +130,11 @@ const agBlock = (board: Board | null | undefined, query: string): HTMLElement | 
 // The Pi group, under it (j381); null when the board has none or is older data without `piSessions`.
 const piBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Pi', 'pi', piEntries(board, query))
 // The Codex group, under Pi's (j636 S1d): role members, the shared state (never seen until Codex has hooks); null when
-// the board has none or is older data without `codexSessions`.
-const codexEntries = (board: Board | null | undefined, query: string): AgEntry[] => outsideKept(board && board.codexSessions, query).map(outsideEntry)
+// the board has none or is older data without `codexSessions`. The one that coordinates has the coordinator's row.
+const codexEntries = (board: Board | null | undefined, query: string): AgEntry[] => {
+  const lead = board && isOutsideClaude(board.coordinator) ? board.coordinator?.id : null
+  return outsideKept(board && board.codexSessions?.filter(row => row.id !== lead), query).map(outsideEntry)
+}
 const codexBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Codex', 'codex', codexEntries(board, query))
 
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
@@ -329,7 +339,7 @@ const byActivity = (board: Board, pick: ActivityFilter): Board => {
   const outside = (row: AgBoardRow): boolean => Number.isFinite(ms(row.seenAt)) &&
     !Number.isFinite(row.quietSeconds) && Boolean(row.busy) === (pick === 'busy')
   return { ...board,
-    coordinator: co?.running && co.state !== 'waiting' && coordinatorBusy(co) === (pick === 'busy') ? co : null,
+    coordinator: co?.running && !isOutsideClaude(co) && co.state !== 'waiting' && coordinatorBusy(co) === (pick === 'busy') ? co : null,
     sessions: board.sessions.filter(s => !s.unverified && s.state !== 'waiting' && busyNow(s) === (pick === 'busy')),
     antigravity: board.antigravity?.filter(outside),
     piSessions: board.piSessions?.filter(outside),
@@ -569,7 +579,8 @@ const drawSessions = (whole: Board | null | undefined, changed: Set<string>): vo
   if (byRole) { // T3: the coordinator, the roles by state group, then No role; a narrowed list drops roles it emptied
     roleRowsDrawn = true
     const narrowed = activityFilter !== 'all' || Boolean(filterText.trim())
-    const rows = [byRole.coordinator, ...byRole.roles].filter((r): r is RoleRow => r !== null && (!narrowed || r.chats.length > 0))
+    const rows = [byRole.coordinator, ...byRole.roles].filter((r): r is RoleRow => r !== null
+      && (!narrowed || r.chats.length > 0 || r.standby.some(s => s.chat)))
     const lead = byRole.coordinator ? null : co
     const rest = noRoleBlock(byRole.noRole, changed, Boolean(bySpace), filterText, board)
     return fill(groups, switcher, lead, rows.map(r => roleGroup(r, board, changed, Boolean(bySpace), filterText)),
@@ -628,6 +639,7 @@ const showRow = (id: string): void => {
       renderSessions(board, new Set())
     }
   }
+  if (!byId(`row-${id}`) && board && roleRowsDrawn && openStandbyOf(board, id)) renderSessions(board, new Set())
   const row = byId(`row-${id}`)
   if (!row) return
   row.querySelector<HTMLButtonElement>('button.name')?.focus({ preventScroll: true })

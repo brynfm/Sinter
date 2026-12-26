@@ -25,7 +25,7 @@ from privacy_commits import GITLINK_MODE, WARNING_KINDS, Scope, git, objects, pa
     scope_of
 from privacy_config import new_config, real_identity, write_config
 from privacy_hooks import LEGEND
-from privacy_scan import Finding, ListsProblem, load_lists, scan_text, shown
+from privacy_scan import Finding, ListsProblem, scan_text, shown
 from sessions_base import Refusal
 
 BATCH = 256  # blobs read per `cat-file --batch`: bounds memory on a large tree
@@ -220,6 +220,7 @@ def run_scan(top: Path, env: Mapping[str, str], since: str | None, full: bool) -
     span = 'whole history' if full else f'since {scope.mask(since)}' if since else \
         'not on any remote' if remote else 'no remote: every branch'
     print(f'privacy scan: {files} tracked files, {len(commits)} commits ({span}), {refs} ref names')
+    print(f'  {scope.loaded}')
     if not remote:
         print(NO_REMOTE)
     blocking = _print_findings(found)
@@ -238,7 +239,7 @@ def _out_path(top: Path, out: str) -> Path:
     """`--out` under the repo's temp/ (D10 machine-only), never a tracked place (D16)."""
     target = (top / out).resolve()
     folder = (top / TEMP).resolve()
-    if target == folder or not target.is_relative_to(folder):
+    if target == folder or not target.is_relative_to(folder) or not folder.is_relative_to(top.resolve()):
         raise Refusal(f'--out goes under {TEMP}/ in this repo (gitignored, never tracked): got {out}.')
     return target
 
@@ -249,7 +250,6 @@ def history_report(top: Path, env: Mapping[str, str], out: str | None = None) ->
     scope = None
     try:
         scope = scope_of(top, env)
-        names = load_lists(top, env, None, required=False).user
         commits = commits_of(top, None, full=True)
         found = scan_commits(top, commits, real_identity(top), scope=scope)
         refs, named = ref_findings(top, scope)
@@ -257,8 +257,7 @@ def history_report(top: Path, env: Mapping[str, str], out: str | None = None) ->
     except Exception as error:
         return _failed('history', error, scope, env)
     print(f'privacy history: {len(commits)} commits, {refs} ref names read (read only: nothing changed)')
-    if not names:
-        print('  names not checked: your names list is missing or empty (sessions.py privacy on shows its path)')
+    print(f'  {scope.loaded}')
     counts = Counter((finding.kind, finding.entry or '') for finding in dict.fromkeys(found))
     for (kind, entry), count in sorted(counts.items()):
         print(f'  {kind}{" " + entry if entry else ""}: {count}')

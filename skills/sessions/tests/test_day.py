@@ -1,4 +1,5 @@
 """Tests for `day` and `grant`: the coordinator's working day, and its clearance for each session's next tasks."""
+import shlex
 import shutil
 import socket
 import sys
@@ -8,6 +9,7 @@ import pytest
 
 import sessions
 import sessions_store as store
+from job_helpers import made
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, refuse_database, title, write_record, write_transcript)
 
@@ -242,16 +244,28 @@ def test_grant_refuses_a_session_not_working_once_the_days_working_sessions_are_
     day(tmp_path, 'open', unlimited=True, at_once=2)
     with pytest.raises(sessions.Refusal, match=rf'2 sessions hold places \(guns: busy, ships: the user spoke at '
                                                rf'{at(RECENT)}, holds to {at(RECENT + 10 * 60_000)}\), '
-                                               r'and the day allows 2 at once: wait for one to finish with plan add '
-                                               r'\(advance grants it once a place frees\), take back one that is '
-                                               r'cleared and idle \(grant SESSION --count 0\), or ask the user'):
+                                               r'and the day allows 2 at once: wait for one to finish, take back '
+                                               r'one that is cleared and idle \(grant SESSION --count 0\), or ask the user'):
         grant(tmp_path, 'UI', 1)
     assert grant(tmp_path, 'guns', 2) == 0  # already working: clearing it adds no one
 
 
+def test_a_lowered_number_names_who_still_holds_a_place(tmp_path, capsys):
+    coordinated_crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, status='busy')
+    write_record(tmp_path, 101, SID_B, status='busy')
+    day(tmp_path, 'open', unlimited=True, at_once=2)
+    capsys.readouterr()
+    day(tmp_path, 'set', at_once=2)
+    assert 'hold places' not in capsys.readouterr().out
+    day(tmp_path, 'set', at_once=1)
+    assert '2 hold places now (guns: busy, ships: busy), 1 over: ' in capsys.readouterr().out
+
+
 def test_a_refusal_names_when_the_users_prompt_stops_holding_the_place(tmp_path):
     """j191: `ships: you spoke at 23:48` was read by the coordinator as its own message, and it waited for a heartbeat.
-    The refusal names the user, when the hold lapses (ACTIVE_MINUTES on), and `plan add` as the way to wait."""
+    The refusal names the user, when the hold lapses (ACTIVE_MINUTES on), and, as the way to wait, a `plan add` that
+    works: the open jobs of that session alone, none named without one."""
     coordinated_crew(tmp_path)
     write_record(tmp_path, 100, SID_A, status='busy')
     spoke(tmp_path, SID_B, 101)
@@ -261,7 +275,17 @@ def test_a_refusal_names_when_the_users_prompt_stops_holding_the_place(tmp_path)
         grant(tmp_path, 'UI', 1)
     text = str(refused.value)
     assert f'ships: the user spoke at {at(RECENT)}, holds to {at(RECENT + 10 * 60_000)})' in text
-    assert 'you spoke' not in text and 'wait for one to finish with plan add (advance grants it' in text
+    assert 'you spoke' not in text and 'plan add' not in text
+    panel, menu, gun = made(tmp_path, SID_D, 'Panel'), made(tmp_path, SID_D, 'Menu'), made(tmp_path, SID_A, 'Gun')
+    with pytest.raises(sessions.Refusal) as refused:
+        grant(tmp_path, 'UI', 2, f'fix "it", j{panel}, j{gun}, j99, j{menu}')
+    text = str(refused.value)
+    command = f'sessions.py plan add UI --count 2 --tasks "j{panel}, j{menu}"'
+    assert (f'at once: wait with `{command}`: it is granted and sent by itself once a place frees; do not repeat '
+            'grant. Or take back one that') in text
+    *_, name, _, count, _, tasks = shlex.split(command)
+    assert sessions.run_plan(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'add', session=name, count=int(count),
+                             tasks=tasks, item=None, before=None, state_of=alive) == 0
 
 
 def test_a_sessions_own_turn_ending_holds_no_place(tmp_path):

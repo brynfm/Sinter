@@ -1,5 +1,6 @@
 """hold: a heavy command runs while it holds the machine's test turn; a second hold waits, then exits 75; the exit code
 passes through; killing hold ends its command on Windows. Real processes, the queue and slot folders in tmp_path."""
+import json
 import os
 import subprocess
 import sys
@@ -22,7 +23,7 @@ def hold(tmp_path, *args, wait=None, flags=()):
 
 def wait_for(path, seconds=30):
     for _ in range(int(seconds * 10)):
-        if path.exists():
+        if path.exists() and path.read_text():  # there, and written: a reader can come between the two
             return True
         time.sleep(0.1)
     return False
@@ -39,6 +40,10 @@ def test_a_hold_passes_the_exit_code_and_a_second_hold_waits_for_it_then_pauses(
     release.write_text('go')  # the first command ends only after the second gave up: no fixed sleep
     assert second.returncode == 75 and out == '' and 'PAUSED' in err, (second.returncode, out, err)  # nothing ran
     assert first.wait(timeout=60) == 7
+    lines = [json.loads(line) for path in (tmp_path / 'records').rglob('holds.jsonl')
+             for line in path.read_text(encoding='utf-8').splitlines()]
+    assert [(line['held'], line['exit'], line['program']) for line in lines] == [
+        ([0], 7, Path(sys.executable).name)], lines  # the one that ran, not the one that gave up
     third = hold(tmp_path, sys.executable, '-c', 'print(2)')  # the turn is free again
     out, err = third.communicate(timeout=60)
     assert third.returncode == 0 and out.strip() == '2', (out, err)
@@ -50,6 +55,9 @@ def test_a_hold_without_a_command_or_with_no_slots_is_a_usage_error(tmp_path):
     for done in (hold(tmp_path), hold(tmp_path, 'x', flags=['--slots', '0'])):
         out, err = done.communicate(timeout=60)
         assert done.returncode == 2, (out, err)
+    never = hold(tmp_path, 'no-such-tool --token=x')  # one quoted string: nothing ran, its arguments go on no record
+    out, err = never.communicate(timeout=60)
+    assert never.returncode == 2 and not list((tmp_path / 'records').rglob('holds.jsonl')), (out, err)
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='the kill-on-close job is Windows only')

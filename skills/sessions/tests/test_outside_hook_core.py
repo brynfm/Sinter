@@ -747,6 +747,8 @@ def test_antigravity_hint_and_binding_unchanged_at_schema_24():
                      [(1, 'ag-1', 'antigravity:y'), (2, 'pi-2', 'pi:p')])
     conn.executemany("INSERT INTO role_bindings (role, holder, since, revision) VALUES (?, ?, 'x', 1)",
                      [('vacant', None), ('z', 'pi-2'), ('coordinator', None)])
+    conn.execute("INSERT INTO role_members (role, member_id, harness, label, joined_at, joined_how, left_at) "
+                 "VALUES ('vacant', '1', 'claude', 'builder', 'x', 'session', 'x')")
     assert core.free_roles_in(conn, core.AG_HARNESS) == ['z']
     assert core.binding_in(conn, 'ag-1', core.AG_HARNESS) == core.Binding('antigravity:y', 1)
     assert core.binding_in(conn, 'ag-1', core.PI_HARNESS) is None
@@ -778,6 +780,7 @@ def test_snapshot_opens_a_share_by_the_empty_authority_uri(monkeypatch):
         raise Refused
 
     monkeypatch.setattr(core.sqlite3, 'connect', connect)
+    monkeypatch.setattr(core, '_refuse_linked', lambda db: None)  # asks no server
     with pytest.raises(Refused):
         with core.snapshot(Path('//server/share/work/x.db')):
             pass

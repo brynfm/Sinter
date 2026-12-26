@@ -32,7 +32,7 @@ another conversation unless the user saves it there.
 | Path | Holds |
 |---|---|
 | `.claude/rules/knowledge.md` | the always-loaded rules; its project part names the project's other stores |
-| `CLAUDE.md` | project rules + one line per topic folder of `.claude/rules/areas/` (this skill never edits it) |
+| the project's guide (`AGENTS.md` or `CLAUDE.md`, the one with the text) | project rules + one line per topic folder of `.claude/rules/areas/` (this skill never edits it) |
 | `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
 | `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
 | `docs/knowledge/glossary.md` | project words, one line each |
@@ -49,11 +49,11 @@ Script: `python <skill folder>/knowledge.py` (`python3` where `python` is absent
 - `python <skill folder>/knowledge.py decide --title T --tags a,b (--decision W --why W | --body-file F) [--where P]...
   [--supersedes|--amends PATH] [--deferred --reopen-when R]`: write an owner decision as
   `docs/knowledge/decisions/<date>-<slug>.md`; prints its path.
-- `python <skill folder>/knowledge.py show PATH [--section HEADING]`: one note or one section; a file over 150 lines
+- `python <skill folder>/knowledge.py show PATH [--section HEADING]`: one note or one section; a long file
   or without frontmatter prints its headings instead; `STALE (...)` first when stale.
 - `python <skill folder>/knowledge.py index`: regenerate INDEX.md.
 - `python <skill folder>/knowledge.py check [--days N]`: structural problems (exit 1); stale notes listed; `warn:` and
-  `budget:` lines (rule files or a CLAUDE.md index that load too much context, an old standard part) never fail.
+  `budget:` lines (rule files or a guide index that load too much context, an old standard part) never fail.
 - `python <skill folder>/knowledge.py budget`: prices rule files, imports, guides, start folders (exit 1 over).
 - `python <skill folder>/knowledge.py fits FILE... [--text-file FILE F] [--new FILE] [--before REF]`: prices a rule-file change before saving; 1 = refused.
 - `python <skill folder>/knowledge.py setup [--refresh] [--dry-run]`: create the core; refresh the standard part.

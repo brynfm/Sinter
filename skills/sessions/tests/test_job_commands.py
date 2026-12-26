@@ -5,8 +5,8 @@ import time
 
 import sessions
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_D, cli, crew, event_file, jobs_of, me, project, refuse_database, \
-    write_record
+from helpers import NOW, SID_A, SID_B, SID_D, cli, crew, event_file, jobs_of, link_folder, me, project, \
+    refuse_database, write_record
 
 ME = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
 SHIPS = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
@@ -65,10 +65,27 @@ def test_an_event_that_is_no_event_changes_nothing_and_is_deleted(tmp_path, caps
 
 def test_an_event_left_a_day_ago_is_swept_by_the_next(tmp_path):
     crew(tmp_path)
-    old = event_file(tmp_path, {'kind': 'skill', 'skill': 'x'}, 'old.json')
-    os.utime(old, (time.time() - 2 * 86400,) * 2)
+    old = event_file(tmp_path, {'kind': 'skill', 'skill': 'x'}, '1791136810000-a1b2.json')
+    other = event_file(tmp_path, {}, 'settings.json')
+    for path in (old, other):
+        os.utime(path, (time.time() - 2 * 86400,) * 2)
     run(tmp_path, 'job', '--event-file', str(event_file(tmp_path, {'kind': 'skill', 'skill': 'x'})))
-    assert not old.exists()
+    assert not old.exists() and other.exists()
+
+
+def test_an_events_folder_that_is_a_link_is_refused_and_left_alone(tmp_path, capsys):
+    crew(tmp_path)
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    old, mine = elsewhere / '1791136810000-a1b2.json', elsewhere / '1791316810000-a1b2.json'
+    for path in (old, mine):
+        path.write_text('{"kind": "skill", "skill": "x"}', encoding='utf-8')
+    os.utime(old, (time.time() - 2 * 86400,) * 2)
+    events = project(tmp_path) / '.claude' / 'session-roles' / 'events'
+    events.parent.mkdir(parents=True, exist_ok=True)
+    link_folder(events, elsewhere)
+    assert run(tmp_path, 'job', '--event-file', str(events / mine.name)) == 1
+    assert 'is a link' in capsys.readouterr().out and old.exists() and mine.exists()
 
 
 def test_a_busy_database_leaves_the_event_for_the_mods_retry(tmp_path, monkeypatch):

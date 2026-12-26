@@ -98,6 +98,7 @@ def test_the_group_runs_whole_on_every_change_outside_docs(config, files):
     ("@pytest.mark.parametrize('name', ['a', 'b'])\ndef test_a(name):\n    list((ROOT / name).iterdir())",
      {'a/*', 'b/*'}),
     ("def test_a():\n    git(ROOT, 'ls-files')", {'**'}),
+    ("@pytest.mark.parametrize('verb', ['status', 'ls-files'])\ndef test_a(verb):\n    fails(verb)", set()),
     ("def test_a():\n    subprocess.run(['git', 'ls-files'])", {'**'}),
     ("def test_a(tmp_path):\n    git(tmp_path, 'ls-files')\n    run(['git', 'ls-files'], cwd=tmp_path)", set()),
     ("@pytest.fixture\ndef tree():\n    yield ROOT\ndef test_a(tree):\n    tree.glob('*.md')", {'*.md'}),

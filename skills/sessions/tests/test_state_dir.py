@@ -12,7 +12,7 @@ import pytest
 import sessions
 import sessions_store as store
 from helpers import (FOLDER_MODES, SID_A, START, SYMLINKS, cli, crew, fresh_repo, git, me, patch_all, project,
-                     put_file, put_json_file, read_file, write_record)
+                     put_file, read_file, write_record)
 from sessions import State
 
 TARGET = '.sinter/session-roles'
@@ -67,6 +67,17 @@ def test_a_folder_outside_the_project_is_refused(tmp_path, capsys, path):
     records(tmp_path)
     path = str(tmp_path / 'other') if path == 'ABSOLUTE' else path
     assert 'name a folder inside the project' in refused(tmp_path, capsys, path)
+
+
+@SYMLINKS
+def test_a_claude_folder_linked_out_of_the_project_is_refused(tmp_path, capsys):
+    # Fault: the project it leads to loses its sessions state to this one.
+    records(tmp_path)
+    other = (project(tmp_path) / '.claude').rename(tmp_path / 'other')
+    (other / 'session-roles').mkdir(exist_ok=True)
+    (project(tmp_path, set_up=False) / '.claude').symlink_to(other, target_is_directory=True)
+    assert 'outside this project' in refused(tmp_path, capsys)
+    assert (other / 'session-roles').is_dir()
 
 
 def test_a_folder_inside_claude_is_refused(tmp_path, capsys):
@@ -147,11 +158,13 @@ def test_another_disk_is_refused(tmp_path, monkeypatch, capsys):
     assert 'on another disk' in refused(tmp_path, capsys)
 
 
-def test_an_unwritable_parent_gives_the_sudo_line(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('name, quote', [('deep', ''), ('deep;id', '"')])
+def test_an_unwritable_parent_gives_the_sudo_line(tmp_path, monkeypatch, capsys, name, quote):
     records(tmp_path)
     patch_all(monkeypatch, '_writable', lambda folder: False)
-    out = refused(tmp_path, capsys, '.sinter/deep/state')
-    assert f'sudo install -d -o "$USER" {(project(tmp_path) / ".sinter" / "deep").resolve().as_posix()}' in out
+    out = refused(tmp_path, capsys, f'.sinter/{name}/state')
+    folder = (project(tmp_path) / '.sinter' / name).resolve().as_posix()
+    assert f'sudo install -d -o "$USER" {quote}{folder}{quote}, then' in out
 
 
 @pytest.mark.parametrize('more', [('--refresh',), ('--coordinator',), ('--no-coordinator',)])
@@ -227,7 +240,7 @@ def moved(root, monkeypatch, capsys, path=TARGET):
 
 def with_state(root, capsys):
     """A session whose status is written: the database exists under .claude/session-roles."""
-    put_json_file(root, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
+    put_file(root, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
     write_record(root, 100, SID_A)
     assert cli(root, 'status', '--doing', 'one', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
     capsys.readouterr()

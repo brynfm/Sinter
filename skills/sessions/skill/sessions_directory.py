@@ -25,13 +25,13 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     AGREEMENT, COORDINATOR_PART, FALLBACK, FILES_DIR, _int_or_none, load_records,
     NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, Record, record_state,
-    RecordsUnavailable, Refusal, _same_start, SESSION_ID, _stamp, State, TEMP_MAX_AGE,
+    RecordsUnavailable, Refusal, _same_start, SESSION_ID, SHELF_PREFIX, _stamp, State, TEMP_MAX_AGE,
     this_machine_stamp)
 from sessions_transcript import find_transcript, read_title, session_warmth, Warmth, warmth
 from sessions_background import background_state, is_working, tests_only
 from sessions_files import (
     agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
-    project_root, _reading, SessionFile)
+    project_root, _reading, SessionFile, unlisted_labels)
 from sessions_outside_rows import (AG, ag_rows, ended_since_seen, is_outside, KIND, outside_rows, OutsideRow,
                                    PI)
 from sessions_agreement import _coordinator_part, _heading_at
@@ -40,8 +40,10 @@ from sessions_codex_gate import codex_env
 from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
     PiContext, pi_allowed, pi_context, pi_env_marked, pi_project, project_main_tree)
 from sessions_coordination import (
-    Coordinator, coordinator_process, holder_record, holder_running, load_coordinator, project_coordinator,
-    _queued_of, say_unavailable)
+    Coordinator, coordinator_process, holder_record, load_coordinator, _queued_of, say_unavailable)
+from sessions_relayed import is_user_press
+from sessions_seat import holder_record_of, project_seat, Seated
+from sessions_seat_lines import _coordinator_line, _holder_name  # noqa: F401 - _coordinator_line: re-exported
 
 if TYPE_CHECKING:  # annotations only: imported lazily where read
     from sessions_pi_board import PiSnapshot
@@ -64,6 +66,11 @@ class Caller:
     def set_up(self) -> bool:
         return (self.root / AGREEMENT).is_file()
 
+    @property
+    def every_record(self) -> list[Record] | None:
+        """For asking whether a chat runs. None: a record went unread, and it might be that chat's."""
+        return list(self.records) if self.records_read and not self.unreadable else None
+
 
 def find_caller(root: Path, env: Mapping[str, str], need_records: bool = True) -> Caller:
     """Who is asking. Its working folder is its own record's `cwd` (the record whose pid is CLAUDE_PID), else
@@ -85,6 +92,18 @@ def find_caller(root: Path, env: Mapping[str, str], need_records: bool = True) -
     return Caller(stamp=stamp, records=tuple(records), unreadable=unreadable, own=own, folder=folder,
                   root=project_root(folder), session_id=proof.session_id, records_read=records_read,
                   session_unproven=proof.unproven)
+
+
+def unnamed_caller(root: Path, project: Path) -> Caller:
+    """A Caller in `project` for a command that was told who asks (Sinter's server for Codex): this machine's records,
+    none its own. Neither the environment nor the programs above are read."""
+    stamp = this_machine_stamp(root, {})[0]
+    try:
+        records, unreadable, records_read = *load_records(root, stamp), True
+    except RecordsUnavailable:
+        records, unreadable, records_read = [], 0, False
+    return Caller(stamp=stamp, records=tuple(records), unreadable=unreadable, own=None, folder=project, root=project,
+                  session_id='', records_read=records_read)
 
 
 def _linked_ids(record: Record) -> set[str]:
@@ -259,13 +278,14 @@ def _aliases(sessions: Mapping[str, tuple[Record, SessionFile | None]]) -> dict[
 
 def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display: Mapping[str, str],
               coordinated: Iterable[str] = (), aliases: Mapping[str, str] | None = None,
-              outside: Iterable[str] = (), working: Iterable[str] = ()) -> list[str]:
+              outside: Iterable[str] = (), working: Iterable[str] = (), unlisted: Iterable[str] = ()) -> list[str]:
     """What the listing warns about, each naming who should act. A session in a project with a coordinator holds
     its requests until it is cleared for them (`coordinated`): that is no cause for a warning. Waits and requests
     name sessions through `aliases` (_aliases), so a /clear on either side changes nothing. A wait on a bound outside
     row while it is live (`outside`: Pi, Antigravity; j397) is no cause either: the row's done ends it. One idle on its
-    own background run (`working`, j291) is not idle: no take-them-up nudge."""
-    paced, bound, busy = set(coordinated), set(outside), set(working)
+    own background run (`working`) is not idle: no take-them-up nudge. `unlisted`: the shelves and the Codex chats,
+    whose running no record shows."""
+    paced, bound, busy, codex_chats = set(coordinated), set(outside), set(working), set(unlisted)
     aliases = aliases if aliases is not None else {sid: sid for sid in sessions}
     waits = {sid: file.waiting for sid, (_, file) in sessions.items() if file is not None and file.waiting}
     out = []
@@ -277,6 +297,13 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
         who = display[sid]
         on = aliases.get(wait.on_id)
         if on is None and wait.on_id in bound:
+            continue
+        if on is None and wait.on_id.startswith(SHELF_PREFIX):
+            out.append(f'{who} waits on {wait.on_name}: the wait passes to the chat that claims the role.')
+            continue
+        if on is None and wait.on_id in codex_chats:
+            out.append(f'{who} waits on {wait.on_name}: the wait ends when that chat closes the job, and passes on with '
+                       'its role.')
             continue
         if on is None:
             out.append(f'{who} waits on {wait.on_name}, which is not running: {who}, tell the user.')
@@ -295,10 +322,6 @@ def _warnings(sessions: Mapping[str, tuple[Record, SessionFile | None]], display
             out.append(f'{display[sid]} is idle with {len(file.backlog)} open and waits on no one: '
                        f'{display[sid]}, take them up unless they wait on an answer from the user.')
     return out
-
-
-def _holds_role(coordinator: Coordinator | None, record: Record) -> bool:
-    return coordinator is not None and holder_record(coordinator, (record,)) is not None
 
 
 def build_directory(root: Path, env: Mapping[str, str], now: datetime,
@@ -326,17 +349,17 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                 # Code's records alone this run (spec J21)
         return cache[_key(project)]
 
-    holders: dict[str, Coordinator | None] = {}
+    seats: dict[str, Seated | None] = {}
 
-    def holder_in(project: Path) -> Coordinator | None:
-        if _key(project) not in holders:
+    def seat_in(project: Path) -> Seated | None:
+        if _key(project) not in seats:
             try:
-                holders[_key(project)] = project_coordinator(project, foreign=_key(project) != own_key)
+                seats[_key(project)] = project_seat(project, foreign=_key(project) != own_key)
             except store.StoreError:
                 if _key(project) == own_key:
                     raise
-                holders[_key(project)] = None
-        return holders[_key(project)]
+                seats[_key(project)] = None
+        return seats[_key(project)]
 
     merged = merge_lookup(caller.root)
     merged_ids = dict(merged.ids)  # grows by each conversation continued from a merged one (review I1)
@@ -370,7 +393,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
             if file is not None:
                 attached.add(file.session_id)
         sessions[record.session_id] = (record, file)
-        if holder_in(project) is not None:
+        if seat_in(project) is not None:
             coordinated.add(record.session_id)
         transcript = find_transcript(root, record.session_id)
         name = read_title(transcript, record.session_id) if transcript else None
@@ -393,7 +416,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                         folder=project.name or str(project), kind=record.kind,
                         open=len(file.backlog) if file else 0,
                         waiting_on=file.waiting.on_name if file is not None and file.waiting else None,
-                        coordinator=_holds_role(holder_in(project), record), record=record,
+                        coordinator=holder_record_of(seat_in(project), (record,)) is not None, record=record,
                         empty=transcript is None and file is None and record.kind == 'interactive',
                         warmth=session_warmth(record, transcript, now), merged_into=merged_into))
     merged = dataclasses.replace(merged, ids=merged_ids)
@@ -405,7 +428,8 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     dormant: list[Dormant] = []
     old: list[Dormant] = []
     stale: list[Path] = []
-    own_holder = holder_in(caller.root)
+    own_seat = seat_in(caller.root)
+    own_record = own_seat.record if own_seat is not None else None  # its queue, whoever holds
     aliases = _aliases(sessions)
     # j161 [I2]: own open jobs keep a closed session in view; a running session's former id counts under it (:345)
     with_jobs = _with_open_jobs(caller.root, [sid for sid in files_in(caller.root) if sid not in sessions
@@ -428,7 +452,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
             with contextlib.suppress(OSError):
                 modified = datetime.fromtimestamp(transcript.stat().st_mtime, timezone.utc)
         holds = (bool(file.backlog) or file.waiting is not None or bool(file.asks)
-                 or bool(_queued_of(own_holder, file.session_id, file)) or file.session_id in with_jobs)
+                 or bool(_queued_of(own_record, file.session_id, file)) or file.session_id in with_jobs)
         updated = _parse_stamp(file.updated_at)
         recent = (modified is not None and modified >= cutoff) or (updated is not None and updated >= cutoff)
         name = read_title(transcript, file.session_id) if transcript else None
@@ -445,17 +469,18 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         (dormant if holds or recent else old).append(Dormant(
             name=name, last_active=modified.astimezone().strftime('%Y-%m-%d') if modified else 'unknown',
             short_id=file.session_id[:8], session_id=file.session_id, note=file.note, open=len(file.backlog),
-            coordinator=own_holder is not None and file.session_id == own_holder.holder, transcript_gone=gone))
+            coordinator=isinstance(own_record, Coordinator) and file.session_id == own_record.holder,
+            transcript_gone=gone))
     for kept in (dormant, old):
         kept.sort(key=lambda entry: (entry.name is None, (entry.name or '').casefold()))
     rows = [dataclasses.replace(row, note=MERGED_TAB.format(target=display.get(
         aliases.get(row.merged_into, row.merged_into), row.merged_into[:8]))) if row.merged_into else row
         for row in rows]
     roles = caller.root / FILES_DIR
-    for temp in (roles.glob('*.tmp') if roles.is_dir() else ()):
+    for temp in (roles.glob('*.json.????????.tmp') if roles.is_dir() else ()):
         with contextlib.suppress(OSError):
             if datetime.fromtimestamp(temp.stat().st_mtime, timezone.utc) < now - TEMP_MAX_AGE:
-                stale.append(temp)  # left by a write that stopped part way
+                stale.append(temp)  # left by a write_atomic that stopped part way
     waits = {sid: aliases[file.waiting.on_id] for sid, (_, file) in sessions.items()
              if file is not None and file.waiting is not None and file.waiting.on_id in aliases}
     bound = ag_rows(caller.root, env, now, files=files_in(caller.root))
@@ -463,9 +488,11 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     # Live by the board's rule (outside_stand_ins: busy, or seen within its stale time) and not ended since seen.
     outside = [row.session_id for row in [*bound, *pi_bound]
                if (row.busy or row.quiet is None) and not ended_since_seen(row.ended_at, row.seen_at)]
+    unlisted = unlisted_labels(caller.root)  # they own jobs, and stuck lines name them
+    display.update(unlisted)
     return Directory(root=caller.root, set_up=caller.set_up, running=rows, dormant=dormant,
                      unreadable=caller.unreadable, warnings=_warnings(sessions, display, coordinated, aliases, outside,
-                                                                    working),
+                                                                    working, unlisted),
                      stale=stale, waits=waits, display=display,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},
@@ -545,7 +572,7 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
     """The caller of a command that writes its own record: it must be a session, in a project that is set up.
     `unreadable` is the refusal when Claude Code's records cannot be read. `writes`: the command's reads and
     writes of its project are one transaction from here (a listing passes False: it never waits on a write)."""
-    if not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', '')):
+    if not SESSION_ID.fullmatch(own := env.get('CLAUDE_CODE_SESSION_ID', '')) or is_user_press(own):
         raise Refusal('This must run inside a Claude Code session: CLAUDE_CODE_SESSION_ID is missing or malformed.')
     try:
         caller = find_caller(root, env, need_records)
@@ -561,6 +588,10 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
     return caller
 
 
+class MergedTab(Refusal):
+    """refuse_merged_tab's own, for a caller that answers it another way."""
+
+
 def refuse_merged_tab(root: Path, caller: Caller) -> None:
     """Refusal when the caller is a merged source's tab: its writes would bring the source back (j219 R9). Reads
     only: catch-up --drop runs it before removing any tree."""
@@ -568,7 +599,7 @@ def refuse_merged_tab(root: Path, caller: Caller) -> None:
     mine, replaces = _mine(caller, load_session_files(caller.root)) if ids else (None, None)
     target = _merged_target(ids, caller.session_id, mine if replaces is not None else None)
     if target is not None:
-        raise Refusal(MERGED_TAB.format(target=merged_target_name(root, caller.root, target)))
+        raise MergedTab(MERGED_TAB.format(target=merged_target_name(root, caller.root, target)))
 
 
 MERGED_TAB = 'merged into {target}: close this tab'  # a merged source's running tab: its note, and its writes' refusal
@@ -586,6 +617,9 @@ def merged_target_name(root: Path, project: Path, target: str) -> str:
 
 
 TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessions.py ask --run "<command>".'
+
+LIST_UNREADABLE = 'The list of running programs could not be read and no code was typed at a terminal. ' + TERMINAL_ONLY
+CODE_ACTION = 'run this command (the list of running programs could not be read)'
 
 
 def _process_rows() -> list[Process] | None:
@@ -638,7 +672,7 @@ def _busy_at_defaults(args: argparse.Namespace) -> bool:
     """T3b-1: every option of busy's parser (a future one too) at its default; parser unreadable -> False."""
     try:
         import sessions_parser  # at call time: the parser imports most of the skill
-        busy = next(action.choices['busy'] for action in sessions_parser.build_parser()._actions
+        busy = next(action.choices['busy'] for action in sessions_parser.build_parser('busy')._actions
                     if isinstance(action, argparse._SubParsersAction))
     except Exception:
         return False
@@ -647,15 +681,10 @@ def _busy_at_defaults(args: argparse.Namespace) -> bool:
 
 
 def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
-                   pid: int | None = None) -> None:
-    """Refuses a command only the user's terminal may run: CLAUDE_CODE_SESSION_ID, set by a session (and the
-    coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); Pi's env
-    marks (`pi_env_marked`); Codex's (`codex_env`); (F2) a Claude Code, Pi or Codex process above this one
-    (`harness_markers`): a child can drop the variables, not its parents; an Antigravity caller by `antigravity_decision` on the same rows (refused
-    with OUTSIDE_VERBS, first). Linux Bash sandbox (j729 review I1): refused, its process list cut at the sandbox's
-    pid 1. List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose
-    parent has exited is cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or
-    PSModulePath cannot blind it."""
+                   pid: int | None = None, can_ask: bool = True) -> None:
+    """Refuses a command only the user's terminal may run: a session's variables (an empty CLAUDE_CODE_SESSION_ID
+    too), a harness process above this one (a child can drop variables, not its parents), the Linux Bash sandbox (its
+    process list is cut). List unreadable -> `_no_list_refusal`. Limit: a process whose parent exited is cut off."""
     rows = (processes or _process_rows)()
     markers: set[str] = set() if rows is None else harness_markers(os.getpid() if pid is None else pid, rows)
     if antigravity_decision(env, markers):
@@ -663,6 +692,20 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
     if ('CLAUDE_CODE_SESSION_ID' in env or pi_env_marked(env) or codex_env(env) or markers & {'claude', 'pi', 'codex'}
             or sessions_base.PID_NAMESPACE_NESTED()):
         raise Refusal(TERMINAL_ONLY)
+    if rows is None and (refused := _no_list_refusal(env, can_ask)) is not None:
+        raise Refusal(refused)
+
+
+def _no_list_refusal(env: Mapping[str, str], can_ask: bool) -> str | None:
+    """The parents read one by one decide; unreadable too -> a code typed back at the console, if `can_ask`, and never
+    in a Herdr pane, where a code proves nobody."""
+    import role_identity
+    walk = role_identity.read_walk()
+    if walk is not None:
+        return TERMINAL_ONLY if any(role_identity.marker(each) is not None for each in walk) else None
+    console = role_identity.open_console() if can_ask and not role_identity.in_herdr(env, walk) else None
+    typed = console is not None and role_identity.code_typed_back(console, CODE_ACTION)
+    return None if typed else LIST_UNREADABLE
 
 
 def _terminal_caller(root: Path, env: Mapping[str, str]) -> Path:
@@ -674,33 +717,6 @@ def _terminal_caller(root: Path, env: Mapping[str, str]) -> Path:
         raise Refusal(NOT_SET_UP)
     _claim(project)
     return project
-
-
-def _holder_name(root: Path, coordinator: Coordinator, records: Iterable[Record]) -> str:
-    """The coordinator's name as the listing shows it: its process's current conversation title, else the title
-    of the conversation that took the role, else the first eight characters of that id."""
-    record = holder_record(coordinator, records)
-    for session_id in ([record.session_id] if record is not None else []) + [coordinator.holder]:
-        transcript = find_transcript(root, session_id)
-        name = read_title(transcript, session_id) if transcript else None
-        if name:
-            return name
-    return coordinator.holder[:8]
-
-
-def _coordinator_line(root: Path, caller: Caller,
-                      state_of: Callable[[int, int | None], State] = process_state) -> str:
-    """One line naming the project's coordinator, or '' when it has none."""
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
-        return ''
-    name = _holder_name(root, coordinator, caller.records)
-    if not caller.records_read:
-        return f'The coordinator here is {name}. Whether it is running could not be checked.'
-    running = holder_running(coordinator, caller.records, state_of)
-    record = holder_record(coordinator, caller.records) if running else None
-    send_to = f' (send to uds:{record.pipe})' if record is not None and record.pipe else ''  # j642: a Done goes here
-    return f'The coordinator here is {name}{send_to}.' + ('' if running else ' It is not running.')
 
 
 def _coordinator_instructions() -> str:
@@ -752,8 +768,8 @@ def _identity(root: Path, env: Mapping[str, str], caller: Caller, now: datetime)
 
 
 def _owner_name(root: Path, directory: Directory, owner_id: str) -> str:
-    """A job's owner as the board names it; one the board does not list (closed, no record of its own) by its
-    conversation's title; else the id's start (plan review P10)."""
+    """A job's owner as the board names it, a role's shelf or a Codex chat by its label; one the board does
+    not list (closed, no record of its own) by its conversation's title; else the id's start (plan review P10)."""
     current = directory.aliases.get(owner_id, owner_id)
     if directory.display.get(current):
         return directory.display[current]

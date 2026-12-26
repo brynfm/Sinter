@@ -15,7 +15,8 @@ export type KindOf = (path: string) => 'file' | 'dir' | 'other' | undefined
 // which the caller consumes only once the whole call is allowed (judge runs several times per call).
 export type OwnerTyped = { keys: ReadonlySet<string>; used: Set<string> }
 // sharedHead (D3): the shared tree's HEAD for a folder (refs.ts SharedHead); absent = the ref rules off.
-export type JudgeExtra = { sharedHead?: (dir: string) => SharedHead; owner?: OwnerTyped }
+// sessions: how a chat starts the /sessions script on this machine; absent = not there.
+export type JudgeExtra = { sharedHead?: (dir: string) => SharedHead; owner?: OwnerTyped; sessions?: string }
 
 export const judge = (
   parsed: Parsed,
@@ -46,6 +47,9 @@ export const judge = (
       // D-F1: a folder the command hides is judged as the session's; path questions keep it unknown, so only literal
       // sweeps (`-A`, `.`, no paths, `--hard`) refuse there. j668: the reading before first, then its expansion readings.
       for (const git of gitReadings(cmd, parsed.home)) {
+        const gone = worktreeRemove(git, extra.sessions)
+        if (gone && !extra.owner?.keys.has(gitKey(git))) return gone
+        if (gone) extra.owner?.used.add(gitKey(git))
         const project = git.dir ?? parsed.fallbackDir
         if (project === null) continue
         // D3: refs are shared by every worktree, so the ref rules ask the shared tree, not the caller's worktree
@@ -173,6 +177,33 @@ export const gitDirs = (parsed: Parsed): string[] => {
   return dirs
 }
 
+// Whether one of the commands before a `cd` to `dir`, which is not there, may make that folder: then what follows runs
+// in it. Commands that make no folder of a name among their words:
+const MAKES_NONE = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location', 'popd', 'pop-location', 'echo',
+  'printf', 'write-host', 'write-output', 'ls', 'dir', 'test', '[', '[[', 'test-path', 'rm', 'rmdir', 'rd', 'del', 'remove-item',
+  'cat', 'head', 'tail', 'grep', 'rg', 'sed', 'wc', 'export', 'get-content', 'get-childitem', 'select-string'])
+const GIT_MAKES = new Set(['clone', 'init', 'submodule', 'worktree add'])
+// Folders of any name: `tar` and `7z` only when they unpack.
+const unpacks = (name: string, a: readonly string[]): boolean =>
+  name === 'unzip' || name === 'expand-archive' || (name === '7z' && /^[xe]$/i.test(a[1] ?? '')) ||
+  (name === 'tar' && (/^[a-z]*x/.test(a[1] ?? '') || a.some(word => /^(-[a-z]*x|--(extract|get)$)/.test(word))))
+const holdsName = (word: string, name: string): boolean => {
+  for (let at = word.indexOf(name); at >= 0; at = word.indexOf(name, at + 1))
+    if (!/[\p{L}\p{N}]/u.test((word[at - 1] ?? '') + (word[at + name.length] ?? ''))) return true
+  return false
+}
+export const mayMake = (before: readonly Command[], dir: string, home: string | undefined): boolean => {
+  const last = dir.slice(dir.lastIndexOf('/') + 1).toLowerCase()
+  return before.some(cmd => {
+    const name = cmdName(cmd.argv[0])
+    if (unpacks(name, cmd.argv)) return true
+    if (last === '' || MAKES_NONE.has(name) || !cmd.argv.slice(1).some(word => holdsName(word.toLowerCase(), last))) return false
+    if (name !== 'git') return true
+    const git = splitGit(cmd, home)
+    return git !== null && (GIT_MAKES.has(git.sub) || GIT_MAKES.has(`${git.sub} ${git.args[0]}`))
+  })
+}
+
 // D3: the directories of the call's ref commands (refs.ts REF_SUBS), each once: where the shared HEAD is read.
 export const refDirs = (parsed: Parsed): string[] => {
   const dirs: string[] = []
@@ -273,7 +304,10 @@ const NOT_FABLE_ID = /claude-(opus|sonnet|haiku)/
 // j116 M3, one rule in all four predicates (sessions_fable.py is_fable, sinter-notice.py is_fable, coordinator fable.ts
 // isFable): trimmed, lowercase, a trailing `[...]` dropped; then `fable`, `fable-...`, or holding `claude-fable`.
 export const isFable = (model: string): boolean => {
-  const m = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, '')
+  const name = model.trim().toLowerCase()
+  // by index: a pattern reads a long run of `[` once per `[`
+  const at = name.endsWith(']') ? name.indexOf('[', name.lastIndexOf(']', name.length - 2) + 1) : -1
+  const m = at < 0 ? name : name.slice(0, at)
   return m === 'fable' || m.startsWith('fable-') || m.includes('claude-fable')
 }
 
@@ -346,7 +380,8 @@ const headlessClaude = (cmd: Command, env: Map<string, string>): string | null =
 
 // ---- Git: global options before the subcommand, then the subcommand's own options.
 
-type Git = { dir: string | null; sub: string; args: string[]; configs: string[] } // configs: `-c` and `--config-env` values
+// configs: `-c` and `--config-env` values; namesFolder: `dir` may be a git folder, no base for a path
+type Git = { dir: string | null; sub: string; args: string[]; configs: string[]; namesFolder?: boolean }
 
 const GIT_FLAGS = new Set([
   '--no-pager', '-p', '--paginate', '-P', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs',
@@ -359,14 +394,17 @@ const splitGit = (cmd: Command, home?: string, skip?: (word: string) => boolean)
   const a = cmd.argv
   let dir = cmd.dir
   const configs: string[] = []
+  let namesFolder = false
   let i = 1
   while (i < a.length) {
     const x = a[i]
     const attached = /^--(git-dir|work-tree)=(.*)$/.exec(x)
     if (x === '-C' || x === '--git-dir' || x === '--work-tree') {
       dir = resolvePath(dir, a[i + 1] ?? '', home)
+      namesFolder ||= x !== '-C'
       i += 2
     } else if (attached) {
+      namesFolder = true
       dir = resolvePath(dir, attached[2], home)
       i++
     } else if (x === '-c' || x === '--config-env') {
@@ -381,11 +419,12 @@ const splitGit = (cmd: Command, home?: string, skip?: (word: string) => boolean)
     else break
   }
   if (i >= a.length || a[i].startsWith('-')) return null
-  return { dir, sub: a[i], args: a.slice(i + 1), configs }
+  return { dir, sub: a[i], args: a.slice(i + 1), configs, namesFolder }
 }
 
 // ---- G7 (final N4): a push that skips the hooks: `--no-verify` (or a prefix git takes for it, from `--no-ver`), or
-// `core.hooksPath` set by `-c` or `--config-env`. Pure: the caller reads each directory's CLAUDE.md (register.ts).
+// `core.hooksPath` set by `-c` or `--config-env`. Pure: the caller reads each directory's AGENTS.md and
+// CLAUDE.md (command.ts autonomousProject).
 
 const NO_VERIFY = '--no-verify'
 const HOOKS_PATH = /^core\.hookspath(=|$)/i
@@ -575,6 +614,29 @@ const g4 = (sub: string, args: string[]): string =>
   'To undo your own edit, read `git diff -- <path>` and reverse only your lines with the Edit tool. To make a ' +
   `build recompile a file, \`touch\` it. To unstage your own file, \`git restore --staged <path>\`. ${OWNER_TYPES}`
 
+// In any repository, a throwaway one too: what a junction or mount leads to lies outside it.
+const removedTree = (git: Git): string | null => {
+  if (git.sub !== 'worktree' || git.args.includes('-h') || git.args.includes('--help')) return null
+  const [verb, tree] = git.args.filter(word => !word.startsWith('-'))
+  return verb === 'remove' ? (tree ?? '') : null
+}
+const BARE_PATH = /^[\p{L}\p{N}_./:+-]+$/u
+const QUOTED_PATH = /^[\p{L}\p{N}_./:+\-' (),=@#&]+$/u // as it is inside double quotes, in every shell
+const worktreeRemove = (git: Git, sessions: string | undefined): string | null => {
+  const tree = removedTree(git)
+  if (tree === null) return null
+  const why = `${g4Head(git.sub, git.args)} can delete files outside the tree: git goes through a junction or a mount in it.`
+  if (sessions === undefined) return `${why} Look for one first and take it away, never what it leads to. ${OWNER_TYPES}`
+  const path = tree === '' || git.args.includes('--') || git.namesFolder ? '' : (resolvePath(git.dir, tree) ?? '')
+  const word = BARE_PATH.test(path) ? path : QUOTED_PATH.test(path) ? `"${path}"` : '<path>'
+  return (
+    `${why} Run \`${sessions} worktrees --remove ${word}\`: it takes the links away first and keeps a tree with ` +
+    `uncommitted changes. ${OWNER_TYPES}`
+  )
+}
+export const removesWorktree = (parsed: Parsed): boolean =>
+  parsed.commands.some(cmd => gitReadings(cmd, parsed.home).some(git => removedTree(git) !== null))
+
 // D2: a branch switch's coordinated route. The old-value form is allowed to sessions (refs.ts).
 const SWITCH_ROUTE =
   ` ${OWNER_SWITCH_LINE} Coordinated route: (1) the coordinator has every session in this tree commit or park; ` +
@@ -593,15 +655,21 @@ const plumbing = (git: Git, head: SharedHead, callerShared: boolean): string | n
   return why === null ? null : g4Plumbing(git.sub, git.args, why)
 }
 
-// j65: `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has
-// uncommitted edits, so no other session's work is lost. Any other flag (strategy, squash, autostash, abort) is G4.
-const mergeQuiet = new Set(['--ff-only', '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress',
+// `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has uncommitted
+// edits, and with `--no-overwrite-ignore` when an ignored file is in the way: without it that file goes without a word.
+// Any other flag (strategy, squash, autostash, abort) is G4.
+const mergeQuiet = new Set(['--ff-only', '--no-overwrite-ignore', '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress',
   '--no-progress'])
+const MERGE_ROUTE =
+  ' A fast-forward merge of one branch is allowed: `git merge --ff-only --no-overwrite-ignore <branch>`; without the ' +
+  'second option git replaces ignored files. Two cases git still does not refuse: a submodule that becomes a file, and a ' +
+  'file staged but never committed in a folder that becomes a file. For those land the branch with `sessions.py land`.'
 const merge = (args: string[]): string | null => {
   const refs = args.filter(x => !x.startsWith('-'))
   const flags = args.filter(x => x.startsWith('-'))
-  if (flags.includes('--ff-only') && flags.every(f => mergeQuiet.has(f)) && refs.length === 1) return null
-  return g4('merge', args) + ' A fast-forward merge of one branch is allowed: `git merge --ff-only <branch>`.'
+  const keepsFiles = flags.includes('--ff-only') && flags.includes('--no-overwrite-ignore')
+  if (keepsFiles && flags.every(f => mergeQuiet.has(f)) && refs.length === 1) return null
+  return g4('merge', args) + MERGE_ROUTE
 }
 
 const looksLikeRef = (x: string) => /[~^@]/.test(x) || /^[0-9a-f]{7,40}$/i.test(x) || !/[./\\]/.test(x)

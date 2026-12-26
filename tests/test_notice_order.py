@@ -13,7 +13,7 @@ def test_notice_dependencies_precede_importers_and_follow_them_on_rollback(tmp_p
     (kit / 'sinterlib').mkdir(parents=True)
     (live / prefix).mkdir(parents=True)
     pairs = [('adopt.py', 'apply.py'), ('levels.py', 'rule_assembly.py'), ('rule_assembly.py', 'config.py'),
-             ('harness.py', 'config.py')]
+             ('harness.py', 'config.py'), ('cache_place.py', 'config.py')]
     for dependency, importer in pairs:
         (kit / 'sinterlib' / dependency).write_bytes(b'# new dependency')
         (kit / 'sinterlib' / importer).write_bytes(b'# new importer')

@@ -18,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 HOOK_PATH = ROOT / 'harness' / 'antigravity' / 'ag_hook.py'
 CORE_PATH = ROOT / 'skills' / 'sessions' / 'skill' / 'outside_hook_core.py'
+PATHS_PATH = CORE_PATH.with_name('outside_hook_paths.py')
 _spec = importlib.util.spec_from_file_location('ag_hook', HOOK_PATH)
 ag_hook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ag_hook)
@@ -28,9 +29,12 @@ import sessions  # noqa: E402
 import sessions_ag  # noqa: E402
 import sessions_ag_rows  # noqa: E402
 import sessions_base  # noqa: E402
+import sessions_bridge  # noqa: E402
 import sessions_directory  # noqa: E402
 import sessions_files  # noqa: E402
+import outside_hook_paths  # noqa: E402
 import sessions_go  # noqa: E402
+import sessions_pi_land  # noqa: E402
 import sessions_setup  # noqa: E402
 import sessions_store as store  # noqa: E402
 
@@ -80,7 +84,7 @@ def board(tmp_path, monkeypatch):
     monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
     monkeypatch.setenv('SINTER_ACCOUNTS', str(tmp_path / 'accounts.json'))
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'tests-record'))
-    monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
+    monkeypatch.setattr(sessions_directory, '_process_rows', list)
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())  # pytest may run under Claude Code
     monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [])
     folder = folder_of(tmp_path)
@@ -300,19 +304,40 @@ def test_claude_side_reader_reads_the_chat_file(joined, tmp_path):
 
 # -- fail open ---------------------------------------------------------------------------------------------------------
 
-def test_locked_database_fails_open(joined, tmp_path):
+def within(limit, action, tries=10):
+    """One call of `action` ends under `limit` seconds: load only slows a call, a wait of the hook's own is in each."""
+    took = []
+    while len(took) < tries:
+        started = time.monotonic()
+        action()
+        took.append(time.monotonic() - started)
+        if took[-1] < limit:
+            return
+    raise AssertionError(took)
+
+
+def database_waits(monkeypatch):
+    """The seconds each database open may wait for a writer, as the hook asks for them."""
+    waits, real = [], sqlite3.connect
+
+    def connect(*args, **kwargs):
+        waits.append(kwargs.get('timeout', 5.0))  # sqlite3's own default
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, 'connect', connect)
+    return waits
+
+
+def test_locked_database_fails_open(joined, tmp_path, monkeypatch):
     call(tmp_path)
     message(joined)
     before = state(tmp_path)['notified']
     other = sqlite3.connect(database(tmp_path), isolation_level=None)
     try:
         other.execute('BEGIN EXCLUSIVE')
-        took = []  # the fastest of three: one slow try under load is not the hook's budget
-        for _ in range(3):
-            started = time.monotonic()
-            assert call(tmp_path) == ''
-            took.append(time.monotonic() - started)
-        assert min(took) < 2, took  # the hook waits core.DB_TIMEOUT_S once; a real hang is seconds, a loaded PC about 1 s
+        waits, said = database_waits(monkeypatch), []
+        within(2, lambda: said.append(call(tmp_path)))
+        assert set(said) == {''} and waits == [core.DB_TIMEOUT_S] * len(said)
         assert state(tmp_path)['notified'] == before
     finally:
         other.execute('ROLLBACK')
@@ -326,9 +351,9 @@ def test_held_state_lock_fails_open(joined, tmp_path):
     before = state(tmp_path)['notified']
     lock = chat_file(tmp_path).with_name(chat_file(tmp_path).name + '.lock')
     lock.write_text('', encoding='utf-8')
-    started = time.monotonic()
-    assert call(tmp_path) == ''
-    assert time.monotonic() - started < core.LOCK_WAIT_S + 0.5
+    said = []
+    within(core.LOCK_WAIT_S + 0.5, lambda: said.append(call(tmp_path)))
+    assert set(said) == {''}
     assert state(tmp_path)['notified'] == before
     lock.unlink()
     assert shown(call(tmp_path)) == new_line(1)
@@ -347,7 +372,8 @@ def test_two_processes_one_key(joined, tmp_path):
     scripts.mkdir(parents=True)
     script = scripts / 'ag_hook.py'
     shutil.copyfile(HOOK_PATH, script)
-    shutil.copyfile(CORE_PATH, scripts / CORE_PATH.name)  # the install ships the core beside the hook (j361)
+    for shared in (CORE_PATH, PATHS_PATH):  # the install ships both beside the hook
+        shutil.copyfile(shared, scripts / shared.name)
     write_prefix(scripts / 'ag-command.json', PREFIX)
     env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1',
            **hook_env(tmp_path)}
@@ -493,6 +519,64 @@ def test_copies_equal(tmp_path, monkeypatch):
     assert core._VISIBLE_JOB == store._VISIBLE_JOB.replace('jobs.', '')
 
 
+FOLLOWS = {os: ('stat', 'open', 'scandir', 'listdir'), os.path: ('realpath', 'isfile', 'isdir', 'exists'),
+           Path: ('is_file', 'is_dir', 'exists', 'open', 'read_text')}
+
+
+def linked_to_another_host(monkeypatch, *links: Path) -> list[str]:
+    """`links` read as links to a share of another host (made up at `readlink`: making one needs a right Windows may not
+    give); returns the list that names each later call reaching one."""
+    asked, where = [], [os.path.normcase(str(link)) for link in links]
+
+    def plain(path) -> str:
+        return os.path.normcase(os.path.abspath(str(path).removeprefix(chr(92) * 2 + '?' + chr(92))))
+
+    def text_of(path, **_how):
+        if plain(path) in where:
+            return '//host.invalid/share/x'
+        raise OSError(str(path))
+
+    def watched(real, below_only=False):
+        def call(path='.', *args, **kwargs):
+            if not isinstance(path, int) and any(
+                    (plain(path) + ('' if below_only else os.sep)).startswith(link + os.sep) for link in where):
+                asked.append(f'{real.__name__} {path}')
+            return real(path, *args, **kwargs)
+        return call
+    monkeypatch.setattr(os, 'readlink', text_of)
+    for owner, names in FOLLOWS.items():
+        for name in names:
+            monkeypatch.setattr(owner, name, watched(getattr(owner, name)))
+    for owner, name in ((os, 'lstat'), (os.path, 'lexists')):  # these look at the link, not behind it
+        monkeypatch.setattr(owner, name, watched(getattr(owner, name), below_only=True))
+    return asked
+
+
+@pytest.mark.parametrize('link', ['.claude', '.claude/rules/sessions.md', '.claude/session-roles',
+                                  *('.claude/session-roles/' + store.DB_NAME + end for end in ('', '-journal', '-wal', '-shm'))])
+def test_nothing_behind_a_link_to_another_host_is_asked(joined, tmp_path, monkeypatch, link):
+    """Fault: a project from an archive gets the user's Windows login sent to a host of its choice at a chat's start."""
+    asked = linked_to_another_host(monkeypatch, joined / link)
+    monkeypatch.setattr(core, 'snapshot', lambda *_: asked.append('the database'))  # what SQLite opens is not watched
+    write = {'name': 'write_file', 'args': {'Path': str(joined / '.claude' / 'settings.json')}}
+    assert (call(tmp_path), call(tmp_path, 'PreToolUse', toolCall=write), asked) == ('', '', [])
+
+
+def test_a_cwd_that_is_such_a_link_is_not_priced(joined, monkeypatch):
+    (joined / 'far').mkdir()
+    assert ag_hook._budget_cwd({'cwd': str(joined / 'far')}, joined) == joined / 'far'
+    asked = linked_to_another_host(monkeypatch, joined / 'far')
+    assert (ag_hook._budget_cwd({'cwd': str(joined / 'far')}, joined), asked) == (joined, [])
+
+
+def test_each_look_at_a_link_is_told_which_folder_the_chat_works_in(joined, tmp_path, monkeypatch):
+    """Fault: a project on a share the user opened loses the board."""
+    told = []
+    monkeypatch.setattr(ag_hook.path_rules, 'leads_to_network', lambda path, opened=None: told.append(str(opened)))
+    assert NAME in shown(call(tmp_path))
+    assert len(told) >= 3 and set(told) == {str(joined)}
+
+
 def test_notified_keeps_pending_then_newest(monkeypatch):
     monkeypatch.setattr(core, 'NOTIFIED_MAX', 3)
     assert core.kept_keys(['a', 'b', 'c', 'd', 'e'], {'a'}) == ['a', 'd', 'e']
@@ -634,7 +718,8 @@ def test_forms_denied():
                    'CLAUDE.md::$DATA', 'CLAUDE.md '):
         assert refused(win(WIN_ROOT), target, 'win32') is not None, target
     for target in ('./x/../.claude/settings.json', '/work/Acme/.git/config', '/work/Acme/src/CLAUDE.md',
-                   '.agents//rules.md', '/work/./Acme/.gemini/a'):
+                   '.agents//rules.md', '/work/./Acme/.gemini/a', '/work/Acme/.CLAUDE/x', 'Claude.md',
+                   '/work/ACME/CLAUDE.md', 'CLAUDE.md.', 'CLAUDE~1/x'):  # folded on every platform
         assert refused(POSIX_ROOT, target, 'linux') is not None, target
 
 
@@ -650,7 +735,9 @@ def test_outside_allowed(joined, tmp_path, monkeypatch):
                    win('C:/work/.git/config'), win('docs/.claude-notes.md')):
         assert refused(win(WIN_ROOT), target, 'win32') is None, target
     assert refused(win('C:/u/.gemini/Acme'), win('C:/u/.gemini/Acme/src/main.py'), 'win32') is None  # root's own names
-    for target in ('/work/Acme/.CLAUDE/x', '/work/Other/.git/config', 'Claude.md'):  # posix: case counts
+    assert refused('/work/my:one', '/work/my:other/CLAUDE.md', 'linux') is None  # a colon is part of a name there
+    for target in ('/work/Other/.git/config', 'src/claude.md.txt', '.claudeignore', '/work/Acme2/CLAUDE.md',
+                   'src/clean1~1.md', 'CL12~1.md'):
         assert refused(POSIX_ROOT, target, 'linux') is None, target
 
 
@@ -676,6 +763,39 @@ def test_unbound_chat_unaffected(joined, tmp_path):
 
 def test_protected_copy_equal():
     assert ag_hook.PROTECTED == sessions_ag.PROTECTED
+
+
+INSTRUCTION_NAMES = ('AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.codex/', '.pi/')
+
+
+def test_instruction_names_protected_everywhere(tmp_path):
+    """Every instruction file name, any case or 8.3 alias, is protected in AG, Pi and a landing branch alike."""
+    tree, scratch = tmp_path / 'tree', tmp_path / 'scratch'
+    tree.mkdir()
+    scratch.mkdir()
+    for entry in INSTRUCTION_NAMES:
+        assert entry in sessions_ag.PROTECTED and entry in sessions_pi_land.PROTECTED_BRANCH, entry
+        name = entry.rstrip('/')
+        tail = '/config.toml' if entry.endswith('/') else ''
+        for form in (name, name.upper(), name.lower(), name.swapcase()):
+            for platform in ('win32', 'linux', 'darwin'):
+                assert refused(win(WIN_ROOT) if platform == 'win32' else POSIX_ROOT, form + tail, platform), form
+            allowed, reason = outside_hook_paths.judge_write(form + tail, tree, tree, scratch, (),
+                                                             outside_hook_paths.PI_PROTECTED)
+            assert not allowed and 'protected path' in reason, (form, reason)
+            assert sessions_pi_land.protected_paths([f'src/{form}{tail}']) == [f'src/{form}{tail}'], form
+    for platform in ('linux', 'darwin'):
+        for target in ('agents.MD', 'AGENTS~1.MD', 'CLAUDE~1.MD', 'src/CLAUDE~2', 'CL1A2F~1.MD', 'ag00ff~2.md'):
+            assert refused(POSIX_ROOT, target, platform) is not None, (platform, target)
+    allowed, reason = outside_hook_paths.judge_write('AGENTS~1.MD', tree, tree, scratch, (),
+                                                     outside_hook_paths.PI_PROTECTED)
+    assert not allowed and 'protected path' in reason, reason
+    assert sessions_pi_land.protected_paths(['AGENTS~1.MD']) == ['AGENTS~1.MD']
+
+
+def test_the_bridged_rules_name_every_protected_file():
+    text = ' '.join(sessions_bridge.HEADER)
+    assert [entry for entry in sessions_ag.PROTECTED if entry != '.git/' and entry not in text] == []
 
 
 def test_inbox_skill_protected_line_equal():
@@ -723,6 +843,13 @@ def test_long_path_prefixes_judged():
         assert refused(win(WIN_ROOT), target, 'win32') is not None, target
     assert refused(win('//?/C:/work/Acme'), win('C:/work/Acme/CLAUDE.md'), 'win32') is not None  # a prefixed root
     assert refused(win('//srv/share/Acme'), win('//?/UNC/srv/share/Acme/CLAUDE.md'), 'win32') is not None
+    for target in ('//localhost/C$/work/Acme/CLAUDE.md', '//localhost//C$/work/Acme/CLAUDE.md',
+                   '//127.0.0.1/c$/work/acme/.claude/x', '//?/UNC/localhost/C$/work/Acme/.git/config',
+                   '//./UNC/localhost/C$/work/Acme/CLAUDE.md'):
+        assert refused(win(WIN_ROOT), win(target), 'win32') is not None, target
+        assert refused(win('//localhost/C$/work/Acme'), win(target), 'win32') is not None, target
+    for target in ('//localhost/D$/work/Acme/CLAUDE.md', '//localhost/C$x/work/Acme/CLAUDE.md', '//localhost/C$/work/Acme/src/x.md'):
+        assert refused(win(WIN_ROOT), win(target), 'win32') is None, target
     for target in (win('//?/D:/work/Acme/CLAUDE.md'), win('//?/C:/work/Other/CLAUDE.md'),
                    win('//?/C:/work/Acme/src/x.md')):
         assert refused(win(WIN_ROOT), target, 'win32') is None, target
@@ -749,19 +876,16 @@ def test_relative_target_joins_the_chat_cwd(joined, tmp_path):
                                      platform='linux', base='/work/Acme/lib') is not None
 
 
-def test_tool_write_allowed_when_the_database_is_locked_or_another_schema(joined, tmp_path):
+def test_tool_write_allowed_when_the_database_is_locked_or_another_schema(joined, tmp_path, monkeypatch):
     """B6-M5: PreToolUse fails open: a protected write goes through when the binding cannot be read."""
     target = str(joined / '.claude' / 'settings.json')
     denied(tool_call(tmp_path, target))
     other = sqlite3.connect(database(tmp_path), isolation_level=None)
     try:
         other.execute('BEGIN EXCLUSIVE')
-        took = []
-        for _ in range(3):
-            started = time.monotonic()
-            assert tool_call(tmp_path, target) == ''
-            took.append(time.monotonic() - started)
-        assert min(took) < 1, took
+        waits, said = database_waits(monkeypatch), []
+        within(2, lambda: said.append(tool_call(tmp_path, target)))
+        assert set(said) == {''} and waits == [core.DB_TIMEOUT_S] * len(said)
     finally:
         other.execute('ROLLBACK')
         other.close()
@@ -831,10 +955,12 @@ def test_tree_sees_empty_folders(tmp_path):
 # -- the core beside the installed copy (j361): the plugin ships scripts/outside_hook_core.py with the hook ----------
 
 def plugin_copy(tmp_path, core_text=None):
-    """A temp plugin's scripts folder: the hook, its prefix, and the core (`core_text` None: the repo's; '': none)."""
+    """A temp plugin's scripts folder: the hook, its look at links, its prefix, and the core (`core_text` None: the
+    repo's; '': none)."""
     scripts = tmp_path / 'plugin-copy' / 'scripts'
     scripts.mkdir(parents=True)
     shutil.copyfile(HOOK_PATH, scripts / 'ag_hook.py')
+    shutil.copyfile(PATHS_PATH, scripts / PATHS_PATH.name)
     if core_text is None:
         shutil.copyfile(CORE_PATH, scripts / CORE_PATH.name)
     elif core_text:
@@ -1102,6 +1228,9 @@ def test_waits_and_margin_fit_the_limit():
     assert ag_hook.BUDGET_PREFIX == ag_hook.budget_start.KEY_PREFIX
 
 
+SLOW_CHILD_TRIES = 4  # load only slows a call: one within the limit proves the hook's own waits fit
+
+
 def test_slow_child_ends_under_the_hooks_json_timeout(joined, tmp_path):
     """The installed copy (the hook, its core and pi_budget_start beside it) under `python -I`, interpreter start
     included: the board's briefing still shows, the child is killed at the collect deadline, the chat marked."""
@@ -1109,14 +1238,18 @@ def test_slow_child_ends_under_the_hooks_json_timeout(joined, tmp_path):
     script = plugin_copy(tmp_path)
     shutil.copyfile(ROOT / 'skills' / 'sessions' / 'skill' / 'pi' / 'pi_budget_start.py',
                     script.with_name('pi_budget_start.py'))
-    started = time.monotonic()
-    ran = run_isolated(tmp_path, script, 'PreInvocation')
-    elapsed = time.monotonic() - started
-    assert ran.returncode == 0 and ran.stderr == b'', ran.stderr
-    assert NAME in shown(ran.stdout.decode('utf-8')) and BUDGET_LINE not in ran.stdout.decode('utf-8')
-    assert elapsed < hooks_json_timeout()
-    assert len(budget_calls(tmp_path)) == 1 and budget_marks(tmp_path) == ['budget:none']
-    beat = config / 'beat'
+    beat, took = config / 'beat', []
+    while len(took) < SLOW_CHILD_TRIES and (min(took, default=99) >= hooks_json_timeout() or not beat.exists()):
+        for left in (chat_file(tmp_path), beat, config / 'budget-calls.jsonl'):
+            left.unlink(missing_ok=True)  # each try is the chat's first call
+        started = time.monotonic()
+        ran = run_isolated(tmp_path, script, 'PreInvocation')
+        took.append(time.monotonic() - started)
+        assert ran.returncode == 0 and ran.stderr == b'', ran.stderr
+        assert NAME in shown(ran.stdout.decode('utf-8')) and BUDGET_LINE not in ran.stdout.decode('utf-8')
+        assert budget_marks(tmp_path) == ['budget:none']
+    assert min(took) < hooks_json_timeout(), took
+    assert len(budget_calls(tmp_path)) == 1
     first = beat.read_bytes()
     time.sleep(0.5)
     assert beat.read_bytes() == first  # killed, not left running

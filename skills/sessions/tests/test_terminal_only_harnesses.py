@@ -7,7 +7,8 @@ import sys
 import pytest
 
 from sessions_base import Refusal
-from sessions_directory import TERMINAL_ONLY, _terminal_only
+import role_identity
+from sessions_directory import LIST_UNREADABLE, TERMINAL_ONLY, _terminal_only
 from sessions_pi_caller import pi_env_marked
 from sessions_strays import Process, codex_above, harness_markers
 
@@ -65,6 +66,7 @@ def test_env_keys_exact_case_off_windows(monkeypatch):
 def test_refuses_codex_ancestor():
     refused({}, chain('codex.exe'))
     refused({}, chain('codex'))
+    refused({}, chain('codex-command-runner.exe'))  # the app's helper
     npm = 'node.exe C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js'
     refused({}, chain('node.exe', npm))
     refused({}, chain('node', 'node /usr/lib/node_modules/@openai/codex/bin/codex.js exec'))
@@ -98,4 +100,50 @@ def test_pi_agent_dir_alone_passes():
 
 def test_plain_terminal_passes():
     _terminal_only({'PATH': 'C:/Windows'}, processes=lambda: PLAIN, pid=OWN)
-    _terminal_only({}, processes=lambda: None, pid=OWN)  # list unreadable: the env alone
+
+
+class Typing:
+    """A console whose user types back the code the prompt shows, or `answer`."""
+    def __init__(self, answer: str | None = None) -> None:
+        self.answer = answer
+        self.asked = 0
+
+    def ask(self, prompt: str, seconds: int) -> str | None:
+        self.asked += 1
+        return self.answer or prompt.split('Type ')[1].split(' ')[0]
+
+
+@pytest.mark.parametrize('console, passes', [(Typing(), True), (Typing('WRONG'), False), (None, False)])
+def test_an_unreadable_list_asks_the_user_for_a_code(monkeypatch, console, passes):
+    """A chat that dropped its variables passed as the user wherever the list could not be read."""
+    monkeypatch.setattr(role_identity, 'read_walk', lambda: None)
+    monkeypatch.setattr(role_identity, 'open_console', lambda: console)
+    if passes:
+        _terminal_only({}, processes=lambda: None, pid=OWN)
+    else:
+        with pytest.raises(Refusal) as caught:
+            _terminal_only({}, processes=lambda: None, pid=OWN)
+        assert str(caught.value) == LIST_UNREADABLE
+    if console is not None:
+        assert console.asked == 1
+        with pytest.raises(Refusal) as caught:
+            _terminal_only({role_identity.HERDR_ENV: '1'}, processes=lambda: None, pid=OWN)
+        assert str(caught.value) == LIST_UNREADABLE and console.asked == 1  # j959: no code is asked in a Herdr pane
+        with pytest.raises(Refusal):
+            _terminal_only({'CLAUDE_CODE_SESSION_ID': ''}, processes=lambda: None, pid=OWN)
+        with pytest.raises(Refusal):
+            _terminal_only({}, processes=lambda: None, pid=OWN, can_ask=False)
+        assert console.asked == 1  # a chat is refused, never asked; nor is a caller that asks its own code
+
+
+def test_an_unreadable_list_leaves_it_to_the_parents_read_one_by_one(monkeypatch):
+    """No code asked (conftest: opening a console fails the test) while the parents can still be read."""
+    def above(name: str) -> None:
+        monkeypatch.setattr(role_identity, 'read_walk', lambda: [role_identity.Proc(7, 1, name, 100, '')])
+        _terminal_only({}, processes=lambda: None, pid=OWN)
+
+    above('pwsh.exe')
+    for name in ('claude.exe', 'codex-command-runner.exe', 'agy.exe'):
+        with pytest.raises(Refusal) as caught:
+            above(name)
+        assert str(caught.value) == TERMINAL_ONLY

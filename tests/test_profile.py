@@ -6,42 +6,51 @@ from datetime import datetime
 import pytest
 
 from helpers import ROOT, World
-from sinterlib import config
+from sinterlib import config, on_demand
 
 NOW = datetime(2026, 11, 12, 9, 30, 0)
 MOVED = ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran and '
          'read (tests, build, gates); anything else is reported as unverified. Never ask the user to review code. A '
          'spec or plan: after its independent review, ask the user to review it (plain-words summary, file linked); '
-         'in a project switched to autonomous mode its lead approves instead.')
+         'in a project switched to autonomous mode its lead approves instead; '
+         'where the user allowed it beforehand, while they are away, the coordinator (`ask --decision`).')
 READS_CODE = ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as "
               "unverified. At a job's close, point them at the diff and the review file. A spec or plan: after its "
               "independent review, ask them to review it; in a project switched to autonomous mode its lead approves "
-              "instead.")
+              "instead; where the user allowed it beforehand, while they are away, the coordinator (`ask --decision`).")
 
 
 def flat(data: bytes) -> str:
     return ' '.join(data.decode('utf-8').split())
 
 
+FULL_TEXT = f'{on_demand.SOURCE}/agents.md'
+SHORT_RULE = '# Short\n\nRead `{rules}/agents.md`.\n'
 AGENTS_STUB = '# Agents\n\nA.\n\n`full` tier F.\n\n| f |\n\n`standard` tier S.\n\n| s |\n\nB.\n'  # j394: both tier markers
 
 
 def rendered(tmp_path, profile=None, rules=('profile', 'agents')) -> str:
     world = World(tmp_path)
-    world.sinter_file('rules/agents.md', AGENTS_STUB)
+    world.sinter_file('rules/agents.md', SHORT_RULE)
+    world.sinter_file(FULL_TEXT, AGENTS_STUB)
     machine = {'root': '{home}/dev', 'rules': list(rules)}
     if profile is not None:
         machine['profile'] = profile
     world.machine(machine)
-    return flat(config.assemble_rules(config.load(world.sinter, world.env, 'home')))
+    return flat(everything(config.load(world.sinter, world.env, 'home')))
+
+
+def everything(context) -> bytes:
+    """CLAUDE.md, then the full texts it names."""
+    return config.assemble_rules(context) + b''.join(b'\n' + want.data for want in on_demand.files(context).values())
 
 
 def test_a_profile_that_reviews_no_code_says_the_moved_sentences(tmp_path):
     text = rendered(tmp_path, {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'Rust']})
     assert text.startswith('# Profile ') and MOVED in text and 'reads code' not in text
-    assert 'Plan tier: full: use that row set in the agents rule.' in text
+    assert 'Plan tier: full: use that row set.' in text
     assert 'Languages the user knows: Python, Rust. No other language from thin air.' in text
-    assert text.endswith('# Agents A. `full` tier F. | f | B.')
+    assert text.endswith('# Agents Plan tier: full: use that row set. A. `full` tier F. | f | B.')
 
 
 def test_a_profile_that_reviews_code_points_at_the_diff(tmp_path):
@@ -52,10 +61,11 @@ def test_a_profile_that_reviews_code_points_at_the_diff(tmp_path):
 
 def test_no_profile_renders_the_generic_one(tmp_path):
     text = rendered(tmp_path)
-    assert 'Plan tier: standard: use that row set in the agents rule.' in text
-    assert ('Unknown whether the user reviews code: treat them as not reviewing it (Done = proven by checks Claude ran '
-            'and read; anything else is reported as unverified; never ask them to review code; a spec or plan goes to '
-            'them after its independent review, except in autonomous mode) until they say they do.') in text
+    assert 'Plan tier: standard: use that row set.' in text
+    assert ('Unknown whether the user reviews code: until they say so, assume not (Done = proven by checks Claude ran '
+            'and read; anything else: unverified; never ask them to review code; a spec or plan goes to '
+            'them after its independent review, except in autonomous mode or, allowed beforehand, while they are '
+            'away (`ask --decision`)).') in text
     assert 'Ask them' not in text
     assert 'Languages: those the project already uses; ask before a new one.' in text
     assert 'does not write or review code' not in text and 'The user reads code' not in text
@@ -118,22 +128,23 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     # j104: that profile now lives in a machine's own local list, so build it here: the repo's own gitignored local
     # list differs per machine (CI has none).
     world = World(tmp_path)
-    world.sinter_file('rules/agents.md', (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
+    world.sinter_file('rules/agents.md', SHORT_RULE)
+    world.sinter_file(FULL_TEXT, (ROOT / FULL_TEXT).read_text(encoding='utf-8'))
     old_profile = {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'TypeScript', 'C++', 'Rust']}
     world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'], 'profile': old_profile})
-    data = config.assemble_rules(config.load(world.sinter, world.env, 'home'))
+    data = everything(config.load(world.sinter, world.env, 'home'))
     text = flat(data)
     assert MOVED in text and 'Plan tier: full' in text
     assert 'Languages the user knows: Python, TypeScript, C++, Rust. No other language from thin air.' in text
-    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
+    agents = (ROOT / FULL_TEXT).read_text(encoding='utf-8')
     full = agents[agents.index('`full` tier'):agents.index('`standard` tier')]
     for line in ('Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel\'s effort control) at high '
                  'effort.',
                  '| Review of a spec or plan (brainstorming, writing-plans) | `opus` | `high` |',
-                 '| Final whole-branch review | `opus` | risky work (areas: Review rounds): `xhigh`; else `high` |'):
+                 '| Final whole-branch review, risky work included | `opus` | `high` |'):
         assert line in ' '.join(full.split()), line
     assert full.replace('\r\n', '\n') in data.decode('utf-8')
-    # Owner 2026-12-16: a final review at extra-high only for these areas, in text every tier keeps
+    # the areas a task gets its own review for, in text every tier keeps
     rounds = ' '.join(agents[agents.index('Review rounds:'):].split())
     assert 'risky task (history, data, deployments, security, concurrency and timing)' in rounds
 
@@ -141,35 +152,36 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
 def tiered(tmp_path, tier=None, agents=None) -> str:
     # j394: the agents rule (default: the shipped one) assembled for a machine of `tier` (None: a profile without one)
     world = World(tmp_path)
-    world.sinter_file('rules/agents.md', agents or (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
+    world.sinter_file('rules/agents.md', SHORT_RULE)
+    world.sinter_file(FULL_TEXT, agents or (ROOT / FULL_TEXT).read_text(encoding='utf-8'))
     world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'],
                    'profile': {'tier': tier} if tier else {'reviews_code': False}})
-    return config.assemble_rules(config.load(world.sinter, world.env, 'home')).decode('utf-8')
+    return everything(config.load(world.sinter, world.env, 'home')).decode('utf-8')
 
 
 FULL_HEADER, STANDARD_HEADER = '`full` tier (Max 20x', '`standard` tier ('
 EXTENDED_HEADER = '`extended` tier (several'
-FULL_ROW, STANDARD_ROW = '| Final whole-branch review |', '| Review of a spec or plan | `opus`'
+FULL_ROW, STANDARD_ROW = '| Final whole-branch review, risky', '| Review of a spec or plan | `opus`'
 
 
 def test_a_full_tier_machine_gets_only_the_full_row_set(tmp_path):
     text = tiered(tmp_path, 'full')
     assert FULL_HEADER in text and FULL_ROW in text and 'Autonomous project: the table' in text
     assert STANDARD_HEADER not in text and STANDARD_ROW not in text and EXTENDED_HEADER not in text
-    assert 'Effort by task; pass it on every agent' in text and '`standard` tier: `high`' in text  # shared text stays
+    assert 'pass it on every agent, never inherit' in text and '`sonnet` never above `high`' in text  # shared text stays
 
 
 def test_a_standard_tier_machine_gets_only_the_standard_row_set(tmp_path):
     text = tiered(tmp_path, 'standard')
     assert STANDARD_HEADER in text and STANDARD_ROW in text
     assert FULL_HEADER not in text and FULL_ROW not in text and 'Autonomous project: the table' not in text
-    assert text.index('One row set, by the profile rule') < text.index(STANDARD_HEADER) < text.index('Effort by task')
+    assert text.index('One row set, by the plan tier') < text.index(STANDARD_HEADER) < text.index('Effort by task')
 
 
 def test_a_machine_without_a_tier_keeps_both_row_sets(tmp_path):
     text = tiered(tmp_path)
     assert FULL_HEADER in text and STANDARD_HEADER in text
-    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8').replace('\r\n', '\n')
+    agents = (ROOT / FULL_TEXT).read_text(encoding='utf-8').replace('\r\n', '\n').partition('\n')[2]
     extended, full = agents.index(EXTENDED_HEADER), agents.index(FULL_HEADER)
     assert agents[:extended] + agents[full:] in text and EXTENDED_HEADER not in text
 
@@ -206,8 +218,8 @@ def test_each_tier_text_names_no_row_of_the_cut_table(tmp_path):
 
 
 def test_the_agents_rule_points_at_the_pi_workers_file():
-    # j394 review M4: the moved Pi workers text stays reachable from the always-loaded rule and the skill
-    assert 'pi-workers.md' in (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
+    # j394 review M4: the moved Pi workers text stays reachable from the agents text and the skill
+    assert 'pi-workers.md' in (ROOT / FULL_TEXT).read_text(encoding='utf-8')
     assert (ROOT / 'skills' / 'sessions' / 'skill' / 'pi-workers.md').is_file()
     assert '${CLAUDE_SKILL_DIR}/pi-workers.md' in (ROOT / 'skills' / 'sessions' / 'skill' / 'SKILL.md').read_text(
         encoding='utf-8')

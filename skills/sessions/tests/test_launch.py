@@ -23,7 +23,11 @@ PROGRAM = Path('C:/Tools/claude.exe')
 
 
 def opened_session(root, sid=SID_B, name='scout', model='opus', folder=None, stamp=STAMP):
-    with sessions._writing(folder or project(root)) as conn:
+    folder = folder or project(root)
+    brief = launching.brief_copy(folder, sid)  # a first run starts only with its brief on disk
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text('Look at the harbour.', encoding='utf-8')
+    with sessions._writing(folder) as conn:
         return opened.record_opening(conn, sid, name, None, 'console', model, stamp, ())
 
 
@@ -50,7 +54,7 @@ def prompt_for(folder, sid=SID_B):
     return f'Read {(folder / sessions.FILES_DIR / "opened" / f"{sid}.md").as_posix()} and follow it.'
 
 
-def test_first_launch_runs_the_first_run_argv(tmp_path):
+def test_first_launch_runs_the_first_run_argv(tmp_path, capsys):
     opened_session(tmp_path)
     code, runs, asked = launch(tmp_path)
     (argv, cwd, env), = runs
@@ -58,6 +62,8 @@ def test_first_launch_runs_the_first_run_argv(tmp_path):
                     prompt_for(project(tmp_path))]
     assert code == 7 and cwd == project(tmp_path) and asked == [SID_B]
     assert 'CLAUDECODE' not in env and 'CLAUDE_PID' not in env and env['CLAUDE_CONFIG_DIR'] == str(tmp_path)
+    launching.brief_copy(project(tmp_path), SID_B).unlink()
+    assert launch(tmp_path)[:2] == (1, []) and 'the brief of scout is not there' in capsys.readouterr().out
 
 
 def test_first_prompt_keeps_a_path_with_spaces(tmp_path):

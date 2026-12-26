@@ -1,6 +1,6 @@
 exit 0
 You joined this project's board as antigravity:orchestrator.
-Protected: never change .claude/, CLAUDE.md, .agents/, .git/, .gemini/ (each a whole path part, at any depth). File-write tools are refused there;
+Protected: never change .claude/, AGENTS.md, AGENTS.override.md, CLAUDE.md, CLAUDE.local.md, .agents/, .codex/, .git/, .gemini/, .pi/ (each a whole path part, at any depth). File-write tools are refused there;
 run_command writes cannot be checked, so never write those paths from a command either; a subagent's writes are not
 checked either: never have one write those paths.
 Run board commands in this main chat only, never from a subagent.

@@ -1,6 +1,7 @@
 """Which folder every Sinter script works from: Claude's config folder when Sinter is recorded there, else Sinter's own
 `~/.sinter`, of the same shape. `has_record`, `account_folders`, `own_root` and `config_root` are copied into each
-script that runs alone and into harness/codex/run.py; `install_root` is the install's: it refuses where they guess."""
+script that runs alone, harness/codex/run.py and harness/launcher/run.py among them; `install_root` is the install's: it
+refuses where they guess."""
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -85,3 +86,12 @@ def install_root(env: Mapping[str, str]) -> tuple[Path, str]:
         raise Refusal('Sinter is installed in several Claude folders (' + ', '.join(map(str, accounts))
                       + '): set CLAUDE_CONFIG_DIR to the one to use.')
     return (accounts[0], 'claude') if accounts else (own, 'own')
+
+
+def work_root(env: Mapping[str, str]) -> Path:
+    """install_root's folder, never refusing: Claude Code's config folder where that one refuses."""
+    from sinterlib.config import config_dir
+    try:
+        return install_root(env)[0]
+    except Refusal:
+        return config_dir(env)

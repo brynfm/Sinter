@@ -83,7 +83,7 @@ def test_skill_commands_avoid_runtime_refusals(skill):
 def test_design_keeps_the_specs_rules():
     extra = SKILLS / 'project-design' / 'skill' / 'handovers.md'
     text = skill_text('project-design') + (skill_text('project-design', 'handovers.md') if extra.exists() else '')
-    for words in ('Project: p<id>', '(design)', '(build)', '--after', 'superpowers:brainstorming',
+    for words in ('Project: p<id>', '(design)', '(build)', '--after', 'brainstorming',
                   'backlog add --from <id> --job j<id>', 'backlog done j<entry>', 'not closed', 'design closed',
                   'design reopened:', 'Registered, not running', 'job j<lead task> current',
                   '.claude/templates/design.md', 'product given by', '--next', 'job j<task> done',
@@ -95,7 +95,7 @@ def test_design_keeps_the_specs_rules():
                   '/production-change', 'Change p<id>:', '--phase rollout',  # production change: rollout tasks early
                   'its outcome is recorded'):  # final review 6: the early change task has its own done condition
         assert words in text, words
-    assert 'never run superpowers:brainstorming' in text.lower()
+    assert 'never run brainstorming' in text.lower()
     template = skill_text('project-design', 'design-template.md')
     for heading in ('Shape', 'Decisions', 'Pieces', 'Seams', 'change task', 'Exit gate', 'Parked'):
         assert heading in template, heading

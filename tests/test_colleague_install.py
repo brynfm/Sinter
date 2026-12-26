@@ -2,7 +2,6 @@
 machine list (--machine-file, recorded `local`), a version without git, the marketplace-policy line."""
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -330,7 +329,7 @@ def test_a_first_install_names_the_machine_file_when_there_is_one(tmp_path):
     world = World(tmp_path)
     colleague_list(world)
     code, out = world.run('install')
-    assert code == 1 and 'install --machine NAME' in out and 'install --machine-file' in out, out
+    assert code == 1 and '--machine NAME' in out and 'install --machine-file' in out, out
 
 
 def test_settings_remove_drops_a_shared_setting_after_the_merge(tmp_path):
@@ -375,14 +374,6 @@ def test_a_local_machine_whose_list_is_gone_names_the_way_back(tmp_path):
     code, out = world.run('install')
     assert code == 1 and f'{posix(world.claude)}/sinter/machine.json' in out, out
     assert 'restore it: install --machine-file PATH' in out, out
-
-
-def test_no_repo_list_uses_the_local_list_keys():
-    """Reads the real repo: `base` and `settings_remove` are a local list's; `local` is no repo list's name."""
-    for path in (ROOT / 'machines').glob('*.json'):
-        data = json.loads(path.read_text(encoding='utf-8'))
-        assert 'base' not in data and 'settings_remove' not in data, path.name
-    assert not (ROOT / 'machines' / 'local.json').exists()
 
 
 # The one machine-list seam: each of its four paths on a `local` machine
@@ -452,7 +443,8 @@ def test_one_list_path_one_list_line_a_root_flag_and_no_git_in_config(tmp_path):
 def test_status_names_a_local_list_and_its_base(tmp_path):
     world = local_world(tmp_path)
     assert world.run('status')[1].splitlines() == [
-        f'Machine list: {posix(world.claude)}/sinter/machine.json, base windows.', 'This machine matches Sinter.']
+        f'Machine list: {posix(world.claude)}/sinter/machine.json, base windows.', 'This machine matches Sinter.',
+        'Main tool: Claude Code.']
 
 
 def test_adopt_of_claude_md_on_a_local_list_is_refused(tmp_path):
@@ -635,14 +627,14 @@ def test_a_version_file_is_recorded_where_no_git_was_and_status_shows_it(tmp_pat
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert plan.load_record(world.claude).commit == VERSION_LINE
     assert world.run('status')[1].splitlines() == [f'Sinter version {VERSION_LINE} (from its VERSION file).',
-                                                   'This machine matches Sinter.']
+                                                   'This machine matches Sinter.', 'Main tool: Claude Code.']
 
 
 def test_a_download_zip_with_no_version_records_no_git_and_status_says_nothing_of_it(tmp_path):
     world = World(tmp_path)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert plan.load_record(world.claude).commit == 'no git'
-    assert world.run('status')[1].strip() == 'This machine matches Sinter.'
+    assert world.run('status')[1].splitlines() == ['This machine matches Sinter.', 'Main tool: Claude Code.']
 
 
 @pytest.mark.skipif(shutil.which('git') is None, reason='needs git')
@@ -744,15 +736,6 @@ def test_an_old_python_gets_one_plain_line_before_sinterlib_loads(monkeypatch, c
     assert ended.value.code == 1
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1 and 'Python 3.9.6' in lines[0] and '3.10' in lines[0] and 'python.org' in lines[0], lines
-
-
-def test_no_code_line_holds_a_collapsed_continuation():
-    """Review M9: a line break with its indent squeezed into one line (`) +                     packs...`), which a
-    shell's backslash handling can leave."""
-    collapsed = re.compile(r'[-+*/,(=]\s{8,}\S')
-    for path in [ROOT / 'sinter.py', *sorted((ROOT / 'sinterlib').glob('*.py'))]:
-        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
-            assert not collapsed.search(line.split('#')[0]), f'{path.name}:{number}: {line.strip()}'
 
 
 # A Sinter folder that is a git worktree (review M7)

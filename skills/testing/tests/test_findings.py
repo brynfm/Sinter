@@ -12,6 +12,7 @@ import testing_findings
     ('- N4 No tripwire for `git push --no-verify`', ['N4']),
     ('- **C2** crash on empty input', ['C2']),
     ('| T2-M1 heading in a fence | fix | x |', ['T2-M1']),
+    ('### T3B-M1 (Minor): a letter after the task number', ['T3B-M1']),
 ])
 def test_a_review_line_opening_with_an_id_is_a_finding(line, ids):
     assert testing_findings.review_ids(line + '\n').ids == ids
@@ -144,6 +145,15 @@ def test_an_id_opening_a_ledger_line_is_a_finding_without_a_review_entry(closed)
     assert 'RR-m1  NO PROOF' in result.out, result.out
 
 
+def test_a_plan_task_opening_a_ledger_line_with_its_commit_is_no_finding(closed):
+    repo, sha = closed
+    task = run(repo, '- F1: bug\n', f'- T9 {sha}: the walk\n- F1: FIXED {sha}\n')
+    assert task.code == 0 and 'T9' not in task.out, task.out
+    for line in ('T9: the walk stops', 'T9 1234567 rows lost'):  # no commit
+        finding = run(repo, '- F1: bug\n', f'- {line}\n- F1: FIXED {sha}\n')
+        assert finding.code == 1 and 'T9  OPEN' in finding.out, finding.out
+
+
 def test_unread_review_lines_count_as_not_closed(closed):
     repo, sha = closed
     result = run(repo, 'I1. bug\n- Minor: summary has no DOM test.\n', f'- I1 fixed {sha[:8]}\n')
@@ -174,10 +184,10 @@ def test_a_fix_line_with_an_existing_commit_ignores_a_path_outside_the_repo(clos
     assert result.code == 0, result.out
 
 
-def test_no_finding_ids_at_all_exits_2(closed):
+def test_a_finding_line_with_no_id_is_listed_when_the_review_has_no_other(closed):
     repo, _ = closed
     result = run(repo, '- Minor: no id here.\n', '- nothing\n')
-    assert result.code == 2 and 'no finding ids' in result.err, result.out + result.err
+    assert result.code == 1 and 'review.md:1 - Minor: no id here.' in result.out, result.out + result.err
 
 
 def test_a_missing_input_file_exits_2(closed):
@@ -440,10 +450,46 @@ def test_a_test_or_fix_bullet_not_under_a_finding_stays_a_checked_line(text):
     assert testing_findings.review_ids(text).unread != []
 
 
-def test_a_review_with_prose_and_no_findings_passes(closed):
+@pytest.mark.parametrize('text', [
+    '# Review\nChecked the diff.\n\nFindings: none\n\nChecked, no findings:\n- the lock\n', '**Findings:** None.\n',
+    '```\nI looked\n```\n**findings: none**\n'])
+def test_a_review_without_ids_passes_by_its_line_findings_none(closed, text):
     repo, _ = closed
-    result = run(repo, '# Review\nChecked the diff; nothing found.\n', '- nothing to close\n')
+    result = run(repo, text, '- nothing to close\n')
     assert result.code == 0 and 'no findings' in result.out, result.out + result.err
+
+
+@pytest.mark.parametrize('text', [
+    '# Review of a change\n\n## Findings\n', '# Review\n\nThe delete runs before the copy: a full disk loses it.\n',
+    'No findings.\nCritical: none\n', '````\n```\nFindings: none\n```\nFindings: none\n````\n',
+    '- Critical - the key leaks\n'])
+def test_a_review_with_neither_an_id_nor_that_line_is_no_pass_and_says_what_to_write(closed, text):
+    repo, _ = closed
+    result = run(repo, text, '- nothing\n')
+    assert result.code == 1 and 'review.md names no finding id' in result.out, result.out + result.err
+    assert 'write the line `Findings: none`' in result.out, result.out
+
+
+def test_a_review_is_read_by_its_byte_order_mark_and_other_bytes_cannot_be_checked(closed):
+    repo, _ = closed
+    run(repo, '', '- nothing\n')
+    command = ('findings', '--review', 'temp/bytes.md', '--ledger', 'temp/ledger.md')
+    text = '# Review\n\n- I1: loses data\n'
+    for raw in (text.encode('utf-16'), b'\xfe\xff' + text.encode('utf-16-be'), text.encode('utf-8-sig')):
+        repo.write_bytes('temp/bytes.md', raw)
+        result = repo.cli(*command)
+        assert result.code == 1 and 'I1  OPEN' in result.out, result.out + result.err
+    for raw in (text.encode('utf-16-le'), 'Findings: none\ncaf\xe9\n'.encode('cp1252'), text.encode('utf-16')[:-1]):
+        repo.write_bytes('temp/bytes.md', raw)
+        result = repo.cli(*command)
+        assert result.code == 2 and 'bytes.md' in result.err, result.out + result.err
+
+
+def test_a_review_with_closed_ids_does_not_hide_one_beside_it_that_says_nothing(closed):
+    repo, sha = closed
+    result = run_many(repo, {'review-a.md': 'I1. bug\n', 'review-b.md': '# Review\n\n## Findings\n'},
+                      f'- I1 fixed {sha[:8]}\n')
+    assert result.code == 1 and 'review-b.md names no finding id' in result.out, result.out
 
 
 def test_an_empty_review_file_is_no_pass(closed):

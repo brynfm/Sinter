@@ -7,18 +7,17 @@ from __future__ import annotations
 
 import contextlib
 import re
-import shutil
 import subprocess
-import sys
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+import git_start
 from knowledge_check import note_errors
 from knowledge_notes import (GLOSSARY, HEADING_LINE, INDEX, KEY_LINE, LIBRARY, Note, UnsafePath, blocks, classified,
                              is_decision, load_notes, note_from_text, read_note, reserve_inside, write_inside)
-from knowledge_search import GIT_SECONDS, NO_WINDOW, render_index, text_of
+from knowledge_search import GIT_SECONDS, render_index, text_of
 
 NO_LIBRARY = 'no knowledge library here: run knowledge.py setup first'
 NO_TRIGGER = 'deferred needs a reopen trigger (--reopen-when)'
@@ -120,12 +119,8 @@ def _one_line(name: str, text: str, limit: int | None = None) -> str:
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess | None:
-    git = shutil.which('git')
-    if git is None:
-        return None
     try:
-        return subprocess.run([git, *args], cwd=root, capture_output=True, timeout=GIT_SECONDS,
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        return git_start.git(root, *args, seconds=GIT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return None
 

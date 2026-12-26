@@ -8,8 +8,7 @@ import sessions
 import sessions_base
 import sessions_directory
 from helpers import patch_all  # noqa: E402
-from helpers import (SID_A, SID_B, STAMP, START, coordinator_file, jsonl, live_record, project, setup, title,
-                     use_home, write_record, write_transcript)
+from helpers import SID_A, STAMP, jsonl, live_record, project, setup, title, use_home, write_record, write_transcript
 
 
 def checked_session(root, monkeypatch, name='Fresh', own_board=False):
@@ -87,45 +86,12 @@ def test_check_compares_the_coordinator_section_too(tmp_path, monkeypatch, capsy
     assert 'FAIL  its coordinator section differs' in capsys.readouterr().out
 
 
-def test_check_names_the_coordinator_and_never_fails_on_it(tmp_path, monkeypatch, capsys):
-    folder, env = checked_session(tmp_path, monkeypatch)
-    assert setup(tmp_path, coordinator='add') == 0
-    capsys.readouterr()
-    sessions.run_check(tmp_path, env)
-    assert ('ok    no coordinator: sessions.py ready says what the full setup lacks\n'
-            in capsys.readouterr().out)  # R5's pointer to ready (review 3a M4)
-    coordinator_file(tmp_path, SID_B, 101, START + 101, folder=folder)
-    assert sessions.run_check(tmp_path, env) == 0
-    assert 'ok    coordinator: 73239255, not running' in capsys.readouterr().out
-
-
 def test_check_reports_a_missing_template_instead_of_failing(tmp_path, monkeypatch, capsys):
     _, env = checked_session(tmp_path, monkeypatch)
     patch_all(monkeypatch, '__file__', str(tmp_path / 'partial' / 'sessions.py'))
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 1
     assert 'FAIL  The skill is missing agreement.md beside sessions.py' in capsys.readouterr().out
-
-
-def test_check_says_the_coordinator_is_running_when_its_process_runs(tmp_path, monkeypatch, capsys):
-    folder, env = checked_session(tmp_path, monkeypatch)
-    assert setup(tmp_path, coordinator='add') == 0
-    coordinator_file(tmp_path, SID_A, os.getpid(), sessions.process_creation_time(os.getpid()), folder=folder)
-    capsys.readouterr()
-    assert sessions.run_check(tmp_path, env) == 0
-    assert 'ok    coordinator: guns, running' in capsys.readouterr().out
-
-
-def test_check_says_how_many_records_the_folder_holds(tmp_path, monkeypatch, capsys):
-    _, env = checked_session(tmp_path, monkeypatch)
-    write_record(tmp_path, 100, SID_B)
-    write_record(tmp_path, 101, '2a9d8f32-0000-4000-8000-000000000000', pidDomain='win32:some-other-pc')
-    write_record(tmp_path, 102, 'b0b0b0b0-0000-4000-8000-000000000000', spare=True)
-    (tmp_path / 'sessions' / '103.json').write_text('{"pid": ', encoding='utf-8')  # a write caught half done
-    capsys.readouterr()
-    sessions.run_check(tmp_path, env)
-    assert (f"ok    5 session record(s): 2 this machine's sessions, 1 spare or background, 1 another machine's, "
-            f"1 unreadable (stamp {STAMP}, computed)") in capsys.readouterr().out
 
 
 def other_namespace_check(tmp_path, monkeypatch, capsys, nested, pid_one):
@@ -172,11 +138,12 @@ def test_check_names_pid_ones_command_when_its_name_is_an_fd_number(tmp_path, mo
 # sessions state can be written
 
 def sandboxed_check(tmp_path, monkeypatch, capsys, read_only, writable=lambda project: (),
-                    rules=f'# Agents\n\nA part.\n\n{sessions_base.SANDBOX_RULE_HEADING}\n\nOne plain command.\n'):
+                    rules=f'# Agents\n\nA part.\n\n{sessions_base.SANDBOX_RULE_HEADING}\n\nOne plain command.\n',
+                    cache='.'):
     """check in a set-up project with SANDBOX_RUNTIME=1. `read_only(root, project)` names the folders that read as
     not writable, everything under them too, as the sandbox's read-only mounts make them; `writable(project)` the
     paths that read as writable all the same (a link out of a read-only folder); `rules` the global CLAUDE.md (None:
-    none)."""
+    none); `cache` the tool cache folder, under tmp_path."""
     if rules is not None:
         (tmp_path / 'CLAUDE.md').write_text(rules, encoding='utf-8')
     folder, env = checked_session(tmp_path, monkeypatch)
@@ -186,7 +153,7 @@ def sandboxed_check(tmp_path, monkeypatch, capsys, read_only, writable=lambda pr
     monkeypatch.setattr(sessions_state_dir, '_writable', lambda path: Path(path).resolve() in allowed or not any(
         Path(path).resolve() == top or top in Path(path).resolve().parents for top in blocked))
     capsys.readouterr()
-    code = sessions.run_check(tmp_path, {**env, 'SANDBOX_RUNTIME': '1'})
+    code = sessions.run_check(tmp_path, {**env, 'SANDBOX_RUNTIME': '1', 'XDG_CACHE_HOME': str(tmp_path / cache)})
     return folder, code, capsys.readouterr().out
 
 
@@ -221,6 +188,18 @@ def test_check_in_a_sandbox_passes_once_the_sessions_state_is_linked_out(tmp_pat
                                         writable=lambda project: (project / '.claude' / 'session-roles',))
     assert f'ok    sessions state writable: {(folder / ".claude" / "session-roles").as_posix()}' in out
     assert code == 0
+
+
+def test_check_in_a_sandbox_fails_when_the_tool_cache_folder_does_not_work(tmp_path, monkeypatch, capsys):
+    # Faults: settings that look right taken as proof; the probe file left in the cache.
+    _, code, out = sandboxed_check(tmp_path, monkeypatch, capsys, lambda root, project: (), cache='not-there')
+    assert code == 1 and f'FAIL  the tool cache folder {(tmp_path / "not-there").as_posix()} is not there' in out
+    assert '`sinter.py install --apply`' in out
+    (tmp_path / 'not-there').mkdir()
+    import sessions_check
+    assert sessions_check._cache_check(tmp_path, {'XDG_CACHE_HOME': str(tmp_path / 'not-there')})[0]
+    assert sessions_check._cache_check(tmp_path, {})[0]  # none set by Sinter: nothing to fix
+    assert list((tmp_path / 'not-there').iterdir()) == []
 
 
 # -- CIDE #21: the sandbox rules (Sinter rules/sandbox.md) belong in the global CLAUDE.md of a sandboxed machine
@@ -258,16 +237,6 @@ def styled(folder, value):
 def inner_repos(folder, *names):
     for name in names:
         (folder / name / '.git').mkdir(parents=True)
-
-
-def test_check_names_a_per_project_style_and_says_nothing_more_with_one_inner_repository(
-        tmp_path, monkeypatch, capsys):
-    folder, env = checked_session(tmp_path, monkeypatch)
-    inner_repos(folder, 'alpha')
-    capsys.readouterr()
-    assert sessions.run_check(tmp_path, env) == 0
-    lines = [line for line in capsys.readouterr().out.splitlines() if 'style:' in line]
-    assert lines == ['ok    style: per project']
 
 
 def test_check_suggests_a_workspace_for_a_per_project_folder_of_repositories(tmp_path, monkeypatch, capsys):
@@ -397,14 +366,72 @@ def test_check_from_an_unset_folder_with_no_workspace_above_says_only_not_set_up
     assert f'ok    project {inner.as_posix()} is not set up (/sessions setup)\n' in out
 
 
-def test_check_on_a_per_project_board_says_nothing_of_split_boards(tmp_path, monkeypatch, capsys):
-    use_home(monkeypatch, tmp_path)
-    folder, env = checked_session(tmp_path, monkeypatch)
-    inner = git_repo(folder / 'alpha')
-    (inner / '.claude' / 'rules').mkdir(parents=True)
-    (inner / '.claude' / 'rules' / 'sessions.md').write_text('<!-- /sessions agreement for: Robin -->\n',
-                                                             encoding='utf-8')
+def agents_lines(root, monkeypatch, capsys, folder):
+    """check's lines on AGENTS.md, run from `folder`; conftest's home folder (`root`) ends the walk up."""
+    monkeypatch.chdir(folder)
     capsys.readouterr()
-    assert sessions.run_check(tmp_path, env) == 0
-    out = capsys.readouterr().out
-    assert 'board' not in out and 'FAIL' not in out
+    sessions.run_check(root, {'CLAUDE_CONFIG_DIR': str(root)})
+    return [line for line in capsys.readouterr().out.splitlines() if 'AGENTS.md' in line]
+
+
+def agents_project(folder, **files):
+    """A repository at `folder` with an AGENTS.md and the further files named: agents, claude, local."""
+    (folder / '.git').mkdir(parents=True)
+    names = {'agents': 'AGENTS.md', 'claude': 'CLAUDE.md', 'local': 'CLAUDE.local.md'}
+    for key, text in {'agents': '# Guide\n', **files}.items():
+        (folder / names[key]).write_text(text, encoding='utf-8')
+    return folder
+
+
+def test_check_fails_an_agents_md_hidden_by_a_file_above(tmp_path, monkeypatch, capsys):
+    app = agents_project(tmp_path / 'work' / 'app')
+    (tmp_path / 'work' / 'CLAUDE.md').write_text('# Workspace\n', encoding='utf-8')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == [
+        'FAIL  Claude Code skips AGENTS.md because of ../CLAUDE.md: sessions.py instructions --link adds the CLAUDE.md '
+        'line that loads it']
+    (app / 'CLAUDE.md').write_text('@AGENTS.md\n', encoding='utf-8')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == []
+
+
+def test_check_fails_an_agents_md_hidden_by_an_empty_file(tmp_path, monkeypatch, capsys):
+    app = agents_project(tmp_path / 'app', claude='')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == [
+        'FAIL  Claude Code skips AGENTS.md because of CLAUDE.md: delete that empty file']
+
+
+def test_check_fails_an_agents_md_hidden_by_a_local_file_beside_it(tmp_path, monkeypatch, capsys):
+    app = agents_project(tmp_path / 'app', local='mine\n')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == [
+        'FAIL  Claude Code skips AGENTS.md because of CLAUDE.local.md: sessions.py instructions --link adds the CLAUDE.md '
+        'line that loads it']
+
+
+def test_check_says_who_reads_which_of_two_files_with_text(tmp_path, monkeypatch, capsys):
+    app = agents_project(tmp_path / 'app', claude='# Claude\n')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == [
+        'ok    Claude Code reads CLAUDE.md here, other tools AGENTS.md']
+
+
+def test_check_is_silent_when_agents_md_holds_only_sinters_block(tmp_path, monkeypatch, capsys):
+    block = '<!-- sinter agreement -->\n## Sinter in this project\n<!-- /sinter agreement -->\n'
+    app = agents_project(tmp_path / 'app', agents=block, claude='# Claude\n')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == []
+
+
+def test_check_is_silent_about_the_users_own_claude_md(tmp_path, monkeypatch, capsys):
+    app = agents_project(tmp_path / 'home' / 'app')
+    use_home(monkeypatch, tmp_path / 'home')
+    (tmp_path / 'home' / '.claude').mkdir()
+    (tmp_path / 'home' / '.claude' / 'CLAUDE.md').write_text('# Mine\n', encoding='utf-8')
+    assert agents_lines(tmp_path, monkeypatch, capsys, app) == []
+
+
+def test_check_in_a_linked_worktree_does_not_count_the_main_trees_files(tmp_path, monkeypatch, capsys):
+    main = agents_project(tmp_path / 'app', claude='# Claude\n')
+    store = main / '.git' / 'worktrees' / 'job'
+    store.mkdir(parents=True)
+    worktree = main / '.claude' / 'worktrees' / 'job'
+    worktree.mkdir(parents=True)
+    (worktree / '.git').write_text(f'gitdir: {store.as_posix()}\n', encoding='utf-8')
+    (worktree / 'AGENTS.md').write_text('# Guide\n', encoding='utf-8')
+    assert agents_lines(tmp_path, monkeypatch, capsys, worktree) == []

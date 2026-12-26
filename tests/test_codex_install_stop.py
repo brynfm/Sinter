@@ -8,7 +8,8 @@ import re
 
 import pytest
 
-from sinterlib import antigravity, codex, shared_skills
+from helpers import installer
+from sinterlib import antigravity, codex, config, shared_skills
 from sinterlib import plan as planning
 from sinterlib import apply as applying
 from test_codex_install import HEAD, INTERPRETER, MINE, NOW, ROOT_VARIABLES, agents_md, codex_world, install, live, \
@@ -122,7 +123,7 @@ def stopped_reinstall_adding_a_skill(tmp_path, monkeypatch, when):
     return world
 
 
-@pytest.mark.parametrize('when', (AT_SHARED_RECORD, AT_CODEX_FILES, AT_CODEX_RECORD), ids=STOP_IDS[2:])
+@pytest.mark.parametrize('when', (AT_SHARED_RECORD, AT_CODEX_RECORD), ids=(STOP_IDS[2], STOP_IDS[4]))
 def test_rerun_after_stopped_reinstall_completes(tmp_path, monkeypatch, when):
     world = stopped_reinstall_adding_a_skill(tmp_path, monkeypatch, when)
     code, out = install(world, '--apply')
@@ -218,7 +219,8 @@ def test_command_without_harness_flag_says_not_built(tmp_path, command):
     world = codex_world(tmp_path)
     before = snapshot(tmp_path)
     code, out = world.run(command, '--harness', 'codex', now=NOW)
-    assert (code, out.strip()) == (1, f'{command} is not built for Codex yet. Nothing was written.')
+    said = installer().UPDATE_ALL if command == 'update' else config.NOT_FOR_CODEX.format(what=command)
+    assert (code, out.strip()) == (1, said)
     assert snapshot(tmp_path) == before
 
 
@@ -256,13 +258,3 @@ def test_install_md_codex_minors():
     assert 'every `git push`' not in section and 'programs it does not model' in section  # F-3
     assert re.search(r'role join <role> .{0,100}`--new`', section)  # B-4
     assert '`~/.codex/AGENTS.override.md`' in section  # F-10
-
-
-def test_sessions_command_quotes_spaces_refuses_unsafe():
-    assert codex.sessions_command('/usr/bin/python3', '/home/a b/.claude') == \
-        '/usr/bin/python3 "/home/a b/.claude/skills/sessions/sessions.py"'  # T5-2
-    assert codex.sessions_command('C:/py/python.exe', 'C:/Users/a/.claude') == \
-        'C:/py/python.exe C:/Users/a/.claude/skills/sessions/sessions.py'
-    for config_dir in ('/home/a;rm/.claude', '/home/$x/.claude', '/home/a`b/.claude', '~/.claude'):
-        with pytest.raises(codex.Refusal, match='sessions command for Codex'):
-            codex.sessions_command('/usr/bin/python3', config_dir)

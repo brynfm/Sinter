@@ -3,6 +3,7 @@ only the change's own lines are judged (moved text, other jobs' commits and dirt
 records the flags without changing its exit code."""
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -200,7 +201,7 @@ def test_shape_job_without_commits_says_not_measured_exit_0(repo, simple_map):
     repo.write('a/m.py', text(comments(40)))
     repo.commit(message=f'{OTHER_JOB}: comments')
     result = repo.cli('shape', '--job', JOB)
-    assert result.code == 0 and result.out.strip() == f'not measured: no commit names {JOB}', result.out
+    assert result.code == 0 and result.out.startswith(f'not measured: no commit names {JOB} '), result.out
 
 
 def test_shape_all_lists_standing_exit_0(repo, simple_map):
@@ -244,6 +245,29 @@ def test_duplicate_block_warns_once(repo, simple_map):
     assert result.code == 0, result.out + result.err
     assert json.loads(result.out)['flags'] == [{'path': 'a/copy.py', 'measure': 'duplicate', 'status': 'WARN',
                                                 'line': 2, 'other': 'a/orig.py:6'}]
+
+
+def test_new_tests_past_the_limit_per_new_module_warn_and_moved_ones_are_not_new(repo, simple_map):
+    def tests(names):
+        return text([line for name in names for line in (f'def test_{name}():', '    assert 1', '')])
+
+    repo.write_map(simple_map())
+    repo.write('tests/test_old.py', tests(['kept', 'fixture', 'split']))
+    repo.write('tests/test_gone.py', tests(['moved', 'moved_too']))
+    base = repo.commit()
+    repo.write('tests/test_old.py', tests(['kept', 'fixture']).replace('fixture()', 'fixture(tmp_path)'))
+    (repo.path / 'tests/test_gone.py').unlink()
+    repo.write('a/one.py', text(code(5)))
+    repo.write('tests/test_one.py', tests(['moved', 'moved_too', 'split', *'abcde']).replace('split()', 'split(tmp_path)'))
+    result = repo.cli('shape', '--since', base, '--json')
+    assert json.loads(result.out)['flags'] == [], result.out  # five for one new module; the rest moved or changed
+    repo.write('tests/one.test.ts', "test('split', () => {});\nit.each([f(1)])(\"it's\", () => {});\n"
+               "it.each`a`(\"it's not\", () => {});\n")
+    asked = repo.cli('shape', '--since', base, '--only', 'tests', '--json')  # as a landing asks: these keys
+    counts = [(flag['tests'], flag['modules'], flag['limit']) for flag in json.loads(asked.out)['flags']]
+    assert asked.code == 0 and counts == [(8, 1, 5)], asked.out
+    result = repo.cli('shape', '--since', base)
+    assert result.code == 0 and 'WARN shape tests: 8 new tests for 1 new code files (limit 5)' in result.out, result.out
 
 
 def test_shape_job_blames_only_its_own_lines_across_consecutive_commits(repo, simple_map):
@@ -309,3 +333,19 @@ def test_shape_job_keeps_its_lines_through_its_own_rename(repo, simple_map):
     repo.commit(message=f'{JOB}: rename')
     result = repo.cli('shape', '--job', JOB)
     assert result.code == 1 and 'history' in result.out and 'a/new.py' in result.out, result.out + result.err
+
+
+def test_blame_starts_no_program_the_config_names(repo, tmp_path):
+    """Fault: judging a change runs the text conversion a file's attributes name."""
+    mark = tmp_path / 'started'
+    repo.write('a/m.py', 'one\n')
+    repo.commit()
+    subprocess.run(['git', 'config', 'diff.x.textconv', f"sh -c 'echo x >> {mark.as_posix()}; cat \"$0\"'"],
+                   cwd=repo.path, check=True)
+    (repo.path / '.git' / 'info').mkdir(exist_ok=True)
+    (repo.path / '.git' / 'info' / 'attributes').write_text('* diff=x\n')
+    blame = ('blame', '--porcelain', 'HEAD', '--', 'a/m.py')
+    subprocess.run(['git', *blame], cwd=repo.path, capture_output=True, check=True)
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    assert testing._git(repo.path, *blame).endswith('\tone\n') and not mark.exists()

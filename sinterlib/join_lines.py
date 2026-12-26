@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from sinterlib import process
+from sinterlib import git_start, process
 from sinterlib.config import Refusal
 
 MESSAGE = 'Join the two main lines (j205 D1): local main and origin/main hold the same tree'
@@ -19,7 +19,7 @@ FETCH_TIMEOUT = 120.0
 CITED_SUFFIXES = {'.md', '.txt', '.json'}
 HASH_TOKEN = re.compile(rb'(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])')
 FULL_HASH = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
-DEV_IDENTITY = 'Sinter <sinter@example.invalid>'  # the private repo's one identity; never the public one (j214 D4)
+DEV_IDENTITY = 'Sinter <sinter@example.invalid>'  # the private repo's one identity; never the public one
 
 
 @dataclass(frozen=True)
@@ -32,9 +32,8 @@ class Join:
 def run_git(repo: Path, *args: str, stdin: bytes | None = None, ok: tuple[int, ...] = (0,),
             extra_env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
     """A local git read or write; exit code outside `ok` -> Refusal with git's first stderr line."""
-    env = {**os.environ, **extra_env} if extra_env else None
-    try:
-        done = subprocess.run(['git', *args], cwd=repo, input=stdin, capture_output=True, env=env)
+    try:  # no limit: a ref or a bundle is never left half written
+        done = git_start.git(repo, *args, data=stdin, seconds=None, env={**os.environ, **(extra_env or {})}, own=True)
     except OSError as error:
         raise Refusal(f'git did not run: {error}')
     if done.returncode not in ok:

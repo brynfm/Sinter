@@ -237,7 +237,7 @@ def test_nothing_dropped_says_none(tmp_path, capsys):
 def test_a_utc_stamp_late_on_the_previous_local_day_still_rolls(tmp_path, capsys, monkeypatch):
     # 04:30Z on 7 October = 23:30 on 6 October at -5: by UTC date it is today's, by local date yesterday's.
     monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', MINUS_FIVE)
-    setting(tmp_path, opened=datetime(2026, 10, 7, 4, 30, tzinfo=timezone.utc))
+    setting(tmp_path, opened=datetime(2026, 10, 7, 4, 30, tzinfo=timezone.utc), close=False)  # its close would lie ahead of now
     now = datetime(2026, 10, 7, 13, 30, tzinfo=timezone.utc)  # 08:30 local, 7 October
     assert roll(tmp_path, capsys, now=now)['rolled'] is True
 

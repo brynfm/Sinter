@@ -1,4 +1,5 @@
 """The private-data skill text: frontmatter, the confidential rules, the steps, the person's guide, the machine lists."""
+# testing-select: reads machines/*.json, skills/private-data/skill/**/*
 
 import ast
 import json

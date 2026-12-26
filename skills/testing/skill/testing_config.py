@@ -69,6 +69,8 @@ class Config:
     file_lines: testing_sizes.FileLines = testing_sizes.FileLines()  # `sizes` limits: soft, hard, exempt globs
     code_shape: testing_shape.CodeShape = testing_shape.CodeShape()  # `shape` limits and exemptions
     day_budget: testing_day.DayBudget | None = None  # the day's wall minutes per kind of day (warning only)
+    first_look: tuple[tuple[str, ...], ...] = ()  # cheap checks before a heavy run queues (testing_first.py)
+    risky: tuple[str, ...] = ()      # a fix to one of these runs all its readers again (testing_rerun.py)
 
     def target(self, name: str) -> Target:
         for target in self.targets:
@@ -86,7 +88,8 @@ class Config:
 
 
 TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
-                      'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines', 'codeShape', 'day_budget'})
+                      'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines', 'codeShape', 'day_budget',
+                      'first_look', 'risky'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds', 'side_by_side'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
                          'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared', 'alone', 'main', 'note',
@@ -165,6 +168,11 @@ def load_config(root: Path) -> Config:
         raise ConfigError(f'no map: {MAP_PATH}') from None
     except OSError as err:
         raise ConfigError(f'{MAP_PATH}: cannot read: {err}') from None
+    return parse_config(text)
+
+
+def parse_config(text: str) -> Config:
+    """The map from its text (`proof` reads a commit's, not the disk's); raises ConfigError with the reason."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError as err:
@@ -275,6 +283,12 @@ def load_config(root: Path) -> Config:
         for placeholder in ('{junit}', '{basetemp}'):
             if any(placeholder in element for element in argv):
                 raise _fail(f'tool_versions[{i}]', f'{placeholder} has no file here')
+    raw_look = data.get('first_look', [])
+    if not isinstance(raw_look, list):
+        raise _fail('first_look', 'must be a list of argv lists')
+    first_look = tuple(_argv(argv, f'first_look[{i}]') for i, argv in enumerate(raw_look))
+    for i, argv in enumerate(first_look):
+        _check_junit(argv, False, f'first_look[{i}]')
     env_keys = _strings(data.get('env_keys', []), 'env_keys')
     if not all(env_keys):
         raise _fail('env_keys', 'an empty name')
@@ -294,4 +308,6 @@ def load_config(root: Path) -> Config:
         file_lines=testing_sizes.parse_limits(data),
         code_shape=testing_shape.parse_shape(data),
         day_budget=testing_day.parse(data),
+        first_look=first_look,
+        risky=_strings(data.get('risky', []), 'risky', globs=True),
     )

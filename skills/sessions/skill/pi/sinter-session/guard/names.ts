@@ -7,18 +7,21 @@
 // (`cd /Users/x`: folders.ts leaves that folder unknown), to a path a program's own text puts together.
 
 // What a program strips before the path: `-Path:x`, `-T//host/x`, `/G:x`, `if=x`, `file:`, PowerShell's provider,
-// curl's `@x`, `any name=@ x`, `any name@x`, cmd's `copy a+x` (these three open no wildcard: `s/ +.*//` is a pattern)
+// curl's `@x`, `any name=@ x`, `any name@x`, cmd's `copy a+x` (these three open no wildcard: `s/ +.*//` is a pattern).
+// `(?![ \t])`: a run of blanks is given back at once, never blank by blank
 const LEAD =
-  /^(?:[-\u2013-\u2015]+\w[\w-]*?(?:[:=]|(?=[@.~$%/\\]))|\/\w+:|file:|(?:[\w.]+[/\\])?filesystem::|(?:[^=]*?=[@<][ \t]*|[^@=]*@[ \t]*|[^+]*\+)(?=[^*?[{]*$)|[\w.-]*=)/i
+  /^(?:[-\u2013-\u2015]+\w[\w-]*?(?:[:=]|(?=[@.~$%/\\]))|\/\w+:|file:|(?:[\w.]+[/\\])?filesystem::|(?:[^=]*?=[@<][ \t]*(?![ \t])|[^@=]*@[ \t]*(?![ \t])|[^+]*\+)(?=[^*?[{]*$)|[\w.-]*=)/i
 const FLAGS = /^[-\u2013-\u2015]\w{1,3}(?=[^])/ // one-letter flags, the value joined: `-sTname`
-const PATH_MOST = 40000 // Windows opens none over 32,767: read as written alone
+const PATH_MOST = 131072 // Linux hands a program no longer word, Windows none over 32,767
 const STARTS_MOST = 16 // `-Fx=@file:` gives half as many
 const URL_END = /[?#][^]*/ // of a `file:` address
 const HERE = /^(?:\$\{?(?:env:)?PWD\}?|%CD%|~\+)(?=[/\\])/i // the folder the command runs in
 // On a whole line, before a parse cuts it: that folder asked of a command; cmd's own verb joined to its path
 const HERE_ASKED = /(?:\$\(\s*(?:pwd(?:\s+-[a-z])?|gl|\(?get-location\)?(?:\.path)?|\$pwd(?:\.path)?)\s*\)|`pwd`|%cd:~[-\d,]*%)(?=["']?[/\\])/gi
-const ASKS_MOST = 64 // a parse's time grows with their square, and a changed line may bring in ones that quotes hid
+const ASKS_MOST = 256 // a parse's time grows with their square, and a changed line may bring in ones that quotes hid
 const VERB_JOINED = /(?<![\w./\\-])(?:type|copy|move|ren|rename|del|erase|cd|chdir|pushd)(?="|\.\.?[/\\])/gi
+// Past ASKS_MOST: a name in the quotes (JSON's `"type": "x"` has none)
+const VERB_PATH = /(?<![\w./\\-])(?:type|copy|move|ren|rename|del|erase|cd|chdir|pushd)(?="[\w.~$%*/\\-][^"\n]*"|\.\.?[/\\])/i
 const QUOTES = /['"]/g // inside a word: curl's `x=@"name"`
 const OTHER_ROOT = /^(?:[/\\]{2}|[/\\]\?\?[/\\]|[/\\]proc[/\\])/i // a share, a device path, Git Bash's /proc
 const DISK = /^([a-z])(?::[. ]*|\$[^]*)$/i // there: `C:`, the administrative share `C$`
@@ -50,27 +53,53 @@ export const isAscii = (text: string): boolean => ASCII.test(text)
 
 let on = false
 let until = 0 // performance.now() after which opened() throws
+let spent = false // opened() threw, whoever caught it
+let unread = false // a part was past PATH_MOST or ASKS_MOST
+const NAMES_MS = 1000 // one rule's time for the names a line's paths may open
+// The answer once it is up: what was not read may name a file no line may open.
+export const TIME_TEXT =
+  'guard: the time for checking this line ran out before the check was done, so it did not run. Split it into shorter ' +
+  'commands; write a long file with the file tool. A short line refused this way: the computer is busy, try again.'
+export const SIZE_TEXT =
+  `guard: this line holds more than the guard reads (a word over ${PATH_MOST} characters, or over ${ASKS_MOST} command ` +
+  'substitutions and a path beside $(pwd) or a joined command), so it did not run. Split it into shorter commands; ' +
+  'write a long text with the file tool.'
 export const namesOn = (): boolean => on
-// `run` (synchronous) with the names on, for `ms`: null once they are up, or on a bug in a reading. The one way to turn
-// them on: off is the state everywhere else.
-export const withNames = <T>(ms: number, run: () => T): T | null => {
+// `run`'s refusal (synchronous) with the names on, for `ms`: TIME_TEXT once they are up, SIZE_TEXT where a part was not
+// read, null on a bug in a reading. The one way to turn them on: off is the state everywhere else.
+export const withNames = (ms: number, run: () => string | null): string | null => {
   on = true
+  spent = unread = false
   until = performance.now() + ms
+  let said: string | null = null
   try {
-    return run()
+    said = run()
   } catch {
-    return null
+    // a bug: the verdict on the line as written stands
   } finally {
     on = false
   }
+  return said ?? (spent ? TIME_TEXT : unread ? SIZE_TEXT : null)
+}
+// Each rule with the names on, on its own time: a rule's own refusal before another's TIME_TEXT or SIZE_TEXT.
+export const byNames = (...rules: (() => string | null)[]): string | null => {
+  let late: string | null = null
+  for (const rule of rules) {
+    const said = withNames(NAMES_MS, rule)
+    if (said && said !== TIME_TEXT && said !== SIZE_TEXT) return said
+    late ??= said
+  }
+  return late
 }
 
 // `command` with the folder it runs in as `.` where it asks for it (`$(pwd)/x`), and cmd's verbs cut from a path joined
-// to them (`type..\x`). Names off, or a line of many substitutions: `command`.
-export const lineNamed = (command: string): string =>
-  on && command.split(/\$\(|`/).length <= ASKS_MOST + 1
-    ? command.replace(HERE_ASKED, '.').replace(VERB_JOINED, '$& ')
-    : command
+// to them (`type..\x`). Names off or past ASKS_MOST: `command`.
+export const lineNamed = (command: string): string => {
+  if (!on) return command
+  if (command.split(/\$\(|`/).length <= ASKS_MOST + 1) return command.replace(HERE_ASKED, '.').replace(VERB_JOINED, '$& ')
+  if (command.search(HERE_ASKED) >= 0 || VERB_PATH.test(command)) unread = true
+  return command
+}
 
 // `text` as a program reading ANSI arguments gets it: each character's nearest ASCII one, where there is one.
 export const ansiText = (text: string): string => {
@@ -145,10 +174,18 @@ const windowsNames = (path: string): string[] => {
 }
 
 // Every reading of `path`, itself first: what a program strips before it dropped, its ANSI spelling, each as Windows
-// opens it. A relative reading is relative to the folder the command runs in. Names off: `path` alone.
+// opens it. A relative reading is relative to the folder the command runs in. Names off or past PATH_MOST:
+// `path` alone.
 export const opened = (path: string): string[] => {
-  if (!on || path.length > PATH_MOST) return [path]
-  if (performance.now() > until) throw new Error('names: time spent')
+  if (!on) return [path]
+  if (path.length > PATH_MOST) {
+    unread = true
+    return [path]
+  }
+  if (performance.now() > until) {
+    spent = true
+    throw new Error('names: time spent')
+  }
   const starts = [...new Set([path, path.replace(QUOTES, '')])]
   for (const start of starts) {
     if (starts.length >= STARTS_MOST) break

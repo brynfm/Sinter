@@ -1,1 +1,1 @@
-{"decision": "deny", "reason": "Sinter: protected path, not written: <TMP>/work/Acme/.claude/settings.json. A chat on the board never writes .claude/, CLAUDE.md, .agents/, .git/, .gemini/ (each a whole name, at any depth in the project)."}
+{"decision": "deny", "reason": "Sinter: protected path, not written: <TMP>/work/Acme/.claude/settings.json. A chat on the board never writes .claude/, AGENTS.md, AGENTS.override.md, CLAUDE.md, CLAUDE.local.md, .agents/, .codex/, .git/, .gemini/, .pi/ (each a whole name, at any depth in the project)."}

@@ -11,38 +11,37 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sinterlib import config, plan, proven, update
+from sinterlib import config, plan, proven, roots, update
+from sinterlib.update_notice import CACHE
 
 # Once a day (owner: check rarely). The extension's CHECK_MAX_AGE_HOURS (sinterUpdate.ts) equals it, pinned by
 # mods/sinter-extension/test/extension.test.js; under 24 so its daily tick never finds the last cache still fresh.
 DAILY_MAX_AGE_HOURS = 23
+CHECK_LOCK, APPLY_LOCK = 'update-check.lock', 'update-apply.lock'
 STALE_LOCK_SECONDS = 600  # a lock this old was left by a check that died: taken over
 STALE_APPLY_SECONDS = 1800  # update --apply's lock: an apply and its install end well inside this
 
 
 def _state_folder(env) -> Path:
-    return plan.record_path(config.config_dir(env)).parent  # the install record's folder: one source for its name
+    return plan.record_path(roots.work_root(env)).parent  # the install record's folder: one source for its name
 
 
 def cache_path(env) -> Path:
-    return _state_folder(env) / 'update-check.json'
+    return _state_folder(env) / CACHE
 
 
 def lock_path(env) -> Path:
-    return _state_folder(env) / 'update-check.lock'
+    return _state_folder(env) / CHECK_LOCK
 
 
 def apply_lock_path(env) -> Path:
-    return _state_folder(env) / 'update-apply.lock'
+    return _state_folder(env) / APPLY_LOCK
 
 
 def take_apply_lock(env, now: datetime) -> Path | None:
-    """update --apply's lock, beside the check's; None when another apply holds it (or the folder cannot be made)."""
+    """update --apply's lock, beside the check's; None when another apply holds it. OSError: it cannot be made."""
     lock = apply_lock_path(env)
-    try:
-        lock.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return None
+    lock.parent.mkdir(parents=True, exist_ok=True)
     return lock if take_lock(lock, now, STALE_APPLY_SECONDS) else None
 
 
@@ -66,7 +65,7 @@ def _fresh(path: Path, clone: Path, now: datetime, max_age_hours: float) -> bool
 
 def take_lock(lock: Path, now: datetime, stale_seconds: float = STALE_LOCK_SECONDS) -> bool:
     """Create the lock exclusively. Held under stale_seconds -> False; older -> unlink and try once more (another
-    run winning that race -> False)."""
+    run winning that race, or a program holding the old one -> False). OSError when it cannot be made."""
     for attempt in range(2):
         try:
             handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -78,12 +77,10 @@ def take_lock(lock: Path, now: datetime, stale_seconds: float = STALE_LOCK_SECON
                     return False
                 lock.unlink()
             except FileNotFoundError:
-                continue  # released meanwhile: try once more
-            except OSError:
+                pass  # released meanwhile: try once more
+            except PermissionError:
                 return False
             continue
-        except OSError:
-            return False
         try:
             os.write(handle, f'{os.getpid()}\n'.encode('ascii'))
         finally:
@@ -126,9 +123,11 @@ def check(clone: Path, env, now: datetime, max_age_hours: float = DAILY_MAX_AGE_
         return 0
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return 0
-    if not take_lock(lock, now):
+        if not take_lock(lock, now):
+            return 0
+    except OSError as error:
+        print(f'update check: its lock {config.posix(lock)} could not be made ({error.strerror or error}); nothing '
+              'checked.', file=sys.stderr)
         return 0
     try:
         if not _fresh(path, clone, now, max_age_hours):  # another check may have finished between the read and the lock

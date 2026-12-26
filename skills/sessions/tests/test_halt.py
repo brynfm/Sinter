@@ -129,11 +129,19 @@ def _console_resume(root, monkeypatch, answer):
     return sessions_halt.run_halt(root, {'PATH': '/usr/bin'}, NOW, 'resume', 'go on', False, state_of=alive)
 
 
-def test_the_owner_at_the_console_ends_a_halt(planned, capsys, monkeypatch):
-    # review j769 I1 (b): the user's own terminal, no session id, clears it.
-    assert halt(planned, 'stop') == 0
+@pytest.mark.parametrize('stored', ['read', 'no JSON', 'no JSON, a new stop over it'])
+def test_the_owner_at_the_console_ends_a_halt(planned, capsys, monkeypatch, stored):
+    # review j769 I1 (b): the user's own terminal, no session id, clears it. Fault: a halt nobody can read holds for good.
+    assert advance(planned, capsys, as_json=True)['sends']  # guns granted j1, j2 before
+    if stored != 'read':
+        with sessions._writing(project(planned)) as conn:
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, '{\"state\"')", (sessions_halt.SETTING,))
+    if stored != 'no JSON':
+        assert halt(planned, 'stop') == 0
+    assert advance(planned, capsys, as_json=True)['halt']['state'] == 'stop'
     assert _console_resume(planned, monkeypatch, lambda code: code) == 0
     assert 'halt' not in advance(planned, capsys, as_json=True)
+    assert sessions.run_go(planned, me(planned, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
 
 
 def test_a_failed_console_check_leaves_the_halt_standing(planned, capsys, monkeypatch):

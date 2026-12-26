@@ -29,10 +29,12 @@ class SeenStamp {
   declare latest: () => DashboardData | null
   declare pending: (id: string) => boolean
   declare terminalSession: () => Promise<string | null> // j404: the session the active opened terminal runs
+  declare eachMinute: () => void // other work on this timer, focused or not (olderWindow.ts)
   declare timer: ReturnType<typeof setInterval> | null
 
   constructor(locate: () => string | null, latest: () => DashboardData | null, pending: (id: string) => boolean,
-    terminalSession: () => Promise<string | null>) {
+    terminalSession: () => Promise<string | null>, eachMinute: () => void) {
+    this.eachMinute = eachMinute
     this.pending = pending
     this.terminalSession = terminalSession
     this.locate = locate
@@ -43,7 +45,10 @@ class SeenStamp {
   start(): void {
     this.stop()
     this.write(vscode.window.state)
-    this.timer = setInterval(() => this.write(vscode.window.state), SEEN_STAMP_MS)
+    this.timer = setInterval(() => {
+      this.write(vscode.window.state)
+      this.eachMinute()
+    }, SEEN_STAMP_MS)
   }
 
   write(state: vs.WindowState): void {

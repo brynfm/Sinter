@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace"))
 from unittest import mock
 
 from board_viewer import projection
-from board_viewer.projection import project
+from board_viewer.projection import owner_index, project
+from board_viewer.view import render
 
 
 AT = '2026-12-12T17:19:50Z'
@@ -129,6 +130,27 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(out['needs'][1]['title'], 'Command request')
         self.assertNotIn(SECRET, str(out))
 
+    def test_count_is_the_boards_own_list_else_the_older_summary(self):
+        older = board() | dict(askSummary={'open': 2}, sessions=[worker(asks=[ask()])])
+        self.assertEqual(project(older)['open'], 2)  # older data, and live.py's own board
+        listed = older | {'needs': {'count': 5, 'questions': 3, 'atPc': 2, 'items': [{'kind': 'prompt', 'atPc': True}]}}
+        self.assertEqual((project(listed)['open'], len(project(listed)['needs'])), (5, 1))
+        own = dict(name='scout', id='pi-1', why='(outside, unverified) "Which trail?"', run='', at='', later=False, gone=False, outside=True)
+        listed['needs']['items'].append({'kind': 'stuck', 'atPc': False, 'session': 'pi-1', 'own': own})
+        listed['piSessions'] = [dict(id='pi-1', name='scout', status=None, seenAt=AT, busy=False)]
+        out = project(listed)
+        need = out['needs'][-1]
+        self.assertEqual((need['ref'], need['title'], need['source'], need['state']),
+                         ('', '(outside, unverified) "Which trail?"', 'scout', 'Open'))
+        self.assertEqual(out['sessions'][owner_index(out, 'needs', need)]['title'], 'scout')
+        self.assertIn('Which trail?', render(out, section='needs', selected=1, width=120, height=24, theme='plain',
+                                             query=None, detail=False, banner='', interactive=True))
+        del listed['askSummary']
+        self.assertEqual(project(listed)['open'], 5)
+        for bad in ({}, [], {'count': True}, {'count': -1}):
+            with self.assertRaises(ValueError):
+                project(older | {'needs': bad})
+
     def test_unknown_count_and_ambiguous_command_are_never_guessed(self):
         src = board() | dict(sessions=[worker(asks=[ask(why=SECRET, run=SECRET)])])
         self.assertNotIn(SECRET, str(project(src)))
@@ -226,6 +248,19 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(project(source, links=True)["jobOwners"], owners)
         for private in (ID, "pi-two", "ag-three", "absent", SECRET):
             self.assertNotIn(private, json.dumps(owners))
+
+    def test_a_coordinator_outside_claude_is_its_own_tools_one_row(self):
+        """Fault: a Codex coordinator shown as a Claude chat beside its own row, its jobs left without an owner."""
+        row = dict(id='codex-1a2b3c4d', name='Planner', status='holder of coordinator', seenAt=None, busy=False)
+        co = dict(id=row['id'], name='Planner', running=True, harness='codex', lastSeen=None)
+        src = board() | dict(coordinator=co, codexSessions=[row], sessions=[worker()],
+                             jobs=[job(owner=dict(id=row['id'], name='Planner'))])
+        out = project(src, links=True)
+        lead, = [found for found in out['sessions'] if found['source'] == 'Codex']
+        self.assertEqual((lead['title'], len(out['sessions'])), ('Coordinator · Planner', 2))
+        self.assertEqual(list(out['jobOwners'].values()), [lead['key']])
+        alone, = project(src | dict(codexSessions=[], sessions=[], jobs=[]))['sessions']
+        self.assertEqual((alone['source'], alone['title'], alone['key']), ('Codex', 'Coordinator · Planner', lead['key']))
 
     def test_link_collisions_and_closed_coordinator(self):
         src = board() | dict(coordinator=dict(id="co", running=False, name="Lead"),
@@ -414,6 +449,20 @@ class RolesProjectionTests(unittest.TestCase):
         self.assertEqual(out['roles'], expected_roles(roles_board()['roles']))
         self.assertNotIn(SECRET, json.dumps(out))
         self.assertNotIn('4242', json.dumps(out['roles']))
+
+    def test_a_new_role_field_of_a_wrong_type_is_dropped_alone(self):
+        of_role = {'openJobs': (True, -1, '2'), 'sharedWith': ('tester', ['a b']), 'shownAs': (7, 'waiting for C:/raw')}
+        of_chat = {'chatName': ({}, ID), 'standby': (1, 'yes'), 'ownJobs': (None, 1.5)}
+        for key, values in {**of_role, **of_chat}.items():
+            for bad in (*values, 'absent'):
+                with self.subTest(key=key, bad=bad):
+                    src, want = roles_board(), expected_roles(roles_board()['roles'])
+                    pick = (lambda roles: roles[3]) if key in of_role else (lambda roles: roles[3]['members'][1])
+                    pick(src['roles'])[key] = bad
+                    if bad == 'absent':  # older data
+                        del pick(src['roles'])[key]
+                    del pick(want)[key]
+                    self.assertEqual(project(src)['roles'], want)
 
     def test_label_holding_a_path_is_blanked(self):
         out = project(roles_board())

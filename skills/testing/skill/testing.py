@@ -37,14 +37,17 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
+import git_start
 import testing_behind
 import testing_covered
 import testing_day
 import testing_done_when
 import testing_escapes
 import testing_findings
+import testing_first
 import testing_hold
 import testing_models
+import testing_moment
 import testing_once
 import testing_select
 import testing_shape_command
@@ -54,9 +57,14 @@ from testing_argv import cannot_start_reason as _cannot_start_reason
 import testing_budget
 import testing_lanes
 import testing_peak
+import testing_peak_reset
+import testing_proof
 import testing_rerun
+import testing_sandbox
 import testing_turn
 import testing_turn_wait
+import testing_where
+import testing_worth
 from testing_launch import (FAIL_CONTEXT_LINES, FAIL_MARKS, FAIL_SHOWN_LINES, NO_WINDOW, PAUSED_EXIT, POSIX_NICE,
                             TAIL_LINES, WINDOWS, Outcome, _log_failures, _log_lines, _log_tail, junit_all_skipped,
                             junit_ran_nothing, junit_times, kill_tree, run_command, start_command, test_popen_kwargs,
@@ -64,7 +72,7 @@ from testing_launch import (FAIL_CONTEXT_LINES, FAIL_MARKS, FAIL_SHOWN_LINES, NO
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _cover, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
                              _who, full_reuse, now_utc, pass_time, read_records, rebuild_status, stamp, target_reuse,
-                             committed_tree, proven_heads, with_shared)
+                             committed_tree, entry_id, proven_heads, with_shared)
 from testing_config import (FULL_KEYS, MAP_PATH, NAME_PATTERN, TARGET_KEYS, TOP_KEYS, Config, ConfigError, Full,
                             Target, _argv, _check_junit, _check_keys, _config_hash, _fail, _flag,
                             _optional_positive, _positive, _strings, load_config)
@@ -132,17 +140,17 @@ def matches(patterns: Sequence[str], path: str) -> bool:
 # core.longpaths: Windows git reads a file past 260 characters (a landing tree lies deeper than main) as deleted.
 
 def _run_git(cwd: Path, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes] | None:
-    try:
-        if stdin is None:
-            return subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                                  timeout=GIT_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
-        return subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=cwd, input=stdin, capture_output=True,
-                              timeout=GIT_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
+    try:  # own: a run starts this folder's own code anyway; a plan only what `git add` there does (_hash_objects)
+        return git_start.git(cwd, '-c', 'core.longpaths=true', *args, data=stdin, seconds=GIT_TIMEOUT_SECONDS, own=True)
     except (OSError, subprocess.SubprocessError):
         return None
 
 
 def _git(cwd: Path, *args: str, stdin: bytes | None = None) -> str | None:
+    return testing_moment.once((str(cwd), args, stdin), lambda: _ask_git(cwd, args, stdin))
+
+
+def _ask_git(cwd: Path, args: Sequence[str], stdin: bytes | None) -> str | None:
     proc = _run_git(cwd, args, stdin)
     if proc is None or proc.returncode != 0:
         return None
@@ -177,7 +185,20 @@ def _one_line(out: str | None) -> str | None:
     return text if text and '\n' not in text else None
 
 
+_COMMON_DIRS: dict[str, str] = {}  # a work tree's common git dir never changes while this process runs
+
+
 def _common_dir(root: Path) -> str | None:
+    key = os.path.abspath(root)
+    if key not in _COMMON_DIRS:
+        found = _ask_common_dir(root)
+        if found is None:
+            return None
+        _COMMON_DIRS[key] = found
+    return _COMMON_DIRS[key]
+
+
+def _ask_common_dir(root: Path) -> str | None:
     value = _one_line(_git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))  # git >= 2.31
     if value is not None and not value.startswith('-') and os.path.isabs(value) and os.path.isdir(value):
         return value
@@ -335,10 +356,10 @@ RANGE_SYNTAX = re.compile(r'\.\.|\^[-!@]')
 def resolve_commit(root: Path, ref: str) -> str | None:
     """The one commit REF names, as a full sha. None for a range (it would diff two commits and drop dirty files),
     an unknown ref, or anything that is not one commit."""
-    if not ref:
+    if not ref or ref.startswith('-'):  # an option: no commit is named so, and git_start raises on some
         return None
     out = _one_line(_git(root, 'rev-parse', '--verify', '--quiet', '--end-of-options', f'{ref}^{{commit}}'))
-    if out is None and not ref.startswith('-'):  # git < 2.30: rev-parse has no --end-of-options
+    if out is None:  # git < 2.30: rev-parse has no --end-of-options
         out = _one_line(_git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}'))
     return out if out is not None and COMMIT_SHA.match(out) else None
 
@@ -352,27 +373,35 @@ def _outside_agent_worktrees(paths: Iterable[str]) -> list[str]:
     return [path for path in paths if not path.replace('\\', '/').startswith(AGENT_WORKTREES)]
 
 
+INDEX_LISTING = ('ls-files', '-v', '-s', '-z')  # `<tag> <mode> <blob> <stage>\t<path>`
+
+
+def _index(root: Path) -> list[tuple[str, str]] | None:
+    """(`<tag> <mode> <blob> <stage>`, path) of each index entry."""
+    out = _git(root, *INDEX_LISTING)
+    return None if out is None else [(meta, path) for meta, _, path in
+                                     (record.partition('\t') for record in _nul_split(out))]
+
+
 def _hidden_paths(root: Path) -> dict[str, bool] | None:
     """Index entries `git status` never looks at: assume-unchanged (lowercase tag) or skip-worktree (`S`). Value:
     True when skip-worktree (absent on disk = a sparse checkout, not a deletion)."""
-    out = _git(root, 'ls-files', '-v', '-z')
-    if out is None:
-        return None
-    hidden: dict[str, bool] = {}
-    for record in _nul_split(out):
-        tag, path = record[0], record[2:]
-        if tag.islower() or tag == 'S':
-            hidden[path] = tag in 'Ss'
-    return hidden
+    index = _index(root)
+    return None if index is None else _hidden((meta[0], path) for meta, path in index)
+
+
+def _hidden(tagged: Iterable[tuple[str, str]]) -> dict[str, bool]:
+    return {path: tag in 'Ss' for tag, path in tagged if tag.islower() or tag == 'S'}
 
 
 def _absent(root: Path) -> tuple[str, ...] | None:
     """What HEAD holds and the disk does not, by choice: a sparse checkout's files, a submodule with no checkout
     (`path/`). None: git cannot say."""
-    hidden, listing = _hidden_paths(root), _git(root, 'ls-files', '-s', '-z')
-    if hidden is None or listing is None:
+    index = _index(root)
+    if index is None:
         return None
-    modules = [record.partition('\t')[2] for record in _nul_split(listing) if record.startswith('160000 ')]
+    hidden = _hidden((meta[0], path) for meta, path in index)
+    modules = [path for meta, path in index if meta[2:].startswith('160000 ')]
     return (*(path for path, skip in hidden.items() if skip and not os.path.lexists(os.path.join(root, path))),
             *(f'{path}/' for path in modules if not os.path.lexists(os.path.join(root, path, '.git'))))
 
@@ -385,7 +414,7 @@ def _changed_since(root: Path, ref: str) -> tuple[str, ...] | None:
     sha = resolve_commit(root, ref)
     if sha is None:
         return None
-    diff = _git(root, 'diff', '--name-only', '-z', '--no-renames', sha, '--')  # includes dirty tracked files
+    diff = _git(root, 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', sha, '--')  # dirty tracked files too
     untracked = _git(root, 'ls-files', '-z', '--others', '--exclude-standard')
     hidden = _hidden_paths(root)
     edited = _hidden_edited(root, hidden) if hidden is not None else None
@@ -502,7 +531,8 @@ def _stdin_path(path: str) -> str:
 
 
 def _hash_objects(root: Path, paths: Sequence[str]) -> list[str] | None:
-    """Blob ids as `git add` would store them (filters on: autocrlf, .gitattributes), in ONE git call."""
+    """Blob ids as `git add` would store them (filters on: autocrlf, .gitattributes), in ONE git call. So a plan too
+    starts a clean filter the person's config names: without it a file by LFS or git-crypt never counts as tested."""
     if not paths:
         return []
     if any('\n' in path for path in paths):  # --stdin-paths is line-based
@@ -514,32 +544,55 @@ def _hash_objects(root: Path, paths: Sequence[str]) -> list[str] | None:
     return ids if len(ids) == len(paths) else None
 
 
+def _file_modes(root: Path, paths: Sequence[str], held: Mapping[str, str]) -> dict[str, str]:
+    """The mode `git add` would store for each regular file: the index's (`held`) where the disk shows none (the bit:
+    Windows, core.fileMode false; a link kept as a file: core.symlinks false). Raises OSError for a file
+    that cannot be read."""
+    def is_on(setting: str) -> bool:
+        return (_git(root, 'config', '--get', '--type=bool', setting) or 'true').strip() == 'true'
+
+    links = {path for path in paths if held.get(path) == '120000'}
+    if links and is_on('core.symlinks'):
+        links = set()
+    from_disk = bool(paths) and not WINDOWS and is_on('core.fileMode')
+
+    def executable(path: str) -> bool:
+        return bool(os.stat(os.path.join(root, path)).st_mode & 0o100) if from_disk else held.get(path) == '100755'
+
+    return {path: '120000' if path in links else '100755' if executable(path) else '100644' for path in paths}
+
+
 def _link_blob(path: str) -> str:
     target = os.readlink(path)
     return _blob_id(_encode(target.replace('\\', '/') if WINDOWS else target))
 
 
+STATUS = ('--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames',
+          '--ignore-submodules=none')  # a submodule's `ignore = all` must not hide it
+
+
 def tree_entries(root: Path) -> dict[str, str] | None:
-    """Path -> blob id of the content git would commit now: HEAD's tree, with dirty and untracked (non-ignored)
+    """Path -> entry_id of the content git would commit now: HEAD's tree, with dirty and untracked (non-ignored)
     files re-hashed as the index would hold them, deleted files dropped. None when git fails or a submodule (or
     nested repository) has changes: no id, no reuse."""
-    status = _git(root, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
-                  '--no-renames', '--ignore-submodules=none')  # a submodule's `ignore = all` must not hide it
-    hidden = _hidden_paths(root)
-    if status is None or hidden is None:
+    status = _git(root, *STATUS)
+    index = _index(root)
+    if status is None or index is None:
         return None
+    hidden = _hidden((meta[0], path) for meta, path in index)
+    # A conflict's path is there once per stage: git add takes the mode of stage 2, else 1, else 3.
+    held = {path: meta.split(' ')[1] for meta, path in sorted(index, key=lambda e: {'3': 0, '1': 1}.get(e[0][-1], 2))}
     entries: dict[str, str] = {}
     gitlinks: set[str] = set()
-    if _git(root, 'rev-parse', '-q', '--verify', 'HEAD^{commit}') is not None:  # else unborn: start empty
-        listing = _git(root, 'ls-tree', '-r', '-z', '--full-tree', 'HEAD')
-        if listing is None:
-            return None
-        for record in _nul_split(listing):
-            meta, _, path = record.partition('\t')
-            _mode, kind, object_id = meta.split(' ', 2)
-            entries[path] = object_id
-            if kind == 'commit':
-                gitlinks.add(path)
+    listing = _git(root, 'ls-tree', '-r', '-z', '--full-tree', 'HEAD')
+    if listing is None and _git(root, 'rev-parse', '-q', '--verify', 'HEAD^{commit}') is not None:
+        return None  # else unborn: start empty
+    for record in _nul_split(listing or ''):
+        meta, _, path = record.partition('\t')
+        mode, kind, object_id = meta.split(' ', 2)
+        entries[path] = entry_id(mode, object_id)
+        if kind == 'commit':
+            gitlinks.add(path)
     to_hash: list[str] = []
     try:
         # Hidden-index entries are re-hashed as if dirty: status does not report their edits.
@@ -548,7 +601,7 @@ def tree_entries(root: Path) -> dict[str, str] | None:
             if path in gitlinks or path.rstrip('/') in gitlinks:
                 return None
             if os.path.islink(on_disk):
-                entries[path] = _link_blob(on_disk)
+                entries[path] = entry_id('120000', _link_blob(on_disk))
             elif os.path.isdir(on_disk):
                 return None  # a new submodule or a nested repository: hash-object cannot key it
             elif os.path.isfile(on_disk):
@@ -559,11 +612,12 @@ def tree_entries(root: Path) -> dict[str, str] | None:
                 # Deleted: absent on disk. Never read from the status code (`git rm --cached` gives `D ` and `??`).
                 entries.pop(path, None)
         blobs = _file_blobs(root, to_hash)
+        modes = _file_modes(root, to_hash, held)
     except OSError:
         return None
     if blobs is None:
         return None
-    entries.update(blobs)
+    entries.update({path: entry_id(modes[path], blob) for path, blob in blobs.items()})
     for path in _untracked_paths(status):  # a runner that lists tracked files only skips these
         if path in entries:
             entries[path] += UNTRACKED_MARK
@@ -739,11 +793,13 @@ FULL_TIMEOUT_BUDGETS = 2            # default full tier timeout: 2 x budget_minu
 FULL_TIMEOUT_FLOOR_SECONDS = 600
 
 
-def _busy_gate(env: Mapping[str, str], argv: Sequence[str], ignore_cpu: bool = False) -> testing_budget.Gate:
+def _busy_gate(env: Mapping[str, str], argv: Sequence[str], ignore_cpu: bool = False,
+               share: testing_budget.Share = testing_budget.Share()) -> testing_budget.Gate:
     """Pause, fewer pytest workers, or go (testing_budget.gate): `sessions.py busy --json` plus free memory. No
     sessions skill, or no answer: go as asked. `ignore_cpu`: another run's CPU never pauses or throttles this one."""
     resolved = resolve_argv(argv, env, Path('junit.xml'), None, Path('basetemp'))  # -n read as it will launch
-    return testing_budget.gate(_busy_load(env), resolved[0] if resolved else argv, ignore_cpu=ignore_cpu)
+    return testing_budget.gate(_busy_load(env), resolved[0] if resolved else argv, ignore_cpu=ignore_cpu,
+                               share=share)
 
 
 def _busy_load(env: Mapping[str, str]) -> dict[str, Any]:
@@ -791,6 +847,7 @@ def _paused_line(unit: str, reason: str) -> dict[str, Any]:
 LOCK_GRACE_SECONDS = 60
 LOCK_PENDING_TRIES = 40      # a delete-pending lock (Windows): this many waits of LOCK_PENDING_SECONDS, then held
 LOCK_PENDING_SECONDS = 0.05
+LOCK_GONE_TRIES = 5          # refusals, no lock there
 
 
 def _pid_running(pid: int) -> bool:
@@ -825,21 +882,41 @@ def _lock_holder_ended(holder: str) -> bool:
     return bool(match) and not _pid_running(int(match.group(1)))
 
 
-def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
-    """One run of a target at a time on this machine: locks/<unit>.lock, created exclusively. None = taken; else who
-    holds it. A lock whose holder pid has ended, or older than the longer of this timeout and the holder's own (a run
-    with fewer workers stretches it) plus a grace, is a dead run's: replaced."""
+def _live_holder(path: Path, timeout: float) -> tuple[str | None, str]:
+    """(who holds this lock now, its text). None: a dead run's: its pid has ended, or it is older than the longer of
+    `timeout` and the holder's own (fewer workers stretch it) plus a grace. OSError: no lock there."""
+    age = time.time() - path.stat().st_mtime
+    text = path.read_text(encoding='utf-8', errors='replace').strip()
+    holder = text.splitlines()[0] if text else 'another run'
+    held_for = max([timeout, *(int(found) for found in re.findall(r'^timeout (\d+)$', text, re.M))])
+    return (None if age > held_for + LOCK_GRACE_SECONDS or _lock_holder_ended(holder) else holder), text
+
+
+def _held_by_tree(folder: Path, name: str, timeout: float, tree: str) -> str | None:
+    """Who holds the lock when it is a live run of the same worktree, or of a runner that names none (an older one, or
+    one between its create and its write); else None."""
+    try:
+        holder, text = _live_holder(folder / 'locks' / f'{name}.lock', timeout)
+    except OSError:
+        return None
+    named = re.search(r'^tree (.*)$', text, re.M)
+    return holder if named is None or named[1] == tree else None
+
+
+def _take_lock(folder: Path, unit: str, timeout: float, tree: str = '') -> str | None:
+    """One run at a time of what the lock names (a target, or one of its copies: testing_copies) on this machine:
+    locks/<unit>.lock, created exclusively. None = taken; else who holds it. A dead run's lock is replaced (_live_holder)."""
     path = folder / 'locks' / f'{unit}.lock'
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        attempts, pending = 2, 0
+        attempts, pending, gone = 2, 0, 0
         while attempts > 0:
             try:
                 descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except PermissionError:
-                # Windows: the last holder's lock is delete-pending, so the create is refused though nobody holds it
-                # The file still there: wait for it to go, bounded. No file: a real fault, run without a lock.
-                if not os.path.lexists(path):
+                # Windows: a holder's lock is being deleted. None there each time: a real fault, run without a lock.
+                gone = 0 if os.path.lexists(path) else gone + 1
+                if gone > LOCK_GONE_TRIES:
                     raise
                 pending += 1
                 if pending > LOCK_PENDING_TRIES:
@@ -847,23 +924,20 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
                 time.sleep(LOCK_PENDING_SECONDS)
                 continue
             except FileExistsError:
-                attempts -= 1
+                attempts, gone = attempts - 1, 0
                 try:
-                    age = time.time() - path.stat().st_mtime
-                    text = path.read_text(encoding='utf-8', errors='replace').strip()
+                    holder, text = _live_holder(path, timeout)
                 except OSError:
                     continue  # released between the two calls
-                holder = text.splitlines()[0] if text else 'another run'
-                held_for = max([timeout, *(int(found) for found in re.findall(r'^timeout (\d+)$', text, re.M))])
-                if age <= held_for + LOCK_GRACE_SECONDS and not _lock_holder_ended(holder):
+                if holder is not None:
                     return holder
                 try:
                     path.unlink()
                 except OSError:
-                    return holder
+                    return text.splitlines()[0] if text else 'another run'
                 continue
             with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
-                handle.write(f'pid {os.getpid()}\ntimeout {math.ceil(timeout)}')
+                handle.write(f'pid {os.getpid()}\ntimeout {math.ceil(timeout)}' + (f'\ntree {tree}' if tree else ''))
             return None
     except OSError:
         return None  # a record folder that cannot take a lock: run without one, as without a record
@@ -871,10 +945,19 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
 
 
 def _release_lock(folder: Path, unit: str) -> None:
-    try:
-        (folder / 'locks' / f'{unit}.lock').unlink()
-    except OSError:
-        pass
+    """Only this process's own: one held past its age limit may be another run's by now."""
+    path = folder / 'locks' / f'{unit}.lock'
+    for _ in range(LOCK_PENDING_TRIES):
+        try:
+            if path.read_text(encoding='utf-8', errors='replace').splitlines()[:1] != [f'pid {os.getpid()}']:
+                return
+            path.unlink()
+        except PermissionError:  # Windows: another run reads it this instant; left behind it would hold the target
+            time.sleep(LOCK_PENDING_SECONDS)
+            continue
+        except OSError:
+            pass
+        return
 
 
 def _start_cpu_probe(env: Mapping[str, str]) -> subprocess.Popen | None:
@@ -1107,11 +1190,15 @@ def _timeout(config: Config, unit: str) -> float:
 
 
 def _expected(records: Sequence[Mapping[str, Any]], unit: str) -> float | None:
-    """Median wall seconds of the unit's last 10 passed runs ('full': the whole tier's); None without history."""
-    seconds = [s for r in records if r.get('kind') == 'run' and r.get('target') == unit and r.get('passed') is True
-               and not r.get('reused') and not r.get('files')  # a narrowed run times part of the target
-               and not (r.get('lane') and r.get('workers'))  # short lane's capped -n: slower than the map's
-               and (s := _number(r.get('seconds'))) is not None][-SLOWER_HISTORY:]
+    """Median wall seconds of the unit's last 10 passed runs ('full': the whole tier's, on all the slots it asked for
+    when any was); None without history."""
+    timed = [r for r in records if r.get('kind') == 'run' and r.get('target') == unit and r.get('passed') is True
+             and not r.get('reused') and not r.get('files')  # a narrowed run times part of the target
+             and not (r.get('lane') and r.get('workers'))  # short lane's capped -n: slower than the map's
+             and _number(r.get('seconds')) is not None]
+    if unit == 'full':
+        timed = [r for r in timed if not r.get('settled')] or timed
+    seconds = [_number(r.get('seconds')) for r in timed[-SLOWER_HISTORY:]]
     return round(statistics.median(seconds), 3) if seconds else None
 
 
@@ -1129,7 +1216,8 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
-MODULE_COMMANDS = {'sizes': testing_sizes, 'shape': testing_shape_command, 'turn': testing_turn_wait, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
+MODULE_COMMANDS = {'sizes': testing_sizes, 'shape': testing_shape_command, 'turn': testing_turn_wait, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered,
+                   'forget-peaks': testing_peak_reset, 'worth': testing_worth, 'where': testing_where, 'proof': testing_proof, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1159,6 +1247,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument('--except', dest='except_names', nargs='+', metavar='NAME',
                      help='with --full --no-record: leave these targets out (CI: targets a runner cannot run)')
     run.add_argument('--json', action='store_true', help='one JSON object on stdout')
+    run.add_argument('--no-first-look', action='store_true', help=testing_first.HELP)
     run.add_argument('--queue', action='store_true', help='wait up to QUEUE_MINUTES for the test turn (a background job run)')
     status = commands.add_parser('status', help='last runs, timings and flags')
     status.add_argument('--json', action='store_true', help='one JSON object on stdout')
@@ -1292,9 +1381,11 @@ class _Report:
 
 def _run(args: argparse.Namespace) -> int:
     turn = testing_turn.Turn()
+    testing_moment.begin()
     try:
         return _run_turn(args, turn)
     finally:
+        testing_moment.end()
         turn.release()  # after the record lines and status: a waiting run reuses them
 
 
@@ -1325,12 +1416,27 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             print(json.dumps({'exit': 2, 'error': problem}))
         return 2
     if getattr(args, 'one', None):
+        testing_moment.end()
         return _run_one(config, root, args, report)
     folder = record_dir(root, os.environ)
+    proof = args.plan or testing_once.unlimited(args.job, os.environ)  # push-main reads the plan, land the gate's run
+    project_folder = folder
+
+    def recorded() -> list[dict[str, Any]]:
+        return with_shared(testing_sandbox.run_records(project_folder, root, os.environ, proof), os.environ)
+
+    if not (args.no_record or args.plan):
+        folder, unwritten = testing_sandbox.run_folder(folder, root, os.environ)
+        if unwritten:
+            args.no_record = True
+            report.note(f'run not recorded: {unwritten}')
+        elif said := testing_sandbox.run_note(os.environ):
+            report.note(said)
     turn.records = None if args.no_record else folder  # its wait for the turn: waits.jsonl beside runs.jsonl
-    records = with_shared(read_records(folder), os.environ)
+    records = recorded()
     now = now_utc()
     if getattr(args, 'failed', False):
+        testing_moment.end()
         return testing_rerun.run_failed(config, root, args, report, records, folder, turn, sys.modules[__name__])
     if args.fix and (args.target or args.files or args.main or args.full or not args.since):
         message = 'REFUSED: --fix needs --since BASE and no --target, --files, --main or --full'
@@ -1340,11 +1446,12 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         return 2
     # One reading of the ref: it may move while this run waits or its tests run, and the job's line names this base.
     base = args.select_since = resolve_commit(root, args.since) if args.since else None
+    any_job = True
     if args.fix:  # selects from the change since the job's last run
         fixed_job = testing_once.job_id(root, args.job, args.since, os.environ)
         last = None if fixed_job is None else testing_once.last_run(records, fixed_job)
         if (start := testing_once.fix_start(last, base)) and _same_map(root, start):  # else the whole range again
-            args.select_since = start
+            args.select_since, any_job = start, last is not None and last.get('any_job') is True
     plan = plan_run(config, root, records, args, now)
     if plan.error is not None:
         message = f'{plan.error}; pick --since REF, --files, --target NAME or --full'
@@ -1369,12 +1476,10 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     job = None
     if not (args.full or args.main or args.no_record or args.plan or turn.nested):  # one targeted run per job
         job = testing_once.job_id(root, args.job, args.since, os.environ)
-        warning = None if job is None else testing_once.subject_warning(root, job, args.since)
-        if warning:
-            report.note(warning)
         done = None if job is None else testing_once.last_run(records, job)
         head_now = testing_once._git(root, 'rev-parse', 'HEAD').strip()
-        dirty = bool(testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip())
+        state = _git(root, *STATUS)
+        dirty = state is None or any(not record.startswith('?? ') for record in _nul_split(state))
         why = _plan_unproven(config, root, plan, base)[1] if job is not None and base and not args.only else None
         if why:  # known before the tests: they would only have to run again
             report.note(f"will not be the job's proof: {why}")
@@ -1397,7 +1502,10 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             return 2
     plan.shape_flags, plan.shape_exempt, shape_said = testing_shape_command.run_lines(root, args.since, plan.touched,
                                                                                       config)  # exit unchanged
+    testing_moment.end()
     if not args.plan:
+        if not args.no_first_look and testing_first.failed(config, root, records, plan, report, sys.modules[__name__]):
+            return report.finish(1)
         holder = testing_lanes.turn_or_holder(turn, config, root, records, plan, report, sys.modules[__name__])
         if holder is not None:
             report.note(testing_turn.paused_note(holder))
@@ -1415,9 +1523,11 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                 _append_lines(folder, [_paused_line(unit, 'own load')])
             return report.finish(PAUSED_EXIT)  # the turn goes at release, after the record line
         if turn.descriptors:  # the run that held it may have passed the same content
-            records = with_shared(read_records(folder), os.environ)
+            records = recorded()
             now = now_utc()
+            testing_moment.begin()
             fresh = plan_run(config, root, records, args, now)
+            testing_moment.end()
             widened = fresh.full and not plan.full  # its slots were taken for a targeted run: never the full tier
             # nor a unit the slot info does not name: another worktree checks the info before running it
             planned = {u for u in plan.units if u not in plan.reused}
@@ -1440,7 +1550,9 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     first = testing_lanes.first_unit(ctx, to_run)
     if plan.full and first is not None and not args.plan and not turn.nested:  # --full or a fallback: one heavy run
         first_argv = _unit_command(config, first, plan, root)[0]
-        gates[first] = testing_turn.wait_for_memory(lambda: _busy_gate(os.environ, first_argv), report.note)
+        gates[first] = testing_turn.wait_for_memory(lambda: _busy_gate(
+            os.environ, first_argv, share=testing_lanes.worker_share(ctx, first, first_argv, not turn.others_held())),
+            report.note)
         if (busy := gates[first].pause) is not None:
             report.note(f'PAUSED: the machine is busy ({busy}): the full tier waits for a free machine'
                         + _place_kept(turn))
@@ -1499,7 +1611,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         return report.finish(0)
 
     recordable = not args.no_record
-    with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
+    with tempfile.TemporaryDirectory(prefix='sinter-tests-', ignore_cleanup_errors=True) as temp:
         work = folder
         try:
             if not recordable or not to_run:
@@ -1520,23 +1632,26 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             if recordable:
                 done = [u for u in ran.started if outcomes[u].word in ('PASS', 'FAIL')]
                 lines = [*_run_fields(_record_lines(config, root, plan, done, outcomes, report, tier_line=False,
-                                                    fresh=args.fresh, ran=ran), turn),
+                                                    fresh=args.fresh, ran=ran), turn, job),
                          _paused_line(unit, reason)]
                 if _append_lines(folder, lines):
                     rebuild_status(folder, config, main_root(root), now)
             return report.finish(PAUSED_EXIT)
         lines = _run_fields(_record_lines(config, root, plan, ran.started, outcomes, report, fresh=args.fresh,
-                                          ran=ran), turn)
+                                          ran=ran), turn, job)
         if job is not None and not args.only:  # --only: a part, the job's run is still to come
             head, why = _plan_unproven(config, root, plan, base)
             line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base, why is None,
-                                         fix=fixing)
+                                         fix=fixing, not_run=[unit for unit in to_run if unit not in outcomes],
+                                         any_job=any_job)
             # all reused: never a line that would hide an earlier failure or vanished test, or repeat a proof
             news = done is None or not (done.get('failed') or done.get('gone')) \
                 and testing_once.fix_start(done, base) != head
             if line and (outcomes or why is None and base and (fixing or news)):
                 lines = [*lines, line]
-            if base and why:
+            if line and line.get('not_run'):
+                report.note(testing_once.not_run_text(line['not_run']))
+            elif base and why:
                 report.note(testing_once.unproven_note(why, bool(line and line['failed'])))
 
     main_folder = main_root(root)
@@ -1551,6 +1666,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
 
     words = [outcome.word for outcome in outcomes.values()]
     code = 1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words else 0
+    if job is not None and not args.only:
+        say_repeated(config, records, [unit for unit, outcome in outcomes.items() if outcome.word == 'FAIL'], report)
     proved = bool(plan.units) and all(u in plan.reused or (u in outcomes and outcomes[u].word == 'PASS')
                                       for u in plan.units)
     if code == 0 and plan.uncovered:  # a path no target covers is never green
@@ -1566,6 +1683,12 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                f'{counts + ", " if counts else ""}{len(plan.reused)} reused; flags: '
                + ('; '.join(flags) if flags else 'none'))
     return report.finish(code)
+
+
+def say_repeated(config: Config, records: Sequence[Mapping[str, Any]], failed: Sequence[str], report: _Report) -> None:
+    heavy = [unit for unit in failed if _is_heavy(config, records, unit, unit == 'full')]
+    for text in testing_once.repeated(records, heavy, _who()['session'], now_utc().timestamp()):
+        report.note(text)
 
 
 def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Report) -> int:
@@ -1587,7 +1710,7 @@ def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Repo
         outcome = Outcome(name, 'CANNOT RUN', None, 0.0, now_utc(), _cannot_start_reason(argv, os.environ))
         report.say(f'{"CANNOT RUN":<11}{name}  ({outcome.reason})')
         return report.finish(3)
-    with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
+    with tempfile.TemporaryDirectory(prefix='sinter-tests-', ignore_cleanup_errors=True) as temp:
         work = Path(temp)
         for sub in ('logs', 'junit'):
             (work / sub).mkdir(exist_ok=True)
@@ -1646,6 +1769,9 @@ def _unproven(config: Config, root: Path, tested: Mapping[str, str] | None, base
         return head, testing_once.OUTSIDE
     if not same or _git(root, 'status', '--porcelain', '--untracked-files=no') != '':
         return head, testing_once.NOT_HEAD
+    edited = _hidden_edited(root, _hidden_paths(root) or {})  # assume-unchanged files: status is silent about them
+    if edited is None or any(counted(path) or read(path) for path in edited):
+        return head, testing_once.NOT_HEAD
     try:
         same_map = load_config(root) == config  # read at the start, before any wait for a turn
     except ConfigError:
@@ -1669,12 +1795,12 @@ def _place_kept(turn: testing_turn.Turn) -> str:
     return f'; {testing_turn.reserved_note()}' if turn.reserve_place() else ''
 
 
-def _run_fields(lines: list[dict[str, Any]], turn: testing_turn.Turn) -> list[dict[str, Any]]:
-    """Run lines gain the slots this run held, what each overlapped and how long it waited; a measured peak names
-    how it was measured (a reserve reads only peaks measured this machine's way)."""
+def _run_fields(lines: list[dict[str, Any]], turn: testing_turn.Turn, job: str | None = None) -> list[dict[str, Any]]:
+    """Run lines gain their job, the slots this run held, what each overlapped and how long it waited; a measured peak
+    names how it was measured (a reserve reads only peaks measured this machine's way)."""
     for line in lines:
         if line.get('kind') == 'run':
-            line.update(turn.run_fields(line.get('target')))
+            line.update(turn.run_fields(line.get('target')), **({'job': job} if job else {}))
             if line.get('peak_rss_bytes') is not None:
                 line['peak_scope'] = testing_peak.PEAK_SCOPE
     return lines
@@ -1733,7 +1859,7 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
     if plan.full and tier_line:
         tier = [outcomes[u] for u in to_run]  # the targets run now; the others (partial_reuse) rest on their passes
         passed = all(o.word == 'PASS' for o in tier)
-        first_bad = next((o for o in tier if o.word != 'PASS'), None)
+        first_bad = min((o for o in tier if o.word != 'PASS'), key=lambda o: o.reason == 'timeout', default=None)
         timed = [o.test_seconds for o in executed]
         seconds, started, cpu = testing_lanes.tier_timing(ran, tier)  # side by side: wall, earliest, first reading
         summary = Outcome('full', 'PASS' if passed else 'FAIL', 0 if first_bad is None else first_bad.exit,
@@ -1744,6 +1870,7 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                           sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
                           cpu_percent=cpu,
                           processes=outcomes['full'].processes if 'full' in outcomes else None,
+                          peak_rss_bytes=outcomes['full'].peak_rss_bytes if 'full' in outcomes else None,
                           workers=next((o.workers for o in tier if o.workers), None))
         skipped = {n for n, o in outcomes.items() if o.reason == 'all skipped'}  # left out: a partial reuse reruns it
         covers = None if plan.entries is None else \
@@ -1783,7 +1910,9 @@ def _status(args: argparse.Namespace) -> int:
     folder = record_dir(root, os.environ)
     status = rebuild_status(folder, config, main_root(root), now_utc())
     status['behind'] = testing_behind.open_failures(folder)  # landed work's open failures (behind passes)
-    lines = [*_status_lines(status), *testing_behind.status_lines(folder)]
+    if sandboxed := testing_sandbox.last_runs(folder, root):  # shown apart: no field a reader takes as proof
+        status['sandbox_runs'] = sandboxed
+    lines = [*_status_lines(status), *testing_sandbox.status_lines(sandboxed), *testing_behind.status_lines(folder)]
     print(json.dumps(status, indent=2) if args.json else '\n'.join(lines))
     return 0
 
@@ -1805,6 +1934,9 @@ def _checked() -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if (refused := testing_sandbox.refusal(args, os.environ)) is not None:
+        print(refused, file=sys.stderr)
+        return 2
     if args.command == 'check-map':
         return _check_map(args.tracked)
     if args.command == 'run':
@@ -1821,4 +1953,8 @@ if __name__ == '__main__':
         _reconfigure = getattr(_stream, 'reconfigure', None)
         if _reconfigure is not None:
             _reconfigure(errors='backslashreplace')  # a path the console code page cannot show never crashes output
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print('\nStopped (Ctrl+C): the tests it started have ended.', file=sys.stderr)
+        sys.exit(130)

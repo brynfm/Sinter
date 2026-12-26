@@ -94,7 +94,7 @@ before BRIEF or MERGE; never hand-edit the generated files.
    New page → also do § New page registration in [REFERENCE.md](REFERENCE.md).
 5. Verify (don't skip): `python -c "from gui.app import create_app; create_app()"`
    then render the page function. Optionally the Playwright click-through from
-   `CLAUDE.md`. Record the result in `MERGE_NOTES.md`.
+   the project's guide. Record the result in `MERGE_NOTES.md`.
 
 ## Guardrails
 

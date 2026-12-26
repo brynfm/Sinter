@@ -11,14 +11,15 @@ from pathlib import Path
 from sessions_base import (
     CHEAP_CONTEXT, CLEARED_STUCK_HOURS, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES, FRESH_START_SECONDS,
     HANDOVER_STUCK_HOURS, STUCK_OVERDUE_TIMES, WAIT_STUCK_HOURS, _parse_stamp, _text, Record, STALE_GAP_MINUTES,
-    STALE_MINUTES, _stamp)
-from sessions_files import SessionFile, Status
+    STALE_MINUTES, _stamp, QUIET_MINUTES)
+from sessions_files import agents_running, SessionFile, Status
 from sessions_ask_items import Ask, asks_on_user, stuck_on_user
-from sessions_coordination import Coordinator
+from sessions_coordination import CoordinatorRecord
 from sessions_background import is_working
 from sessions_directory import Directory, Dormant, Row
 from sessions_park import park_of
 from sessions_day import _clearance_of, _started_today, _working
+from sessions_here_line import _file_status  # noqa: F401  (re-exported)
 from sessions_reopen import _dashboard_json
 from sessions_seen import read_seen
 
@@ -29,6 +30,17 @@ def _warm_deadline(row: Row) -> datetime | None:
     busy = row.record is not None and row.record.status == 'busy'
     cheap = row.warmth.context is not None and row.warmth.context < CHEAP_CONTEXT
     return None if busy or cheap else row.warmth.warm_until
+
+
+def quiet_since(row: Row, now: datetime, saved: tuple[int, str] | None, pi_runs: int) -> datetime | None:
+    """Since when a running turn has made no step, once that is QUIET_MINUTES: it may hang. None: not busy, not checked,
+    or an agent of its own at work (`saved`: its count and when, as project_agents gives it). Its end is a step too."""
+    record = row.record
+    if record is None or record.status != 'busy' or _unchecked(row) or pi_runs or agents_running(record, saved):
+        return None
+    signs = (record.status_updated_at, row.warmth.stepped_at, _parse_stamp(saved[1]) if saved is not None else None)
+    since = max((sign for sign in signs if sign is not None), default=None)
+    return since if since is not None and now - since >= timedelta(minutes=QUIET_MINUTES) else None
 
 
 def _unchecked(row: Row) -> bool:
@@ -89,7 +101,7 @@ def _stuck_job_view(row) -> dict:
             'closedAt': row['closed_at'], 'origin': row['origin']}
 
 
-def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
+def _stuck_work(coordinator: CoordinatorRecord | None, directory: Directory, files: Mapping[str, SessionFile],
                 jobs: Mapping[int, Mapping], now: datetime) -> list[StuckWork]:
     """Each session's stuck work, running sessions then closed ones. A queued job never cleared waits by design: only a
     grant flags. A grant: clearance left, its session neither busy nor waiting (a prompt, an ask, a stuck line, a
@@ -178,10 +190,6 @@ def _stuck_on_user(file: SessionFile | None) -> bool:
 def _asks_of(file: SessionFile | None) -> list[Ask]:
     """The asks that wait on the user (an answered one waits on its session: j142)."""
     return asks_on_user(file.asks) if file is not None else []
-
-
-def _file_status(file: SessionFile | None) -> Status | None:
-    return file.status if file is not None else None
 
 
 def _closed_on_board(directory: Directory) -> list[Dormant]:
@@ -273,7 +281,7 @@ def _minutes_since(moment: datetime | None, now: datetime) -> int | None:
     return None if moment is None else max(0, int((now - moment).total_seconds() // 60))
 
 
-def _day_done_and_running(coordinator: Coordinator, directory: Directory, holder: Record | None, now: datetime,
+def _day_done_and_running(coordinator: CoordinatorRecord, directory: Directory, holder: Record | None, now: datetime,
                           files: Mapping[str, SessionFile]) -> tuple[int, int]:
     """Today's starts as done and running: running = a working session whose latest start is today's, done = the
     rest."""

@@ -226,16 +226,14 @@ def agy_above(pid: int, rows: list[Process]) -> int | None:
 
 
 def is_codex(row: Process) -> bool:
-    """Codex CLI: its own exe (`codex`, `codex.exe`), or `node` whose script argument sits in its npm package (a
-    shell or linter naming the package is no Codex). Unverified on a machine running Codex (plan T1 S-X): built from
-    the package layout only."""
+    """Codex's exe or an app helper (`codex*`), or `node` running a script of its npm package."""
     if _short_name(row.name) != 'node':
-        return _short_name(row.name) == 'codex'  # pin data, checked against harnesses.json by the pin test
+        return _short_name(row.name).startswith('codex')  # pin data, checked against harnesses.json by the pin test
     return runs_codex_cli(command_arguments(row.command))
 
 
 def codex_above(pid: int, rows: list[Process]) -> int | None:
-    """The nearest Codex CLI process (`is_codex`) above `pid`, `_owner`'s id-reuse rule; None: none, or `pid` unlisted."""
+    """The nearest Codex process (`is_codex`) above `pid`, `_owner`'s id-reuse rule; None: none, or `pid` unlisted."""
     by_id = {row.pid: row for row in rows}
     own = by_id.get(pid)
     return None if own is None else _nearest_above(own, by_id, is_codex)

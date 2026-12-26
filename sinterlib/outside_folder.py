@@ -87,10 +87,16 @@ class Folder:
     def _reply_name(packet: str) -> str:
         return packet.removesuffix('.md') + REPLY
 
+    def _replies(self, name: str) -> dict[str, Path]:
+        places = {packet: self.folder / self._reply_name(packet) for packet in self.entries[name]['packets']}
+        return {packet: place for packet, place in places.items() if place.exists()}
+
+    def has_reply(self, name: str) -> bool:
+        return bool(self._replies(name))
+
     def replies(self, name: str) -> dict[str, Any]:
         """Packet -> its reader's answer; a packet without one is left out."""
-        places = {packet: self.folder / self._reply_name(packet) for packet in self.entries[name]['packets']}
-        return {packet: read_json(place) for packet, place in places.items() if place.exists()}
+        return {packet: read_json(place) for packet, place in self._replies(name).items()}
 
     def ruling(self, name: str) -> Any | None:
         place = self.folder / f'{name}{RULING}'

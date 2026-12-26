@@ -200,7 +200,7 @@ Keep checks and protections in place from day one. An empty folder needs no audi
 1. Use the trusted Sinter new-project skill to verify this note. Confirm the folder and check for an existing
    workspace coordinator. Keep this note local and separate from source briefs. Start with the survey.
 2. Confirm the product name, intended users, privacy and permission to use any source before reading it.
-   Get approval for setup and design depth. Keep shared guides optional.
+   Get approval for setup and design depth.
 3. Start with one Coordinator session. Present the first useful result and its checks for design approval.
    Recheck the merged stack catalog. Review the chosen stack, its alternatives and any hidden pieces.
 4. On approved setup use the staged roster. Prepare each role's brief, trigger and expected evidence.

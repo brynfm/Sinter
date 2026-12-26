@@ -517,7 +517,7 @@ def test_plain_rollback_antigravity_names_migrate_rollback(tmp_path, capsys, cas
     """Review T10b I-1: Antigravity's write root is its plugin folder; both guards read migrate's own root and check
     Antigravity in pending.json: (a) its install pending, (b) its newest manifest from the old commit, (c) a migrate
     rollback open (killed right after it started). The command line takes no `rollback --harness` and refuses
-    Antigravity first (CLAUDE_ONLY, with the Claude record set aside so Antigravity is the one recorded): pinned."""
+    Antigravity first (NOT_FOR_ANTIGRAVITY, with the Claude record set aside so Antigravity is the one recorded): pinned."""
     built, checkout = _home(tmp_path)
     assert _apply(built, checkout) == 0
     pending = json.loads((_stamp_dir(built) / PENDING_FILE).read_text(encoding='utf-8'))['harnesses']
@@ -544,7 +544,7 @@ def test_plain_rollback_antigravity_names_migrate_rollback(tmp_path, capsys, cas
     if case == 'rollback_open':  # a half run: the old-install gate refuses first (spec line 110, review T13a I-1)
         assert f'migrate --rollback {STAMP}' in out.splitlines()[0], out
     else:
-        assert out == config.CLAUDE_ONLY.format(what='rollback') + '\n'
+        assert out == config.NOT_FOR_ANTIGRAVITY.format(what='rollback') + '\n'
     assert _tree(tmp_path) == before
 
 

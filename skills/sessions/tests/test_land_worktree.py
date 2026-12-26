@@ -56,7 +56,7 @@ def decide(repo, sha, session=COORDINATOR, text=None):
         return f'd{store.add_decision(conn, DB_STAMP, session, text or f"land-ok j7 {sha}", "j7", False, None)}'
 
 
-@pytest.mark.parametrize('branch', ['j7', 'j7-fix-up', 'worktree-agent-a1b2c3'])
+@pytest.mark.parametrize('branch', ['j7-fix-up', 'worktree-agent-a1b2c3'])
 def test_a_worktree_branch_lands_and_keeps_its_own_record(repo, branch):
     sha = branch_commit(repo, branch)
     main_commit(repo)

@@ -10,7 +10,7 @@ them). Offer to note it in the organisation's own repo; the user's call.
 When: the user asks ("contribute this project's pieces to stacks", its roles too), or the contribute rule offers
 it (installed only where the person said yes at install).
 
-1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
+1. Read the project's own records: README, the project's guide, dependency files, decision records (grep first; at most 150
    lines a read). Run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` and `show` the entries the project overlaps.
 2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
    correction, new stack, tools for a stack (a skill, plugin or mod that helped or failed: what for, how long),

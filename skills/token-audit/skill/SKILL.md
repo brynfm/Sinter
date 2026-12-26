@@ -10,7 +10,7 @@ Report only. Change no file, no setting. Measure, never estimate; a thing not me
 Script: `python "${CLAUDE_SKILL_DIR}/audit.py"` (`python3` where `python` is absent).
 
 1. `audit.py due`: `due: <reasons>` or `not due`. Routine run, not due -> stop, one line. Asked by the user -> go on.
-2. `audit.py report --project <project folder>`: seven sections + draft table.
+2. `audit.py report --project <project folder>`: the sections + draft table.
 3. Fill UNKNOWNs only a session sees:
    - Tool deferral: `ToolSearch` in your tool list = ACTIVE, else NOT. Say loudly when `report` names a proxy variable: docs for the current version decide whether it turns deferral off (`claude-code-guide` agent; unverified claim from one video).
    - Connectors and cloud scheduled tasks: your deferred tool names (`mcp__...`); `RemoteTrigger` list when available, else UNKNOWN.
@@ -27,4 +27,4 @@ Script: `python "${CLAUDE_SKILL_DIR}/audit.py"` (`python3` where `python` is abs
 Findings needing work go to the session that owns them, as a job (`/sessions`), never fixed here.
 
 Weights: input-equivalent at API price ratios: uncached 1, cache write 5 min 1.25, 1 h 2, cache read by model (`READ_WEIGHTS`: pricing page), output 5; each model in its own input price, so a Sonnet token counts like an Opus one. A plan's limit may weigh differently: shares, not money.
-Thresholds (memory 5k one file, 10k total; shell 8k chars): `audit.py` constants, one video's rules of thumb, kept as flags.
+Thresholds (memory files, shell results): `audit.py` constants, one video's rules of thumb, kept as flags.

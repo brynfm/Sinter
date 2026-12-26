@@ -3,17 +3,19 @@ session's warmth from that request. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import mmap
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sessions_base import CHEAP_CONTEXT, _one_line, _parse_moment, Record, SESSION_ID, WARM_MINUTES
 
 START_SETTLE_SECONDS = 30  # a state set this soon after the session started is its first, not the user talking
 TRANSCRIPT_TAIL = 256 * 1024  # how much of a transcript's end is read for its last request
+TRANSCRIPT_REACH = (TRANSCRIPT_TAIL, 4 << 20, 64 << 20)  # and further, where pictures or long outputs fill it
 REQUEST_NEEDLE = b'"usage"'  # a line worth parsing for a request: whatever its spacing or key order
 TITLE_NEEDLE = b'"type":"custom-title"'
 
@@ -84,24 +86,31 @@ def _title_in_line(raw: bytes, session_id: str) -> str | None:
 
 
 class RequestNotInTail(LookupError):
-    """read_last_request: the transcript is longer than its tail and the tail holds no request. The last one, if the
-    conversation has one, lies further back (a huge tool result after it), so "none" would be a guess."""
+    """read_last_request: the transcript is longer than TRANSCRIPT_REACH and holds no request there: "none" would be a guess."""
 
 
 def read_last_request(transcript: Path) -> tuple[datetime, int] | None:
-    """The session's newest model request in its transcript's last TRANSCRIPT_TAIL bytes: when it began, and the
+    """The session's newest model request in its transcript's end (TRANSCRIPT_REACH): when it began, and the
     prompt it carried (input + cache read + cache write tokens). A response is a row per content block, all with one
     `message.id`, the last stamped when the response ended; the cache's hour runs from the request, so the time is the
     earliest of those rows (a row with no id stands alone). None: none in a transcript read whole (an empty or new
     conversation), or the newest row's time cannot be read (never an older request's time for it). Raises OSError when
-    the file cannot be read, and RequestNotInTail when a longer file's tail holds none.
+    the file cannot be read, and RequestNotInTail when a longer file's end holds none.
 
     Read from the end by rfind, as read_title does. A line the tail cuts at its start, and a line half written (the
     session is appending), fail to parse and are passed over."""
     with open(transcript, 'rb') as handle:
         size = os.fstat(handle.fileno()).st_size
-        handle.seek(max(0, size - TRANSCRIPT_TAIL))
-        tail = handle.read()
+        for reach in TRANSCRIPT_REACH:
+            handle.seek(max(0, size - reach))
+            is_found, request = _newest_request(handle.read())
+            if is_found or size <= reach:
+                return request
+    raise RequestNotInTail
+
+
+def _newest_request(tail: bytes) -> tuple[bool, tuple[datetime, int] | None]:
+    """Whether `tail` holds a request, and the newest; None with True: its time cannot be read."""
     end = len(tail)
     latest: tuple[int, str | None] | None = None  # the newest request's prompt, and its response's id
     began: datetime | None = None  # the earliest row of that response
@@ -118,7 +127,7 @@ def read_last_request(transcript: Path) -> tuple[datetime, int] | None:
         at, context, response = found
         if latest is None:
             if at is None:
-                return None
+                return True, None
             latest, began = (context, response), at
             if response is None:
                 break
@@ -126,11 +135,7 @@ def read_last_request(transcript: Path) -> tuple[datetime, int] | None:
             break  # the response before
         elif at is not None and began is not None:
             began = min(began, at)
-    if latest is not None and began is not None:
-        return began, latest[0]
-    if size > TRANSCRIPT_TAIL:
-        raise RequestNotInTail
-    return None
+    return (True, (began, latest[0])) if latest is not None and began is not None else (False, None)
 
 
 def _request_in_line(raw: bytes) -> tuple[datetime | None, int, str | None] | None:
@@ -175,6 +180,7 @@ class Warmth:
     idle_minutes: int | None = None
     context: int | None = None
     last_request_at: datetime | None = None
+    stepped_at: datetime | None = dataclasses.field(default=None, compare=False)  # its last request, else the file's last write
 
     @property
     def warm_until(self) -> datetime | None:
@@ -184,12 +190,13 @@ class Warmth:
 
 def session_warmth(record: Record, transcript: Path | None, now: datetime) -> Warmth:
     """A running session's warmth from its transcript's last request. No transcript, or no request in it (an empty
-    tab, a conversation new after /clear): warm. A transcript that cannot be read, or whose tail holds no request
+    tab, a conversation new after /clear): warm. A transcript that cannot be read, or whose end holds no request
     though the file is longer: the record's last state change stands for the request, unless it was set as the
     process started (a reload restarts every session, and each sets its first state) or is missing: then warm. File
     times say nothing: a reload or a queued line appends with no request."""
     at: datetime | None = None
     context: int | None = None
+    stepped: datetime | None = None
     if transcript is not None:
         try:
             found = read_last_request(transcript)
@@ -200,5 +207,9 @@ def session_warmth(record: Record, transcript: Path | None, now: datetime) -> Wa
                 at = changed
         else:
             at, context = found if found is not None else (None, None)
+            stepped = at
+        if stepped is None:
+            with contextlib.suppress(OSError):
+                stepped = datetime.fromtimestamp(transcript.stat().st_mtime, timezone.utc)
     cold, idle = warmth(record.status, at, context, now)
-    return Warmth(cold=cold, idle_minutes=idle, context=context, last_request_at=at)
+    return Warmth(cold=cold, idle_minutes=idle, context=context, last_request_at=at, stepped_at=stepped)

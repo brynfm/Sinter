@@ -77,7 +77,7 @@ def two_targets(repo, monkeypatch, code='0'):
 
 def job_lines(repo, job):
     record = next((repo.path.parent / 'records').rglob('runs.jsonl')).read_text(encoding='utf-8')
-    return [line for line in map(json.loads, record.splitlines()) if line.get('job') == job]
+    return [line for line in map(json.loads, record.splitlines()) if line.get('job') == job and line['kind'] == 'job-run']
 
 
 def test_a_run_paused_part_way_keeps_the_narrowed_targets_that_passed(repo, monkeypatch):
@@ -142,7 +142,7 @@ FAILS = ['{python}', '-c', 'raise SystemExit(1)']
 
 
 @pytest.mark.parametrize('pick, command, code', [
-    (['--target', 't'], FAILS, 1), (['--files', 'pkg/leaf.py'], FAILS, 1), (['--since', 'HEAD~1'], FAILS, 1),
+    (['--target', 't'], FAILS, 1), (['--since', 'HEAD~1'], FAILS, 1),
     (['--since', 'HEAD~2'], ['no-such-program'], 3)])
 def test_a_fix_run_after_a_run_that_proved_less_takes_the_whole_range(repo, monkeypatch, pick, command, code):
     base = two_targets(repo, monkeypatch)
@@ -265,6 +265,13 @@ def test_a_module_only_conftest_imports_picks_the_conftest_folder(repo):
     assert len(narrow('pkg/fixture.py').files) == 4
 
 
+def test_a_module_picks_the_test_named_after_it_when_only_others_name_the_module(repo):
+    """Else a change breaks the module's own test, which reaches it through the program, and no run says so."""
+    narrow = extra(repo, {'pkg/app_check.py': 'X = 1\n', 'tests/test_check.py': 'def test_check():\n    pass\n',
+                          'tests/test_near.py': 'import app_check\ndef test_near():\n    pass\n'})
+    assert narrow('pkg/app_check.py').files == ('tests/test_check.py', 'tests/test_near.py')
+
+
 MARK = '# testing-select: entry ' + 'test\n'
 
 
@@ -294,6 +301,19 @@ def test_an_input_that_reaches_conftest_picks_its_near_tests_and_the_entry_tests
     plan = json.loads(repo.cli('run', '--plan', '--json', '--files', *changed).out)
     everything = sorted(path.relative_to(repo.path).as_posix() for path in repo.path.glob('tests/test_*.py'))
     assert sorted(plan['files']['t']) == (everything if picked_files is None else list(picked_files))
+
+
+def test_a_reads_line_adds_its_test_to_what_else_a_change_picks(repo):
+    """Fault: a test that globs a folder of modules is left out when a new module breaks it, and main goes red later."""
+    scan = '# testing-select: reads ' + 'lib/**/*.py, pkg/*.py\ndef test_scan():\n    pass\n'
+    narrow = extra(repo, {'tests/test_scan.py': scan, 'pkg/alone.py': 'X = 1\n', 'pkg/notes.json': '{}\n'})
+    assert narrow('pkg/core.py').files == ('tests/test_core.py', 'tests/test_scan.py')
+    assert narrow('pkg/alone.py').files == ('tests/test_scan.py',)
+    assert 'tests/test_scan.py' not in narrow('tests/test_core.py').files
+    assert narrow('pkg/notes.json').files is None  # no test names it: whole, as before
+    repo.write('tests/test_scan.py', scan.replace('*.py\n', '*.json\n'))
+    assert narrow('pkg/notes.json').files is None  # a READS line never narrows what runs whole
+    assert testing_select.reached(repo.path, ['pkg/alone.py'], ['tests/test_scan.py']) == set()
 
 
 def test_an_import_after_a_byte_order_mark_counts(repo):

@@ -10,8 +10,10 @@ import sessions_store as store
 from sessions_base import Refusal
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, title, write_record, write_transcript)
+from test_role_adopt import codex_chat
 
 AT = '2026-10-06T19:00:00Z'
+CODEX = 'codex-0a0a0a0a'  # a Codex chat's id
 
 
 def setting(root, leads=(SID_A,), closed=(), autonomous=True):
@@ -80,10 +82,15 @@ def test_closed_project_lead_is_not_key(tmp_path):
     assert whys(tmp_path) == [(SID_C, 'coordinator')]
 
 
-def test_no_lead_means_the_coordinator(tmp_path):
-    setting(tmp_path, leads=())
-    assert whys(tmp_path) == [(SID_C, 'coordinator')]
-    assert key.is_key(project(tmp_path), SID_C)
+@pytest.mark.parametrize('leads, expected', [((), (SID_C, 'coordinator')), ((CODEX,), (SID_C, 'coordinator')),
+                                             ((CODEX, SID_B), (SID_B, 'lead of p2'))])
+def test_no_claude_lead_means_the_coordinator(tmp_path, leads, expected):
+    setting(tmp_path, leads=leads)
+    if CODEX in leads:
+        with sessions._writing(project(tmp_path)) as conn:
+            codex_chat(conn, CODEX)
+    assert whys(tmp_path) == [expected]
+    assert key.is_key(project(tmp_path), expected[0])
 
 
 def test_the_coordinator_after_a_clear_is_key_when_there_is_no_lead(tmp_path, monkeypatch):
@@ -185,6 +192,11 @@ def test_key_change_writes_a_decided_row(tmp_path, monkeypatch):
     assert run(tmp_path, 'guns', 'off') == 0
     assert decided(tmp_path) == [('terrain', 'key guns off'), ('user', 'key terrain on')]  # newest first
     assert flags(tmp_path) == {SID_A: False, SID_C: True}
+    before = decided(tmp_path)
+    write_transcript(tmp_path, SID_C, jsonl(title(SID_C, 'user-press')))  # the name kept for the user's press in VS Code
+    with pytest.raises(Refusal, match='is kept for the user'):
+        run(tmp_path, 'guns', 'on')
+    assert decided(tmp_path) == before
 
 
 def test_key_target_unknown_or_ambiguous_refused(tmp_path):

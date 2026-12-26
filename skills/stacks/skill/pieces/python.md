@@ -12,7 +12,7 @@ description: Python: proven language for local apps, data work, tools that run a
 - Data, backend, local GUI (Dash), tests, scripts.
 - Tool must run on any machine (server, WSL, work PC): Python is there, Node is not.
 - Unreal or Blender scripting: those hosts run only Python.
-- Language by host: Languages rule (Sinter `rules/languages.md`).
+- Language by host: `choose.md`, Languages.
 
 ## Pros
 

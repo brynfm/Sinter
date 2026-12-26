@@ -1,6 +1,7 @@
 """j260 I1: macOS `ps` runs by absolute path with a fixed environment, so a `ps` first on PATH never answers an
 identity read (process chain, a record's start, a Pi server's argv). M1: a `ps` that runs but fails reads as unreadable
 (chain None, D1a), never as a walk ended at the root (False)."""
+# testing-select: reads skills/sessions/skill/*.py
 import os
 import subprocess
 import sys

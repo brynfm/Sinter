@@ -1,5 +1,6 @@
 """sinter.py admin-kit (j38): what an admin receives. Real git over the real mods and .gitattributes; claude is stubbed,
 so the validate step's own run is a key-gate check by hand. The text's claims about the mods are held to the source."""
+# testing-select: reads mods/coordinator/**/*, mods/guard/**/*
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ sinter = installer()
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
 NOW = datetime(2026, 11, 2, 9, 0, 0)
+BUILT = []  # the repository each test takes a copy of, its objects in one pack
 PLUGINS = ('guard', 'coordinator')
 # What MODS.md lists. A new process call or a network call changes what the admin approves: update MODS.md, then this.
 PROCESS_CALLS = {'guard': 2, 'coordinator': 7}
@@ -36,8 +38,14 @@ def git(cwd: Path, *args: str) -> str:
                           text=True).stdout.strip()
 
 
-def repo(tmp_path) -> Path:
-    folder = tmp_path / 'Team Folder' / 'Sinter'
+@pytest.fixture(scope='module', autouse=True)
+def built_once(tmp_path_factory):
+    BUILT.append(build_repo(tmp_path_factory.mktemp('built') / 'Sinter'))
+    yield
+    BUILT.clear()
+
+
+def build_repo(folder: Path) -> Path:
     (folder / 'mods').mkdir(parents=True)
     shutil.copytree(ROOT / 'mods' / '.claude-plugin', folder / 'mods' / '.claude-plugin')
     for name in PLUGINS:
@@ -52,7 +60,12 @@ def repo(tmp_path) -> Path:
     git(folder, 'init', '-q')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'one')
+    git(folder, 'repack', '-adq')
     return folder
+
+
+def repo(tmp_path) -> Path:
+    return shutil.copytree(BUILT[0], tmp_path / 'Team Folder' / 'Sinter')
 
 
 def built(tmp_path, claude=None) -> tuple[dict, str]:

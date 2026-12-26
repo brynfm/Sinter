@@ -279,10 +279,31 @@ export type BoardProjectChange = { at: string; by: string; change: string }
 // Sinter work raised from anywhere (sessions.py raised): `where` a file's name or `#24`; `at` a stamp, '' when unknown.
 export type BoardRaised = { where: string; title: string; at: string }
 
+// One thing that waits on the user (`sessions.py board --json` `needs.items[]`): `kind` ask, stuck, prompt, open, offer
+// or reports, drawn from the row that `session`, `ask` or `offer` names; `own`: the fields of a chat
+// with no row to draw from (closed; or `outside`: an Antigravity or Pi chat, `why` its own words, already marked
+// `(outside, unverified)`; `at` '' when unknown). `now` is only here: an ask's own mark leaves out an open dialog.
+export type BoardNeedOwn = { name: string; id: string; why: string; run: string; at: string; later: boolean; gone: boolean; outside?: boolean }
+export type BoardNeed = {
+  kind: string; atPc: boolean; session?: string; ask?: number; offer?: string; also?: string[]
+  now?: boolean; unverified?: boolean; text?: string; own?: BoardNeedOwn
+}
+// `items` in drawing order; `count` = `questions` + `atPc` = the items' number: every surface prints it.
+export type BoardNeeds = { count: number; questions: number; atPc: number; items: BoardNeed[] }
+// What waits on whoever coordinates, never on the user: raised Sinter work and undelivered messages between chats.
+export type BoardReports = { raised: number; undelivered: number; oldest?: { title: string; at: string } }
+
+// A session offered without a button card (sessions.py offer), waiting for the user's Start in VS Code; `at` a stamp.
+export type BoardOffer = { uuid: string; name: string; why: string; at: string }
+
 // j377 G10: an answer the coordinator relayed to a session's ask, kept until the user has seen it (sessions.py
 // board --json `relayedAnswers`). `words` raw, set by another session; `recorder` the relaying session's name, null
 // when unknown; `at` the relay stamp.
 export type BoardRelayed = { session: string; sessionId: string; ask: number; question: string; words: string; recorder: string | null; at: string }
+
+// What the coordinator decided for the user on a session's ask, kept as long as a relayed answer (board --json
+// `decidedAnswers`). All text raw, from sessions; `option` the line it picked, `at` when.
+export type BoardDecided = { session: string; sessionId: string; ask: number; question: string; option: string; reason: string; state: 'read' | 'not read' | 'not used'; at: string }
 
 // Work nobody picked up past its age (sessions.py, j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
 // `since` its last move; `overdue` past twice its age: the coordinator's to take back or drop, never a Needs you item
@@ -311,12 +332,20 @@ export type RoleMember = {
   member: string; harness: string; label: string; joinedAt: string; leftAt: string | null; tag: 'pi' | null
   chat: { harness: string; label: string; mode: 'running' | 'resume' | 'recover' | 'picker' | 'none' | 'unknown' }
   continue: 'holds' | 'claim' | 'owner-takeover' | 'setup' | 'none' | null
+  // Absent in older data, as RoleLine's below. `chatName`: the chat's name now (`label` is the one it joined with);
+  // null: none to show. `standby`: the role's work moves with its seat, which another chat, or nobody, holds.
+  chatName?: string | null
+  standby?: boolean
+  ownJobs?: number // open jobs a standby chat keeps for itself; else 0
 }
 export type RoleLine = {
   role: string; revision: number; since: string | null; reservedFor: string | null
   state: 'held' | 'holder-gone' | 'vacant' | 'reserved'
   fenceOff: boolean  // j728 W2: the owner switched this role's fence off
   holder: RoleHolder | null
+  openJobs?: number | null // the role's open jobs; null: it has no list for work, or is a role with powers
+  sharedWith?: string[] // the holder's other roles: one list, so the same jobs count under each
+  shownAs?: string | null // 'nobody holds it', 'waiting for X'; null: held, or a role with powers
   members: RoleMember[]
 }
 
@@ -387,11 +416,21 @@ export type Board = {
   // j765 D4: the user's stop, pause or wrap-up (sessions.py halt): every automatic send holds while it stands. null: none
   // stands; absent in older data.
   halt?: BoardHalt | null
-  // j171 D4: open asks of running sessions, duplicates once, later ones in; newToday on the local day. Absent in older data.
-  // nudge (j385): the text board's line under Questions, null below its threshold; absent in older data.
+  // The user's open asks, a closed session's too, duplicates once, later ones in; newToday on the local day. Absent in
+  // older data. nudge: the text board's line after its Needs you count, null below its threshold; absent in older data.
   askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null
     nudge?: string | null }
+  needs?: BoardNeeds // absent in older data
+  reports?: BoardReports // absent when nobody coordinates, and in older data
+  offers?: BoardOffer[] // absent when none, and in older data
   relayedAnswers?: BoardRelayed[] // j377 G10: oldest first; absent when none, and in older data
+  decidedAnswers?: BoardDecided[] // oldest first; absent when none, and in older data
+  decidedMost?: number // the most of them to draw, the newest; with decidedAnswers, absent in older data: all
+  // Every decision logged for the user since the coordinator's last digest (`sessions.py digest`); absent when none, and
+  // in older data.
+  decidedSince?: { since: string; count: number; taste: number }
+  // When remote last went on over a prompt the user had typed; absent once a text board showed it, and in older data.
+  awayAgain?: string
   // j58: outside work (filed by a harness outside Claude Code) waiting for the coordinator's clear, oldest first, the
   // first few (sessions.py BOARD_SHOWN), then how many more; only on the coordinator's and the user's board, else
   // [] and 0. `title` cleaned, unescaped: outside text, unverified. Absent in older data.
@@ -522,6 +561,9 @@ export type BoardCoordinator = {
   agents?: number
   background?: BackgroundLine[]
   backgroundRunning?: number
+  // A holder outside Claude alone: its tool; `id` is then a role member's, `running` false once its chat has left.
+  harness?: string
+  lastSeen?: string | null
 }
 
 export type BoardDay = {
@@ -656,6 +698,7 @@ export type BoardFableGuard = {
   cause?: FableCause | null // j108 D2: why the verdict is opus; null when fable; absent from an older sessions.py
   key?: boolean // j108 D2: the caller is a key session; absent on the board's guard (no caller), older sessions.py
   mainLoop?: 'fable' | 'opus' // j108 D2: the caller's main loop; absent as `key`
+  keyMainLoop?: boolean // whether a key session's main loop may go on Fable; absent as `key`
   aheadOfPace?: boolean // j108 D3: the board's guard only: Fable meter at or over the even pace; an indication, no verdict reads it
   reason: string
 }

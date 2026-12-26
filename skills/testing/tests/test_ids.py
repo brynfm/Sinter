@@ -45,6 +45,29 @@ def test_id_survives_commit_crlf(make_repo, simple_map):
     assert dirty_targets == targets
 
 
+def test_a_changed_executable_bit_is_changed_content(repo, simple_map):
+    """A target that needs its script executable passed; the bit went, and the pass was reused."""
+    repo.write_map(simple_map())
+    repo.write('a/run.sh', 'exit 0\n')
+    repo.commit()
+    plain_full, plain_targets, plain = _ids(repo)
+    assert plain['a/run.sh'] == repo.git('rev-parse', 'HEAD:a/run.sh')
+    repo.git('update-index', '--chmod=+x', 'a/run.sh')
+    if os.name != 'nt':
+        os.chmod(repo.path / 'a/run.sh', 0o755)
+    staged_full, staged_targets, _ = _ids(repo)
+    assert staged_full != plain_full and staged_targets != plain_targets
+    repo.git('commit', '-qm', 'executable')
+    assert _ids(repo)[:2] == (staged_full, staged_targets)
+    repo.write('a/run.sh', 'exit 1\n')  # edited: the bit stays, on Windows from the index alone
+    if os.name != 'nt':
+        os.chmod(repo.path / 'a/run.sh', 0o755)
+    assert testing.tree_entries(repo.path)['a/run.sh'].endswith(':100755')
+    if os.name != 'nt':
+        os.chmod(repo.path / 'a/run.sh', 0o644)
+        assert ':' not in testing.tree_entries(repo.path)['a/run.sh']
+
+
 def test_id_survives_commit_lfs(repo, simple_map, tmp_path):
     script = tmp_path / 'pointer_filter.py'
     script.write_text(POINTER_FILTER)
@@ -279,7 +302,8 @@ def test_ignored_submodule_change_gives_no_id(make_repo, simple_map):
     repo.commit()
     repo.git('config', 'submodule.sub.ignore', 'all')
     entries = testing.tree_entries(repo.path)
-    assert entries is not None and entries['sub'] == repo.git('rev-parse', 'HEAD:sub')
+    assert entries is not None
+    assert entries['sub'] == testing.entry_id('160000', repo.git('rev-parse', 'HEAD:sub'))
     sub = repo.path / 'sub'
     repo.git('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'move',
              cwd=sub)

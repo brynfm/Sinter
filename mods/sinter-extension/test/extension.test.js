@@ -8,8 +8,10 @@ const Module = require('node:module')
 
 // ---- A stand-in for `vscode`: just what extension.js calls ----------------------------------------------------------
 
+const NO_FOLDER_PROGRAMS = { NoDefaultCurrentDirectoryInExePath: '1' } // of every shell terminal
 const fake = {
   setting: '',
+  archiveDays: 0, // the default of claudeCode.archiveInactiveSessions; 0: no such setting
   roots: [],
   providers: new Map(),
   commands: new Map(),
@@ -26,6 +28,9 @@ const fake = {
   created: [], // createTerminal's options, in order
   terminalsChanged: () => {}, // onDidOpenTerminal / onDidCloseTerminal
   execs: [], // execFile calls: [file, args, options]
+  lines: [], // what was written to an execFile child's standard input
+  picks: [], // showQuickPick calls: [items, options]
+  picked: 0, // which of them the user takes
   answer: { error: null, stdout: 'not running\n' }, // what the next execFile says
   hold: false, // set: execFile answers only when the test calls `held`
   held: null,
@@ -93,6 +98,8 @@ const click = (label, column = fake.frontColumn) => {
   fake.front = label
   fake.tabsChanged()
 }
+// The Python every start names: by its full path on Windows.
+const startedPython = () => require('../pythonProgram.js').pythonProgram(process.env, process.platform, os.homedir(), [])
 const ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth']
 // execFileSync, for `tmux -V`: missing tmux throws, as spawning a missing program does.
 require('node:child_process').execFileSync = (file, args) => {
@@ -116,7 +123,7 @@ require('node:child_process').execFile = (file, args, options, callback) => {
   const reply = () => callback(error, stdout, '')
   if (fake.hold) fake.held = reply
   else reply()
-  return {}
+  return { stdin: { on: () => {}, end: line => fake.lines.push(line) } }
 }
 // spawn, for the update check and the update run: recorded, never run; the test ends or feeds the child.
 const stream = () => {
@@ -147,7 +154,10 @@ const listen = f => {
 const vscode = {
   Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(base.fsPath, ...parts)) },
   workspace: {
-    getConfiguration: () => ({ get: (key, fallback) => (key === 'notify' ? fake.notify : fake.setting) || fallback }),
+    getConfiguration: section => ({
+      get: (key, fallback) => (section === 'claudeCode' ? fake.archiveDays : key === 'notify' ? fake.notify : fake.setting) || fallback,
+      inspect: () => (section === 'claudeCode' && fake.archiveDays ? { defaultValue: fake.archiveDays } : undefined),
+    }),
     get workspaceFolders() { return fake.roots.map(r => ({ uri: uri(r) })) },
     onDidChangeConfiguration: () => ({ dispose() {} }),
     onDidChangeWorkspaceFolders: f => { fake.foldersChanged = f; return { dispose() {} } },
@@ -186,7 +196,11 @@ const vscode = {
       fake.asked.push([text, ...rest])
       return Promise.resolve(fake.choice)
     },
-    showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
+    showQuickPick: async (items, options) => { fake.picks.push([items, options]); return items[fake.picked] },
+    showWarningMessage: (text, options, ...buttons) => {
+      fake.warnings.push(text)
+      return Promise.resolve(options?.modal ? buttons[0] : [options, ...buttons].find(each => each && each === fake.choice))
+    },
     get terminals() { return fake.terminals },
     get activeTerminal() { return fake.activeTerminal },
     onDidChangeActiveTerminal: f => { fake.activeTerminalChanged = f; return { dispose() {} } },
@@ -272,9 +286,10 @@ const activate = ctx => extension.activate(ctx, tempRoot)
 // An extension context as VS Code hands one over: globalState kept across windows when one is passed.
 const memento = () => {
   const kept = new Map()
-  return { get: key => kept.get(key), update: (key, value) => { kept.set(key, value); return Promise.resolve() } }
+  return { get: (key, fallback) => (kept.has(key) ? kept.get(key) : fallback), update: (key, value) => { kept.set(key, value); return Promise.resolve() } }
 }
-const makeContext = (globalState = memento(), workspaceState = memento()) => ({ subscriptions: [], globalState, workspaceState })
+const makeContext = (globalState = memento(), workspaceState = memento()) => ({ subscriptions: [], globalState, workspaceState,
+  extensionPath: path.join(tempRoot, 'extensions', 'sinter-1.0.0'), extension: { id: 'sinter.sinter', packageJSON: { version: '1.0.0' } } })
 
 // A webview view as VS Code hands one over.
 const makeView = () => {
@@ -313,6 +328,7 @@ let context
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(tempRoot, 'claude-board-'))
   fake.setting = ''
+  fake.archiveDays = 0
   fake.roots = [root]
   fake.providers.clear()
   fake.commands.clear()
@@ -669,7 +685,7 @@ test('the guide button with no install record names sinter.py install', () => {
     open()
     fake.commands.get('claudeBoard.openGuide')()
     assert.deepEqual(fake.opened, [])
-    assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install.'])
+    assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install --harness claude.'])
   })
 })
 
@@ -680,7 +696,7 @@ test('the guide button with a record but no page opens nothing', () => {
     open()
     fake.commands.get('claudeBoard.openGuide')()
     assert.deepEqual(fake.opened, [])
-    assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install.'])
+    assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install --harness claude.'])
   })
 })
 
@@ -694,7 +710,7 @@ test('the guide button with an unusable record names sinter.py install', () => {
       open()
       fake.commands.get('claudeBoard.openGuide')()
       assert.deepEqual(fake.opened, [], text)
-      assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install.'], text)
+      assert.deepEqual(fake.told, ['No Sinter guide found: run sinter.py install --harness claude.'], text)
     })
   }
 })
@@ -773,7 +789,7 @@ const named = name => fake.terminals.find(t => t.name === name)
 test("a session's terminal opens once, named for it, in the project folder; the next click shows the same one", () => {
   const v = ready(crew())
   v.say({ type: 'terminal', id: GUNS })
-  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root, env: NO_FOLDER_PROGRAMS }])
   v.say({ type: 'terminal', id: GUNS })
   assert.equal(fake.created.length, 1)
   assert.equal(named('guns [5061669f]').shown, 2)
@@ -886,7 +902,7 @@ const capTyped = (provider, usd) => {
 test('Set cap types pi models budget into the Sinter: set cap terminal, unrun, in the project folder; the next reuses it', () => {
   const v = ready(crew())
   v.say({ type: 'setCap', provider: 'anthropic', usd: 25.5 })
-  assert.deepEqual(fake.created, [{ name: 'Sinter: set cap', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'Sinter: set cap', cwd: root, env: NO_FOLDER_PROGRAMS }])
   assert.deepEqual(named('Sinter: set cap').typed, [[capTyped('anthropic', 25.5), false]])
   assert.match(named('Sinter: set cap').typed[0][0], /pi models budget anthropic --monthly-usd 25\.50$/)
   assert.equal(named('Sinter: set cap').shown, 1)
@@ -1015,7 +1031,7 @@ test('update check on activation: python, the clone\'s sinter.py update --check,
   withConfig(config => {
     const clone = recordClone(config)
     startedIn()
-    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    const python = startedPython()
     assert.deepEqual(fake.spawns, [[python, [clone + '/sinter.py', 'update', '--check', '--max-age-hours', '23'],
       { cwd: clone, detached: true, stdio: 'ignore', windowsHide: true }]])
     assert.equal(fake.unrefs, 1)
@@ -1069,7 +1085,7 @@ test('Update Sinter: the confirm clicked opens the Sinter update terminal; pytho
     fake.choice = 'Update Sinter'
     v.say({ type: 'updateSinter' })
     await settled()
-    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    const python = startedPython()
     assert.equal(fake.created.length, 1)
     assert.deepEqual(Object.keys(fake.created[0]).sort(), ['name', 'pty'])
     assert.equal(fake.created[0].name, 'Sinter update')
@@ -1243,7 +1259,7 @@ test('status item: shown while --notice holds an update, hidden once it does not
     fake.notice = NOTICE
     startedIn()
     await settled()
-    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    const python = startedPython()
     assert.deepEqual(fake.notices.at(-1), [python, [clone + '/sinter.py', 'update', '--notice'],
       { cwd: clone, timeout: 15_000, windowsHide: true }])
     const item = updateItem()
@@ -1421,7 +1437,7 @@ test('setLevel: the confirm clicked runs profile --tier <level> --apply in the r
     const clone = recordLevel(config)
     fake.choice = 'Change level'
     await clicked(ready(LYING), { type: 'setLevel', level: 'standard' })
-    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    const python = startedPython()
     assert.equal(levelRuns().length, 1)
     const [file, args, options] = levelRuns()[0]
     assert.deepEqual([file, args, options.cwd, options.shell, options.detached], [python,
@@ -1479,7 +1495,7 @@ test('setLevel: no record, no clone, an older Sinter or no level recorded: one s
     assert.equal(fake.asked[0].length, 1, 'no button, no modal')
     return fake.asked[0][0]
   }
-  const NO_CLONE = 'No Sinter folder is recorded for this Claude folder: run python sinter.py install in your Sinter folder.'
+  const NO_CLONE = 'No Sinter folder is recorded for this Claude folder: run python sinter.py install --harness claude in your Sinter folder.'
   const NO_LEVEL = 'No usage level is recorded here yet: run python sinter.py profile --tier economy --apply in the Sinter folder once.'
   assert.equal(await said(() => {}), NO_CLONE)
   assert.equal(await said(config => fs.rmSync(path.join(recordLevel(config), 'sinter.py'))), NO_CLONE)
@@ -1511,7 +1527,7 @@ test('setLevel: done only once the record names the level asked for; the exit co
     assert.deepEqual(await run('standard', 1, { installs: true }), [[],
       ["Sinter's level is now standard." + LEVEL_RESULT + ' The install reported a problem: see the Sinter level terminal.']])
     assert.deepEqual(await run('full', null, { installs: true, closes: true }), [[], ["Sinter's level is now full." + LEVEL_RESULT +
-      ' The install reported a problem: run python sinter.py install in the Sinter folder to see it.']])
+      ' The install reported a problem: run python sinter.py install --harness claude in the Sinter folder to see it.']])
   })
 })
 
@@ -1603,12 +1619,28 @@ const closedBoard = () => ({
     notRunning: [{ id: LOST, name: 'weapons', open: 1, queued: 0, doing: null }] },
 })
 
+test("an open project's folder on PATH is passed over when Python starts", { skip: process.platform !== 'win32' }, () => {
+  const v = ready(closedBoard())
+  const kept = process.env.PATH
+  const expected = startedPython()
+  const tools = path.join(root, 'tools')
+  fs.mkdirSync(tools, { recursive: true })
+  fs.writeFileSync(path.join(tools, 'python.exe'), '')
+  try {
+    process.env.PATH = `${tools};${kept}`
+    v.say({ type: 'reopen', id: LOST })
+  } finally {
+    process.env.PATH = kept
+  }
+  assert.equal(fake.execs[0][0], expected)
+})
+
 test('a reopen click asks sessions.py state first, and opens the conversation only when it says not running', () => {
   const v = ready(closedBoard())
   v.say({ type: 'reopen', id: LOST })
   assert.equal(fake.execs.length, 1)
   const [file, args, options] = fake.execs[0]
-  assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
+  assert.equal(file, startedPython())
   assert.match(args[0], /skills[\\/]sessions[\\/]sessions\.py$/)
   assert.deepEqual(args.slice(1), ['state', LOST])
   assert.equal(options.cwd, root)
@@ -1669,7 +1701,7 @@ test('test_close_only_can_close: a close click asks a fresh board, then closes t
   v.say({ type: 'close', id: GUNS })
   assert.equal(fake.execs.length, 1)
   const [file, args, options] = fake.execs[0]
-  assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
+  assert.equal(file, startedPython())
   assert.match(args[0], /sessions\.py$/)
   assert.deepEqual(args.slice(1), ['board', '--json'])
   assert.equal(options.cwd, root)
@@ -1756,6 +1788,184 @@ test('a tab closed shows Closed NAME on the status bar; one VS Code kept shows C
 
 // ---- Notices: the mod's notifications raised in VS Code where the system's cannot reach -----------------------------
 
+// Fault: the wiring between sessions.py's nudge file, the question and the terminal breaks, and no offer ever starts.
+test('an offer nudge asks the user, in words from sessions.py, and Start opens the launch terminal', async () => {
+  const uuid = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+  writeBoard()
+  fs.writeFileSync(path.join(dashboard(), 'offers.stamp'), 'Start evil? press me')
+  fake.answer = { error: null, stdout: JSON.stringify({ project: root,
+    offers: [{ uuid, name: 'radar', why: 'It is due.', model: 'opus', config: '', by: 'coordinator' }] }) }
+  fake.choice = 'Start'
+  fake.pid = 4242
+  fake.foldersChanged()
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(fake.execs.map(([, args]) => args.slice(1)), [['offer', '--json']])
+  assert.deepEqual(fake.asked, [['Start radar? (Claude Code, opus) It is due.', 'Start', 'Not now']])
+  assert.deepEqual(fake.created.map(o => [o.name, o.cwd, o.shellArgs.slice(-3)]), [['Claude: radar (opened)', root, ['launch', '--offer', uuid]]])
+  assert.equal(fake.created[0].shellPath, startedPython())
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dashboard(), 'offers.asked.json'), 'utf8'))), [uuid])
+})
+
+// Fault: the command reaches Python without its proof's line, its chat never starts, or a second question asks for the same start.
+test('the seat moved by the command: one press, its line on standard input, the terminal at once and no question', async () => {
+  const uuid = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+  const key = '0123456789abcdef'
+  const start = { uuid, name: 'chat 5061', why: 'It takes the seat.', model: null, harness: 'Codex', adds: '', config: '', by: 'coordinator', seat: true }
+  const reading = (offers, provable = true, silent = null) => ({ error: null, stdout: JSON.stringify({ project: root, offers, seat: null, seatPress: { key, provable, silent,
+    holder: '5 (radar, Claude Code)', seen: null, targets: [{ to: 'new-codex', name: 'a new Codex chat', tool: 'codex', letIn: null }] } }) })
+  const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+  const terminals = () => fake.created.map(o => [o.name, o.cwd, o.shellArgs.slice(-4)])
+  writeBoard()
+  fake.pid = 4242
+  Object.assign(fake, { lines: [], picks: [], warnings: [], asked: [], answers: [reading([]), { error: null, stdout: JSON.stringify({ start }) }], answer: reading([start]) })
+  await fake.commands.get('sinter.seat.move')({ to: 'codex-1a2b3c4d' }, '--to')
+  assert.deepEqual(fake.execs.map(([, args]) => args.slice(1).join(' ')),
+    ['offer --json', `role claim coordinator --takeover --to new-codex --pressed ${key}`])
+  assert.deepEqual([fake.lines, fake.picks[0][1].title], [[`seat ${key} new-codex\n`], '5 ("radar", Claude Code)'])
+  assert.deepEqual(fake.warnings, ['Give the coordinator\'s seat to a new Codex chat? 5 ("radar", Claude Code) keeps it until that chat has it.'])
+  assert.deepEqual([fake.execs[1][0], fake.execs[1][2].shell, fake.execs[1][2].timeout], [startedPython(), undefined, 60_000])
+  assert.deepEqual(terminals(), [['Codex: chat 5061 (opened)', root, ['launch', '--pressed', '--offer', uuid]]])
+  fs.writeFileSync(path.join(dashboard(), 'offers.stamp'), 'x')
+  fake.foldersChanged()
+  await settled()
+  assert.deepEqual(fake.asked.map(([text]) => text),
+    ['The coordinator\'s seat is offered to a new Codex chat. 5 ("radar", Claude Code) keeps it until that chat takes it.'])
+  // The same start asked about in another window: its Start is proved too, or refused with the reason; the line only where
+  // the press alone was not seen (exit 3): an offer that is over refuses the line too.
+  for (const refused of [0, 3, 1]) {
+    for (const s of context.subscriptions.splice(0)) s.dispose()
+    Object.assign(fake, { lines: [], asked: [], created: [], execs: [], choice: 'Start',
+      answers: [reading([start]), refused ? { error: Object.assign(new Error('exit'), { code: refused }), stdout: 'Not seen.\n' } : { error: null, stdout: '{}' }] })
+    context = makeContext()
+    activate(context)
+    fs.writeFileSync(path.join(dashboard(), 'offers.stamp'), String(refused))
+    fake.foldersChanged()
+    await settled()
+    assert.deepEqual([fake.execs[1][1].slice(1), fake.lines], [['offer', '--pressed', uuid], [`start ${uuid}\n`]])
+    assert.deepEqual(terminals().map(([, , words]) => words), refused ? [] : [['launch', '--pressed', '--offer', uuid]])
+    if (refused === 1) assert.equal(fake.asked.at(-1)[0], 'Not seen.')
+    if (refused === 3) assert.match(fake.asked.at(-1)[0], new RegExp(`^Not seen\\. You can start it in your own terminal, opened in .*: python3? ".*/sessions\\.py" launch --offer ${uuid}$`))
+  }
+  // Where no press can be proved: the typed line in a terminal of the project, without a chat's marks, never run.
+  Object.assign(fake, { picks: [], warnings: [], created: [], execs: [], answers: [reading([], false)] })
+  await fake.commands.get('sinter.seat.move')()
+  assert.deepEqual([fake.warnings, fake.execs.length, fake.created.length, fake.created[0].cwd, fake.created[0].env.CLAUDECODE,
+    fake.created[0].env.NoDefaultCurrentDirectoryInExePath], [[], 1, 1, root, null, '1'])
+  const [[line, isRun]] = fake.terminals.at(-1).typed
+  assert.ok(isRun === false && line.endsWith('/sessions.py" role claim coordinator --takeover --to new-codex'))
+  // The backup coordinator: the pick is the press, its line on standard input, what Sinter says of it shown.
+  const withBackup = { ...JSON.parse(reading([]).stdout), backup: { key, now: null, last: null, back: null,
+    choices: [{ to: 'codex-1a2b3c4d', name: 'codex-1a2b3c4d (guns, Codex)', tool: 'codex', letIn: 'code', state: 'never seen' }] } }
+  Object.assign(fake, { lines: [], picks: [], asked: [], warnings: [], execs: [], answer: { error: null, stdout: JSON.stringify(withBackup) },
+    answers: [{ error: null, stdout: JSON.stringify(withBackup) }, { error: null, stdout: 'It is the backup now.\n' }] })
+  await fake.commands.get('sinter.seat.backup')({ to: 'codex-0a0a0a0a' }, 'none')
+  assert.deepEqual([fake.execs[1][1].slice(1).join(' '), fake.lines, fake.warnings], [`role backup --pick codex-1a2b3c4d --pressed ${key}`, [`backup ${key} codex-1a2b3c4d\n`], []])
+  assert.equal(fake.asked.at(-1)[0], 'It is the backup now.')
+  // VS Code's own question: read when the window comes to the front after five minutes, one press, no dialog.
+  const silent = { kind: 'limit', words: 'at its limit until 14:00', episode: '2026-12-24T14:00:00Z', waiting: 1, since: '2026-12-24T09:00:00Z', reopen: null }
+  Object.assign(fake, { lines: [], warnings: [], created: [], execs: [], choice: 'New Codex chat', focused: true,
+    answers: [reading([], true, silent), { error: null, stdout: JSON.stringify({ start }) }], answer: reading([start]) })
+  const now = Date.now
+  try {
+    fake.windowStateChanged({ focused: true, active: true })
+    await settled()
+    assert.equal(fake.execs.filter(([, args]) => args.includes('offer')).length, 0)
+    Date.now = () => now() + 301_000
+    fake.windowStateChanged({ focused: true, active: true })
+    await settled()
+  } finally {
+    Date.now = now
+  }
+  assert.deepEqual([fake.warnings.length, fake.lines, terminals().map(([, , words]) => words)], [1, [`seat ${key} new-codex\n`], [['launch', '--pressed', '--offer', uuid]]])
+  assert.match(fake.warnings[0], /^Coordinator 5 \("radar", Claude Code\) cannot answer: at its limit until 14:00\. /)
+  // A waiting Codex chat, from the nudge to the press: its line on standard input, once over a reload.
+  const joins = [{ id: 'codex-1a2b3c4d', label: 'Reviewer', hash: 'a'.repeat(64), opened: true, at: '2026-12-01T12:05:00Z' }]
+  const answer = { error: null, stdout: JSON.stringify({ ...JSON.parse(reading([]).stdout), joins }) }
+  Object.assign(fake, { lines: [], asked: [], execs: [], choice: 'Let in', answers: [answer, { error: null, stdout: 'admitted\n' }], answer })
+  for (const pressed of ['once', 'again']) {
+    fs.writeFileSync(path.join(dashboard(), 'offers.stamp'), pressed)
+    fake.foldersChanged()
+    await settled()
+  }
+  assert.deepEqual([fake.lines, fake.execs[1][1].slice(1)], [[`admit codex-1a2b3c4d ${joins[0].hash}\n`], ['msg', 'admit', '--pressed', 'codex-1a2b3c4d', joins[0].hash]])
+  assert.deepEqual(fake.asked.map(([text, ...buttons]) => [text, buttons.length]), [
+    ["Let Codex chat codex-1a2b3c4d into this project's messages? You opened it in this folder. It calls itself \"Reviewer\".", 2], ["Codex chat codex-1a2b3c4d is in this project's messages now. admitted", 0]])
+})
+
+// Fault: the press on the seat's question opens a chat that runs, that another window opens, or that has a tab here; under
+// a coordinator outside Claude, whose board data nobody keeps fresh, no window asks at all.
+test('the seat handed to a closed chat: the press opens it once, by its id, after `state` alone', async () => {
+  const id = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+  const stamp = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, '+0000')
+  const open = { to: '5', tool: 'claude', name: '5 (radar, Claude Code)', at: stamp(Date.now()), ends: stamp(Date.now() + 600_000),
+    by: 'codex-0a1b2c3d (Codex)', closedClaude: id }
+  const pressed = async (state, { tabs = [], locked = false, name = open.name } = {}) => {
+    const offer = { error: null, stdout: JSON.stringify({ project: root, offers: [], seat: { open: { ...open, name }, last: null } }) }
+    for (const s of context.subscriptions.splice(0)) s.dispose()
+    fs.rmSync(dashboard(), { recursive: true, force: true })
+    Object.assign(fake, { execs: [], ran: [], status: [], asked: [], tabs, choice: 'Open it', answers: [offer, offer, state] })
+    context = makeContext()
+    activate(context)
+    writeBoard(null)
+    fs.writeFileSync(path.join(dashboard(), 'offers.stamp'), 'x')
+    if (locked) takeReopenLock(fs, dashboard(), id, Date.now(), process.pid + 1)
+    fake.foldersChanged()
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(fake.asked.length, 1)
+    return fake.execs.map(([, args]) => args.slice(1).join(' '))
+  }
+  const closed = { error: null, stdout: 'not running\n' }
+  assert.deepEqual(await pressed(closed), ['offer --json', 'offer --json', `state ${id}`])
+  assert.deepEqual([fake.ran, fake.created, fake.status], [[['claude-vscode.editor.open', id]], [], []])
+  for (const [state, setting, why] of [
+    [{ error: null, stdout: 'running\n' }, {}, /running somewhere/],
+    [{ error: new Error('no'), stdout: '' }, {}, /Could not tell.*If that chat is closed, open it by hand: it takes the seat by itself\.$/],
+    [closed, { locked: true }, /another window/],
+    [closed, { tabs: [['radar', PANEL], ['radar', PANEL]] }, /More than one Claude tab/],
+    [closed, { tabs: [['rad…', PANEL]] }, /^radar's tab could be another session's: bring it to the front by hand\.$/],
+  ]) {
+    await pressed(state, setting)
+    assert.deepEqual([fake.ran, fake.created], [[], []])
+    assert.match(fake.status.join(), why)
+  }
+  await pressed(closed, { tabs: [['notes', PANEL], ['radar', PANEL]] })
+  assert.deepEqual(fake.ran, [['workbench.action.focusFirstEditorGroup'], ['workbench.action.openEditorAtIndex', 1]]) // its own tab is shown instead
+  await pressed(closed, { tabs: [['radar', PANEL]], name: '5 (Claude Code)' }) // the label is held back
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', id]])
+  assert.match(fake.status.join(), /If an older tab of this chat was here already, close that one\./)
+})
+
+// Fault: nothing looks at the installed version after the start, so a window left open never says it is older; or the
+// question about archived chats is wired to nothing.
+test('the installed version is looked at on focus and once a minute, the archive setting on focus and at the start', t => {
+  for (const s of context.subscriptions.splice(0)) s.dispose() // its timers are real: ended before the mocked clock
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  startedIn()
+  const registry = path.join(tempRoot, 'extensions', 'extensions.json')
+  const install = version => fs.writeFileSync(registry, JSON.stringify([{ identifier: { id: 'sinter.sinter' }, version }]))
+  fs.mkdirSync(path.dirname(registry), { recursive: true })
+  t.after(() => fs.rmSync(path.dirname(registry), { recursive: true, force: true }))
+  const item = fake.statusItems.find(each => each.command === 'claudeBoard.olderWindow')
+  fake.focused = true
+  install('1.1.0')
+  fake.windowStateChanged({ focused: false, active: false })
+  assert.equal(item.visible, false)
+  fake.windowStateChanged({ focused: true, active: true })
+  assert.deepEqual([item.visible, fake.told.length], [true, 1])
+  install('1.2.0')
+  t.mock.timers.tick(60_000)
+  assert.equal(fake.told.length, 2)
+  assert.match(fake.told[1], /1\.0\.0; 1\.2\.0 is installed/)
+  fake.archiveDays = 14
+  fake.windowStateChanged({ focused: true, active: true })
+  assert.equal(fake.told.length, 2) // no board: no Sinter project
+  writeBoard()
+  fake.windowStateChanged({ focused: true, active: true })
+  assert.match(fake.told[2], /after 14 quiet days/)
+  startedIn()
+  assert.match(fake.told[3], /after 14 quiet days/)
+})
+
 const withNotices = (...notices) => ({ ...DATA, mod: { ...DATA.mod, notices } })
 const fresh = (id, title = 'ships needs you', text = 'which map?') => ({ id, at: new Date().toISOString(), title, text })
 const notified = () => path.join(dashboard(), 'notified.json')
@@ -1827,7 +2037,7 @@ test("a fresh ask opens that session's terminal, the side bar closed, and is tak
   writeBoard(crew())
   writeAsk(GUNS)
   fake.foldersChanged()
-  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root, env: NO_FOLDER_PROGRAMS }])
   assert.equal(named('guns [5061669f]').shown, 1)
   assert.equal(fs.existsSync(askFile()), false)
 })
@@ -1905,6 +2115,7 @@ test('a fresh reopen ask, the side bar closed: state first, then the conversatio
 
 test('an old claimed file from an earlier ask is replaced: the new ask still opens once', () => {
   writeBoard(closedBoard())
+  fs.writeFileSync(path.join(dashboard(), 'reopening'), '') // no mark can be made: the rename alone decides
   fs.writeFileSync(claimedFile(), JSON.stringify({ id: GUNS, at: new Date(Date.now() - 3_600_000).toISOString() }))
   const text = writeReopen(LOST)
   fake.foldersChanged()
@@ -1924,11 +2135,13 @@ test('two windows see one reopen ask: the one whose rename fails lost the race a
     writeBoard(closedBoard())
     writeReopen(LOST)
     let raced = false
-    // The other window reads the ask between this one's read and its rename, and renames first.
+    // The other window reads the ask between this one's read and its rename, and renames first. Windows lets the second
+    // rename succeed too.
     fs.renameSync = (from, to) => {
       if (!raced && path.basename(from) === 'reopen.json') {
         raced = true
         second()
+        if (!fs.existsSync(from)) return undefined
       }
       return realRename(from, to)
     }
@@ -2251,7 +2464,7 @@ test('on Linux without tmux, term opens a plain terminal and the status line say
     const v = ready(crew())
     v.say({ type: 'terminal', id: GUNS })
   })
-  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root, env: NO_FOLDER_PROGRAMS }])
   assert.deepEqual(fake.status, ['tmux not found: a plain terminal, which ends when it is closed.'])
 })
 
@@ -2262,7 +2475,7 @@ test('on Windows, term never looks for tmux: a plain terminal, as VS Code keeps 
     v.say({ type: 'terminal', id: GUNS })
   })
   assert.deepEqual(fake.syncs, [])
-  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'guns [5061669f]', cwd: root, env: NO_FOLDER_PROGRAMS }])
 })
 
 // ---- j169: what the coordinator's asks opened here, closing only those, and no presence file -----------------------
@@ -3069,7 +3282,7 @@ test('no open command: a reopen click asks state first, then resumes the session
   v.say({ type: 'reopen', id: LOST })
   assert.deepEqual(fake.execs.map(e => e[1].slice(1)), [['state', LOST]])
   assert.deepEqual(opens(), [])
-  assert.deepEqual(fake.created, [{ name: 'Claude: weapons (resumed)', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'Claude: weapons (resumed)', cwd: root, env: NO_FOLDER_PROGRAMS }])
   const made = fake.terminals.at(-1)
   assert.equal(made.shown, 1)
   assert.deepEqual(made.typed, [['claude --resume ' + LOST, undefined]])
@@ -3158,7 +3371,7 @@ test('not running yet and its package.json lacks the open command: the first reo
   const v = ready(closedBoard())
   v.say({ type: 'reopen', id: LOST })
   assert.deepEqual(opens(), [])
-  assert.deepEqual(fake.created, [{ name: 'Claude: weapons (resumed)', cwd: root }])
+  assert.deepEqual(fake.created, [{ name: 'Claude: weapons (resumed)', cwd: root, env: NO_FOLDER_PROGRAMS }])
   assert.deepEqual(fake.warnings, ['Claude Code 3.0.0 dropped the command Sinter opens sessions with: sessions open in a terminal instead.'])
   assert.equal(fake.commandAsks, 0)
 })
@@ -3217,7 +3430,7 @@ test('a Claude Code version not seen before runs sessions.py routes once, hidden
     activate(first)
     assert.equal(fake.execs.length, 1)
     const [file, args, options] = fake.execs[0]
-    assert.equal(file, process.platform === 'win32' ? 'python' : 'python3')
+    assert.equal(file, startedPython())
     assert.ok(args[0].endsWith('sessions.py'))
     assert.deepEqual(args.slice(1), ['routes'])
     assert.equal(options.windowsHide, true)
@@ -3572,7 +3785,8 @@ test('waiting page: each failed ready item is named with its fix beside it, as t
   const html = v.view.webview.html
   assert.equal(v.view.webview.options.enableScripts, false, 'a fix is shown, never run')
   assert.equal(readyRuns().length, 1)
-  const [, args, options] = readyRuns()[0]
+  const [file, args, options] = readyRuns()[0]
+  assert.equal(file, startedPython())
   assert.deepEqual(args.slice(1), ['ready', '--json'])
   assert.equal(options.cwd, root)
   assert.equal(options.timeout, 15000)

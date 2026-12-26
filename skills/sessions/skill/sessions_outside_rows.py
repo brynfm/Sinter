@@ -19,7 +19,7 @@ import sessions_store as store
 from outside_hook_core import PI_PREFIX
 from outside_hook_process import PID_MOST
 from sessions_base import _age, AG_PREFIX, _one_line, _parse_moment, _real, Refusal, _stamp, STUCK_ON_WORDS
-from sessions_files import load_session_files, _reading, SessionFile
+from sessions_files import load_session_files, _reading, SessionFile, unlisted_labels
 from sessions_state import env_value, state_dir
 
 AG = 'antigravity'  # harness names, by row id prefix
@@ -50,6 +50,7 @@ GRANT_AG_LINE = '{name} is cleared for {what}: {line}. An Antigravity chat: it s
 GRANT_PI_LINE = '{name} is cleared for {what}: {line}. Its Pi session is not running: it sees it when it next runs.'
 GRANT_PI_AWAKE = ('{name} is cleared for {what}: {line}. A Pi session: it starts at once if idle, else at its next '
                   'turn.')  # Pi spec D4 [m5]: busy or seen lately, its wake written (sessions_wake_file)
+GRANT_PI_UNWOKEN = '{name} is cleared for {what}: {line}. A Pi session, and its wake was not written: it sees the grant at its next go.'
 GRANT_LINE = {AG: GRANT_AG_LINE, PI: GRANT_PI_LINE}
 _SPAN_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # any moment: _age's units for a span
 SEEN_GRACE = timedelta(minutes=1)  # a seenAt this far ahead of now is a clock a little ahead; further: never seen
@@ -390,7 +391,7 @@ def outside_rows(project: Path, env: Mapping[str, str], now: datetime, files: Ma
                                seen_at=state.seen_at, busy=busy_now(state, now, stale),
                                quiet=quiet_for(state, now, stale), open=counts[file.session_id], stuck=stuck or None,
                                stuck_on=file.status.stuck_on if file.status is not None and stuck else '',
-                               stuck_on_name=_stuck_on_shown(file, files) if stuck else '', model=model or None,
+                               stuck_on_name=_stuck_on_shown(project, file, files) if stuck else '', model=model or None,
                                cost_today=state.cost_today, ended_at=state.ended_at,
                                no_extension=no_extension_shown(state)))
     return rows
@@ -402,22 +403,30 @@ def _capped(text: str) -> str:
 
 def model_quoted(row: OutsideRow) -> str | None:
     """A Pi row's model as shown (B-M1): marked as outside text, as its status is; None: the state keeps none."""
-    return f'{OUTSIDE} "{row.model}"' if row.model else None
+    return outside_words(row.model) if row.model else None
 
 
-def _stuck_on_shown(file: SessionFile, files: Mapping[str, SessionFile]) -> str:
-    """user or blocked, else the waited-on session's name (its id start when it has none)."""
+def _stuck_on_shown(project: Path, file: SessionFile, files: Mapping[str, SessionFile]) -> str:
+    """user or blocked, else the waited-on session's name (its id start when it has none), a shelf's or a Codex chat's
+    label."""
     on = file.status.stuck_on if file.status is not None else ''
     if on in STUCK_ON_WORDS:
         return on
     other = files.get(on)
-    return _one_line(store.sanitize(other.name or '')) if other is not None and other.name else on[:8]
+    if other is not None and other.name:
+        return _one_line(store.sanitize(other.name))
+    return unlisted_labels(project).get(on, on[:8]) if other is None else on[:8]
+
+
+def outside_words(text: str) -> str:
+    """An outside chat's own words, marked as such wherever they are shown."""
+    return f'{OUTSIDE} "{text}"'
 
 
 def _quoted(row: AgRow) -> str | None:
     """Its own lines, each marked as outside text: doing, then what it is stuck on."""
-    parts = ([f'{OUTSIDE} "{row.status}"'] if row.status else []) + (
-        [f'stuck on {row.stuck_on_name}: {OUTSIDE} "{row.stuck}"'] if row.stuck else [])
+    parts = ([outside_words(row.status)] if row.status else []) + (
+        [f'stuck on {row.stuck_on_name}: {outside_words(row.stuck)}'] if row.stuck else [])
     return '; '.join(parts) or None
 
 

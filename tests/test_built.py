@@ -1,6 +1,7 @@
 """The side bar's and the board page's generated JS against their TypeScript (spec
 docs/2026-10-17-side-bar-typescript-design.md D7): mods/build/built.json records each output's hash and its inputs'.
 Needs no compiler, so every machine catches a stale or hand-edited output."""
+# testing-select: reads mods/coordinator/dashboard/**/*.js, mods/coordinator/dashboard/**/*.ts, mods/coordinator/roadmap/**/*.js, mods/coordinator/roadmap/**/*.ts, mods/sinter-extension/**/*.js, mods/sinter-extension/**/*.ts
 import hashlib
 import json
 import re

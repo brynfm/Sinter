@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import prepush_scan
+import privacy_commits
 import privacy_config
 import privacy_hooks
 import privacy_scan
@@ -121,11 +122,18 @@ def message_file(tmp_path, text):
 
 
 def told(capsys):
-    """stderr; no list entry, key or identity value anywhere in the output (D20)."""
+    """stderr less a push's line of loaded names; no list entry, key or identity value anywhere in the output (D20)."""
     out, err = capsys.readouterr()
     shown = (out + err).lower()
     assert not [word for word in (*LISTED, KEY.lower()) if word in shown], 'a listed name or key was printed'
-    return err
+    return ''.join(line for line in err.splitlines(True) if 'private names' not in line.lower())
+
+
+def test_a_push_in_privacy_mode_says_how_many_names_it_looks_for(repo, capsys):
+    git(repo, 'tag', '-a', 'v1', '-m', 'Release one')
+    line = f'refs/tags/v1 {git(repo, "rev-parse", "v1")} refs/tags/v1 {ZERO}'
+    privacy_hooks.pre_push(repo, 'origin', url(repo), [line])
+    assert 'privacy pre-push: Private names: ' in capsys.readouterr().err
 
 
 # -- pre-commit ------------------------------------------------------------------------------------------------------
@@ -207,6 +215,17 @@ def test_pre_commit_reads_a_submodule_replaced_by_a_file(repo, capsys):
     stage(repo, 'sub', 'Quillon now.\n')
     assert privacy_hooks.pre_commit(repo) == 1
     assert 'sub:1: private name U1' in told(capsys)
+
+
+def test_an_ignored_submodules_path_is_read_at_commit_and_at_push(repo, capsys):
+    stage(repo, '.gitmodules', '[submodule "s"]\n\tpath = quillon-parts\n\turl = ./parts\n\tignore = all\n')
+    git(repo, 'commit', '-q', '-m', 'name a submodule')
+    git(repo, 'update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},quillon-parts')
+    assert privacy_hooks.pre_commit(repo) == 1
+    assert '***-parts' in told(capsys)
+    git(repo, 'commit', '-q', '-m', 'add it')
+    found = privacy_commits.scan_commits(repo, [head(repo)], None)
+    assert {finding.path.partition(':')[2] for finding in found} == {'***-parts'}
 
 
 def test_pre_commit_passes_local_real_identity_pair(repo, capsys):
@@ -577,3 +596,20 @@ def test_hook_entry_unknown_hook_fails_closed(repo, monkeypatch, capsys):
     assert privacy_hooks.main(['privacy_hooks.py', 'post-commit']) == 2
     assert privacy_hooks.main(['privacy_hooks.py', 'commit-msg']) == 2  # no message file named
     assert told(capsys)
+
+
+def test_a_file_a_partial_clone_lacks_is_said_and_never_fetched(repo, tmp_path):
+    """Fault: a scan starts the program the config names for fetching, to read a file that is not there."""
+    mark, blob = tmp_path / 'started', git(repo, 'rev-parse', 'HEAD:README.md')
+    held = repo / '.git' / 'objects' / blob[:2] / blob[2:]
+    held.chmod(0o644)
+    held.unlink()
+    for name, value in (('core.repositoryformatversion', '1'), ('extensions.partialClone', 'o'), ('remote.o.url', '.'),
+                        ('remote.o.promisor', 'true'), ('remote.o.uploadpack', f"sh -c 'echo x >> {mark.as_posix()}'")):
+        git(repo, 'config', name, value)
+    subprocess.run(['git', 'cat-file', '-t', blob], cwd=repo, capture_output=True)
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    with pytest.raises(privacy_commits.GitFailed, match='this partial clone lacks files.*--no-filter o`'):
+        privacy_commits.objects(repo, [blob])
+    assert not mark.exists()

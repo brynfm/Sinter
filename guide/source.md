@@ -58,7 +58,8 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 
 - Claude Code in a terminal or VS Code, on Windows, macOS or Linux, has every part, the session team included. Linux Coder workspaces do too.
 - Google Antigravity can be your only tool. It gets most of the skills and rules. Its guard still needs a live check.
-- Codex and Pi need Sinter for Claude Code on the same machine for now. The session team needs it too, and chats in the other tools can join.
+- Codex can be your only tool. It gets a short set of rules, the knowledge skill and a guard on costly commands.
+- Pi's part comes with the Claude Code install for now. The session team needs Claude Code too, and chats in the other tools can join.
 - The Claude desktop app's Code tab opens the board in a browser. We haven't verified that the coordinator plugin loads there.
 - Claude chat and Claude Code on the web can use a pack of skills, without the team.
 - In VS Code on Windows, open one trusted local folder. Select Sinter in the Activity Bar, then Open Workspace for the project overview.
@@ -88,7 +89,7 @@ Start from the AI tool you use. In Claude Code:
 1. Open Claude Code in that folder and say "set up Sinter on this machine".
 1. Answer its questions one at a time, read the plan it shows, and say yes.
 
-For [Google Antigravity](../README.md#google-antigravity), you clone the same folder and run one command. You don't need Claude Code. [Codex](../README.md#codex) and [Pi](../README.md#pi) have their own steps too.
+For [Google Antigravity](../README.md#google-antigravity), you clone the same folder and run one command. [Codex](../README.md#codex) works the same way with its own command, and [Pi](../README.md#pi) has its own steps too.
 
 Step by step, for a machine with no session to run it: [INSTALL.md](../INSTALL.md).
 

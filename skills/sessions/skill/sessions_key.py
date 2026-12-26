@@ -13,11 +13,11 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (_stamp, AGREEMENT, NOT_SET_UP, process_state, Record, Refusal,
                            State)
 from sessions_transcript import find_transcript, read_title
-from sessions_coordination import holder_record, project_coordinator
-from sessions_day import _is_coordinator
+from sessions_coordination import holder_record, _is_coordinator, project_coordinator
 from sessions_directory import build_directory, Caller, find_caller, _session_caller, _terminal_caller
+from sessions_relayed import is_user_press, TAKEN_NAME
 from sessions_resolve import resolve_session
-from sessions_files import _reading, _writing, load_session_files
+from sessions_files import _reading, _writing, load_session_files, unlisted_labels
 from sessions_mode import AUTONOMOUS, read_mode
 
 ACTIONS = ('on', 'off')
@@ -34,17 +34,18 @@ class KeySession:
 
 def key_sessions(project: Path, records: Iterable[Record] = (),
                  state_of: Callable[[int, int | None], State] | None = None) -> list[KeySession]:
-    """Leads of open projects in project order (none -> the coordinator), then the flags: on adds (why `flag`), off
-    removes. The coordinator is the holder's running process's current conversation id when `records` show it (as
-    run_key counts it: /clear keeps the role), else the id that took the role. Flags match the id shown. Name: the
-    session's record's, else None."""
+    """Leads of open projects in project order, no Codex chat (none -> the coordinator), then the flags: on
+    adds (why `flag`), off removes. The coordinator is the holder's running process's current conversation id when
+    `records` show it (as run_key counts it: /clear keeps the role), else the id that took the role. Flags match the id
+    shown. Name: the session's record's, else None."""
     with _reading(project) as conn:
         leads = store.open_project_leads(conn) if conn is not None else {}
         try:
             flags = store.key_flags(conn) if conn is not None else {}
         except store.StoreError:  # a file without the flag column (j108 final M6): no flags, the defaults stand
             flags = {}
-    found = {session_id: f'lead of p{number}' for session_id, number in leads.items()}
+    outside = unlisted_labels(project)  # a Codex chat that leads has no main loop to put on a model
+    found = {session_id: f'lead of p{number}' for session_id, number in leads.items() if session_id not in outside}
     if not found:
         coordinator = project_coordinator(project)
         if coordinator is not None and coordinator.holder:
@@ -130,6 +131,8 @@ def run_key(root: Path, env: Mapping[str, str], now: datetime, target: str | Non
         if not allowed:
             raise Refusal(WHO_MAY)
         by = directory.display.get(own) or caller.session_id[:8]
+        if is_user_press(by):
+            raise Refusal(TAKEN_NAME.format(name=by))
     with _writing(project) as conn:
         store.set_key_flag(conn, who.session_id, action == 'on')
         store.add_decision(conn, _stamp(now), by, f'key {who.name} {action}', '', False, None)

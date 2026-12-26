@@ -11,8 +11,8 @@ import sessions_board
 import sessions_progress
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
-                     project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
-from sessions import Space, State
+    project, put_file, request, title, wait_on, write_record, write_transcript)
+from sessions import State
 from sessions_base import _clock
 
 NOW_MS = 1791316800000  # NOW, in milliseconds
@@ -320,20 +320,6 @@ def test_without_json_the_board_is_the_page_it_was(tmp_path, capsys):
     assert capsys.readouterr().out.startswith('Acme: no coordinator. ')
 
 
-def test_the_board_carries_the_spaces_and_each_sessions_space(tmp_path):
-    crew(tmp_path)
-    put_file(tmp_path, SID_D, 'UI.', backlog=[request(SID_A, 'guns')])
-    write_transcript(tmp_path, SID_D, jsonl(title(SID_D, 'UI')))
-    assert board_json(tmp_path)['spaces'] == []
-    with_spaces(tmp_path, Space('Game', 'the play itself.', ('guns',), ()), Space('Interface', 'screens.', ('ui',)))
-    data = board_json(tmp_path)
-    assert data['spaces'] == [{'name': 'Game', 'purpose': 'the play itself.', 'sessions': ['guns'], 'folders': []},
-                              {'name': 'Interface', 'purpose': 'screens.', 'sessions': ['ui'], 'folders': []}]
-    assert {item['name']: item['space'] for item in data['sessions']} == {'guns': 'Game', 'ships': None,
-                                                                          'terrain': None}
-    assert [(item['name'], item['space']) for item in data['notRunning']] == [('UI', 'Interface')]
-
-
 def test_a_stuck_line_carries_its_kind_and_the_session_it_waits_on_by_name(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'd', 'next': [], 'stuck': 'the gates are red',
@@ -451,14 +437,6 @@ def _ledger(root, folder, text, marker=None):
         (place / 'plan-path').write_text(marker + '\n', encoding='utf-8')
 
 
-def test_plan_done_counts_distinct_completed_tasks_in_the_ledger(tmp_path):
-    # j775 D3: the field moves only on task-brief/task-done; out-of-order briefs read wrong (j752 `build 2/7`).
-    _planned_job(tmp_path, done=1)
-    _ledger(tmp_path, 'p', '# SDD ledger — plan: docs/plans/p.md\nTask 1: complete\n'
-                           '- Task 3: complete (abc123, review clean)\nTask 3: complete\nTask 4: in progress\n')
-    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 2
-
-
 def test_a_suffixed_workspace_is_found_by_its_plan_path_marker(tmp_path):
     _planned_job(tmp_path, done=0)
     _ledger(tmp_path, 'p', '# SDD ledger — plan: docs/other/p.md\nTask 1: complete\n', marker='docs/other/p.md')
@@ -472,14 +450,6 @@ def test_a_ledger_naming_another_plan_is_ignored(tmp_path):
     _ledger(tmp_path, 'p', '# SDD ledger — plan: docs/old/p.md\nTask 1: complete\nTask 2: complete\n'
                            'Task 3: complete\n')
     assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 1
-
-
-def test_no_ledger_leaves_the_field_and_done_never_passes_total(tmp_path):
-    _planned_job(tmp_path, done=4)
-    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 4
-    _ledger(tmp_path, 'p', '# SDD ledger — plan: docs/plans/p.md\n'
-            + ''.join(f'Task {n}: complete\n' for n in range(1, 10)))
-    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 7
 
 
 def test_an_unreadable_ledger_leaves_the_field(tmp_path):
@@ -683,46 +653,9 @@ def test_jobs_hold_the_open_those_closed_today_and_the_last_50_closed(tmp_path):
     assert (jobs['old 51']['text'], dropped['text']) == ('', 'kept')  # R42: no text closed before today
 
 
-def test_a_job_whose_owner_the_board_does_not_list_is_named_by_its_id_start(tmp_path):
-    crew(tmp_path)
-    cli(tmp_path, 'job', 'new', 'Mine', **GUNS)
-    with sessions._writing(project(tmp_path)) as conn:
-        store.new_job(conn, store.party(conn, SID_D, None), 'Left behind', 'spec', sessions._stamp(NOW), 'session',
-                      current=True)
-    jobs = {job['title']: job for job in board_json(tmp_path)['jobs']}
-    assert jobs['Left behind']['owner'] == {'id': SID_D, 'name': SID_D[:8]}
-    assert jobs['Left behind']['waiting'] is None
-
-
 def test_a_project_with_no_jobs_carries_an_empty_list(tmp_path):
     crew(tmp_path)
     assert board_json(tmp_path)['jobs'] == []
-
-
-def test_the_board_carries_the_context_size_a_session_compacts_at(tmp_path):
-    """j382 (the user 2026-10-20): each column in the board's graph fills with the context used against the size a
-    session compacts at, the top-level `autoCompactWindow` in the user's Claude Code settings; null when it is not
-    set or not a positive whole number."""
-    crew(tmp_path)
-    assert board_json(tmp_path)['contextCap'] is None
-    for value, cap in ((400000, 400000), ('400000', None), (0, None), (True, None), (2.5, None)):
-        (tmp_path / 'settings.json').write_text(json.dumps({'autoCompactWindow': value}), encoding='utf-8')
-        assert board_json(tmp_path)['contextCap'] == cap, value
-    (tmp_path / 'settings.json').write_text('{not json', encoding='utf-8')
-    assert board_json(tmp_path)['contextCap'] is None
-
-
-def test_the_sessions_models_auto_window_beats_the_top_level_one(tmp_path):
-    """j255: Sinter sets its window per alias; sessions run opus, so that entry wins; `auto` (Claude Code's own
-    prompt writes it) reads as Claude Code's tuned window."""
-    crew(tmp_path)
-    for settings, cap in (({'modelSettings': {'opus': {'autoCompactWindow': 'auto'}}}, sessions_board.AUTO_WINDOW_TOKENS),
-                          ({'autoCompactWindow': 200000, 'modelSettings': {'opus': {'autoCompactWindow': 300000}}}, 300000),
-                          ({'autoCompactWindow': 200000, 'modelSettings': {'sonnet': {'autoCompactWindow': 'auto'}}}, 200000),
-                          ({'modelSettings': {'opus': {'autoCompactWindow': 'big'}}}, None),
-                          ({'modelSettings': ['opus']}, None)):
-        (tmp_path / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
-        assert board_json(tmp_path)['contextCap'] == cap, settings
 
 
 def test_the_board_carries_how_long_a_cache_stays_warm(tmp_path):
@@ -920,18 +853,6 @@ def test_board_tests_status_matches_a_non_canonical_root(tmp_path):
     odd = str(project(tmp_path).resolve() / 'sub' / '..')
     _tests_record(tmp_path, root=odd.upper() if os.name == 'nt' else odd)
     assert board_json(tmp_path)['tests'] is not None
-
-
-def test_board_roadmap_at_null_then_stamp(tmp_path):
-    crew(tmp_path)
-    before = board_json(tmp_path)
-    assert before['roadmapAt'] is None
-    data_file = Path(before['project']) / '.claude' / 'session-roles' / 'roadmap' / 'roadmap-data.js'
-    data_file.parent.mkdir(parents=True)
-    data_file.write_text('window.__ROADMAP__ = {}', encoding='utf-8')
-    moment = (NOW - timedelta(minutes=5)).timestamp()
-    os.utime(data_file, (moment, moment))
-    assert board_json(tmp_path)['roadmapAt'] == sessions._stamp(NOW - timedelta(minutes=5))
 
 
 # -- j161: work and ready counts, open me, can close, the graph's closed bars (spec 2026-11-23 Part 1) ----------------

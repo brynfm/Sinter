@@ -1,5 +1,6 @@
 """Tests for the listing: which sessions it shows, what each row says, and what it warns about."""
 import os
+import sqlite3
 from datetime import datetime, timedelta
 
 import pytest
@@ -440,7 +441,7 @@ def test_the_listing_clears_out_a_temporary_file_a_write_left_a_day_ago(tmp_path
     write_record(tmp_path, 100, SID_A)
     folder = project(tmp_path) / '.claude' / 'session-roles'
     folder.mkdir(parents=True, exist_ok=True)
-    old, fresh = folder / f'{SID_C}.json.k3j2.tmp', folder / f'{SID_D}.json.p9x1.tmp'
+    old, fresh = folder / f'{SID_C}.json.k3j2ab_9.tmp', folder / f'{SID_D}.json.p9x1cd_8.tmp'
     for path, age in ((old, timedelta(days=2)), (fresh, timedelta(hours=1))):
         path.write_text('{"sessionId": ', encoding='utf-8')  # a write that stopped part way
         stamp = (NOW - age).timestamp()
@@ -479,7 +480,7 @@ def test_listing_survives_another_projects_busy_database(tmp_path, monkeypatch):
     write_record(tmp_path, 101, SID_B, cwd=str(project(tmp_path, 'Dash')))
     put_file(tmp_path, SID_B, 'Dashboards.', folder=project(tmp_path, 'Dash'))
     monkeypatch.setattr(store, 'BUSY_SECONDS', 0.1)
-    locker = store.connect(project(tmp_path, 'Dash') / sessions.DATABASE)
+    locker = sqlite3.connect(project(tmp_path, 'Dash') / sessions.DATABASE, isolation_level=None)
     locker.execute('BEGIN EXCLUSIVE')
     try:
         text = listing(tmp_path, everything=True)

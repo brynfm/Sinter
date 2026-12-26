@@ -74,7 +74,7 @@ def test_unreadable_records_fall_back_to_list_agents(tmp_path, capsys):
 
 
 def test_a_missing_records_folder_falls_back_to_list_agents(tmp_path, capsys):
-    assert cli(tmp_path) == 1
+    assert cli(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A) == 1
     assert 'Use ListAgents instead' in capsys.readouterr().out
 
 

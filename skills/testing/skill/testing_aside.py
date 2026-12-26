@@ -10,7 +10,8 @@ import testing_budget
 import testing_peak
 import testing_slots
 from testing_queue import Ticket
-from testing_turn import _holder_reserves, _info, _lock_free, _same_folder, _shared_unit, _still_held, slot_indices
+from testing_turn import (SHORT_SLOTS, _holder_reserves, _info, _lock_free, _same_folder, _shared_unit, _still_held,
+                          slot_indices)
 
 
 def _fits_after(where: Path, ticket: Ticket, blocker: Mapping[str, Any], own_reserve: int, slots: int,
@@ -28,10 +29,9 @@ def _fits_after(where: Path, ticket: Ticket, blocker: Mapping[str, Any], own_res
 def steps_aside(where: Path, own: Ticket, slots: int, mine: Collection[int] = (),
                 own_reserve: int | None = None) -> Callable[[Ticket], bool]:
     """Whether an older ticket steps aside for `own`: a run of its record folder holds one of its units now, on slots
-    that are enough for it, and memory will hold it beside `own`. Read from the holder's info at every poll, nothing
-    stored: the ticket is head again for every run the moment that run ends, and can start. Never for a run that would
-    hold one of the ticket's units itself, nor a ticket of more slots (it needs others' too) or every slot. `mine`:
-    slots this run holds, `own_reserve` for them (else the least it may take)."""
+    that are enough for it, and memory will hold it beside `own`. Read at every poll, nothing stored: head again once
+    that run ends. Never for a run that would hold one of the ticket's units itself. `mine`: slots this run holds,
+    `own_reserve` for them (else the least it may take)."""
     if own_reserve is None:
         own_reserve = own.settle.reserve_bytes if own.settle is not None else own.reserve_bytes
     infos: dict[int, dict[str, Any]] = {}
@@ -41,12 +41,13 @@ def steps_aside(where: Path, own: Ticket, slots: int, mine: Collection[int] = ()
         least = ticket.settle.slots if ticket.settle is not None else ticket.slots
         if least is None or not ticket.units:
             return False
-        if set(ticket.units) & set(own.units) and _same_folder(ticket.record_folder, own.record_folder):
+        if testing_slots.shared_units(ticket.units, own.units) \
+                and _same_folder(ticket.record_folder, own.record_folder):
             return False
-        if passed and not (set(ticket.units) & set(passed[-1].units)
+        if passed and not (testing_slots.shared_units(ticket.units, passed[-1].units)
                            and _same_folder(ticket.record_folder, passed[-1].record_folder)):
             return False  # each must wait for the one passed before it, else two start at once and lack `own`'s slot
-        for slot in range(slots):  # the short lane's slot is no place for a queued run
+        for slot in [*range(slots), *SHORT_SLOTS]:  # held in a small lane: it takes the next normal slot instead
             if slot in mine:
                 continue
             info = infos.setdefault(slot, _info(where, slot))

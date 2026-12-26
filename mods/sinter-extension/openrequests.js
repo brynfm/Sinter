@@ -13,15 +13,20 @@
 
 
 
+
+
 const path                             = require('node:path')
 const childProcess                                      = require('node:child_process') // through the module: a test's stand-in is seen
-const { sessionsScript, tmuxName, terminalAsk }           = require('./board.js')
+const { sessionsScript, tmuxName, tmuxFolder, terminalAsk }           = require('./board.js')
+const { withoutFolderPrograms }                 = require('./terminalEnv.js')
 
 // Copy; source skills/sessions/skill/sessions_open.py (a Python test pins it): a request older is Python's, given up.
 const OPEN_WAIT_SECONDS = 30
 // Copy; source skills/sessions/skill/sessions_launch.py (a Python test pins it): the opener's markers, dropped (null).
 const OPEN_DROPPED_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER']
+  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER',
+  'PI_CODING_AGENT', 'PI_SESSION_ID', 'SINTER_PI_MARK', 'SINTER_PI_PID', 'AI_AGENT',
+  'CODEX_THREAD_ID', 'CODEX_SESSION_ID']
 const KEPT_ENV = 'CLAUDE_CONFIG_DIR' // the opener's account: its own value or ~/.claude-<name> only
 const CONFIG_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ // the <name> of ~/.claude-<name>
 const SKEW_MS = 5_000 // a request this far in the future is still taken (clocks)
@@ -30,12 +35,19 @@ const REQUEST = /^open-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const OPENED_TERMINALS = 'sinter.openedTerminals' // workspaceState: {processId: {id, name, tmux?}}
 const TMUX_KILL_TIMEOUT_MS = 5_000
+const PYTHON_FILE = /^(?:python|.*[\\/]python\.exe)$/i
+
+
+// `pressed`: the user's Start on an offer; `proved`: Sinter saw that press itself and wrote it down (seatPress.ts), so `launch`
+// asks for its note; `letsIn`: its question said that the chat joins without a code; `harness`: the
+// program it starts when that is not Claude Code. All startOffer's alone: never read from a request file, which any chat can write.
 
 
 
 
 
                                                           // tmux: its tmux session
+
 
 
 
@@ -87,13 +99,15 @@ const configAllowed = (value        , env     , home        , platform        ) 
   return parent === key(home, platform) && name.startsWith('.claude-') && CONFIG_NAME.test(name.slice('.claude-'.length))
 }
 
-// The env delta a request may carry: OPEN_DROPPED_ENV keys set to null, CLAUDE_CONFIG_DIR when allowed. Else ignored.
+// The env delta a request may carry: OPEN_DROPPED_ENV keys set to null, CLAUDE_CONFIG_DIR when allowed, as the resolved
+// path that was checked (a raw `link/..` leads elsewhere). Else ignored.
 const acceptedEnv = (asked         , env     , home        , platform        )                                => {
   const kept                                = {}
   if (!asked || typeof asked !== 'object' || Array.isArray(asked)) return kept
   for (const [name, value] of Object.entries(asked)) {
-    if (value === null && (OPEN_DROPPED_ENV                     ).includes(name.toUpperCase())) kept[name] = null
-    else if (name === KEPT_ENV && typeof value === 'string' && configAllowed(value, env, home, platform)) kept[name] = value
+    if (value === null && [KEPT_ENV, ...OPEN_DROPPED_ENV].includes(name.toUpperCase())) kept[name] = null
+    else if (name === KEPT_ENV && typeof value === 'string' && configAllowed(value, env, home, platform))
+      kept[name] = path.resolve(value)
   }
   return kept
 }
@@ -115,7 +129,7 @@ const openRequest = (text        , fileUuid        , now        , roots         
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !roots.some(root => within(root, cwd, host.platform))) return null
   const when = typeof at === 'string' ? Date.parse(at) : NaN
   if (!(when > now - OPEN_WAIT_SECONDS * 1000 && when < now + SKEW_MS)) return null
-  return { uuid, name, cwd, env: acceptedEnv(env, host.env, host.home, host.platform) }
+  return { uuid, name, cwd: path.resolve(cwd), env: acceptedEnv(env, host.env, host.home, host.platform) }
 }
 
 // The terminal for a request: `sessions.py launch <uuid>`, inside tmux off Windows when tmux exists (new-session -A:
@@ -128,17 +142,32 @@ const tmuxSession = (request             )         => {
   const shortId = request.uuid.slice(0, 8)
   return `${tmuxName(path.basename(request.cwd), { id: request.uuid, name: request.name, shortId })}-${shortId}`
 }
-const launchOptions = (request             , env     , platform        , home        , tmux         )                => {
+const launchOptions = (request             , env     , platform        , home        , tmux         ,
+  python        )                => {
   const config = request.env[KEPT_ENV]
-  const { python, script } = sessionsScript(typeof config === 'string' ? { ...env, [KEPT_ENV]: config } : env, platform, home)
-  const launch = [python, script, 'launch', request.uuid]
-  const name = `Claude: ${request.name} (opened)`
+  // null: the default account, whatever this window's own is.
+  const { script } = sessionsScript(config === undefined ? env : { ...env, [KEPT_ENV]: config ?? undefined }, platform, home)
+  const launch = [python, script, 'launch', ...(request.proved ? [PROVED] : []), ...(request.letsIn ? [LETS_IN] : []), ...(request.pressed ? ['--offer'] : []), request.uuid]
+  const name = `${request.harness ?? 'Claude'}: ${request.name} (opened)`
   const base = { name, cwd: request.cwd, env: request.env }
-  if (platform === 'win32' || !tmux) return { ...base, shellPath: launch[0], shellArgs: launch.slice(1) }
+  if (platform === 'win32' || !tmux) return withoutFolderPrograms({ ...base, shellPath: launch[0], shellArgs: launch.slice(1) })
   const account = typeof config === 'string' ? [`${KEPT_ENV}=${config}`] : ['-u', KEPT_ENV]
-  return { ...base, shellPath: 'tmux', shellArgs: ['new-session', '-A', '-s', tmuxSession(request), '-c', request.cwd, 'env', ...account, ...launch] }
+  // The server may have been born in a chat, and gives its markers to every session: `launch` refuses those.
+  const dropped = OPEN_DROPPED_ENV.flatMap(marker => ['-u', marker])
+  return { ...base, shellPath: 'tmux',
+    shellArgs: ['new-session', '-A', '-s', tmuxSession(request), ...tmuxFolder(request.cwd), 'env', ...dropped, ...account, ...launch] }
 }
 
+// A tmux argv without its `-c <folder>`, which versions before 1.15.2 gave for any folder's name.
+const withoutFolder = (words          , cwd        )           =>
+  words[4] === '-c' && words[5] === cwd ? [...words.slice(0, 4), ...words.slice(6)] : words
+// An argv without its `-u <marker>` pairs: a terminal made before a marker joined the list is still ours.
+const withoutDropped = (words          )           => words.filter((word, i) =>
+  !(word === '-u' && isDropped(words[i + 1])) && !(isDropped(word) && words[i - 1] === '-u'))
+const isDropped = (word                    )          => (OPEN_DROPPED_ENV                                   ).includes(word)
+
+const PROVED = '--pressed' // before LETS_IN
+const LETS_IN = '--lets-in' // stands before `--offer <uuid>`
 // The session a terminal's argv starts (creationOptions.shellArgs ending `launch <uuid>`: plain, or after tmux's
 // `env ...`); undefined: VS Code gave no argv; null: an argv naming none.
 const launchedId = (terminal          )                            => {
@@ -146,9 +175,13 @@ const launchedId = (terminal          )                            => {
   const args = options ? options.shellArgs : undefined
   if (args === undefined) return undefined
   const words            = typeof args === 'string' ? args.trim().split(/\s+/) : Array.isArray(args) ? args : []
-  const [verb, id] = words.slice(-2)
-  return verb === 'launch' && typeof id === 'string' && SESSION_ID.test(id) ? id : null
+  const id = words.at(-1)
+  const before = [isPressed, letsIn, isProved].filter(has => has(words)).length
+  return words.at(-2 - before) === 'launch' && typeof id === 'string' && SESSION_ID.test(id) ? id : null
 }
+const isPressed = (words           )          => words.at(-2) === '--offer'
+const letsIn = (words           )          => isPressed(words) && words.at(-3) === LETS_IN
+const isProved = (words           )          => isPressed(words) && words.at(letsIn(words) ? -4 : -3) === PROVED
 
 class OpenRequests {
 
@@ -247,7 +280,8 @@ class OpenRequests {
     let entry
     try {
       const tmux = this.host.platform !== 'win32' && this.host.hasTmux()
-      const terminal = this.host.window.createTerminal(launchOptions(request, this.host.env, this.host.platform, this.host.home, tmux))
+      const terminal = this.host.window.createTerminal(launchOptions(request, this.host.env, this.host.platform, this.host.home, tmux,
+        this.host.python()))
       entry = { id: request.uuid, name: terminal.name, ...(tmux ? { tmux: tmuxSession(request) } : {}) }
       this.startedHere.set(terminal, entry)
       try {
@@ -285,12 +319,37 @@ class OpenRequests {
     return pid !== undefined
   }
 
+  // The account folder an offer names, when it is not this window's own; '' when it is.
+  otherAccount(config        )         {
+    const { env, home, platform } = this.host
+    const wanted = config || path.join(home, '.claude')
+    return key(wanted, platform) === key(env[KEPT_ENV] || path.join(home, '.claude'), platform) ? '' : wanted
+  }
+
+  // An offer's Start (offers.ts): `launch --offer <uuid>` in a terminal, on the offerer's account; the user's own, so never
+  // auto-closed. An account folder outside configAllowed: said, nothing started, never quietly on this window's. `proved`:
+  // the press is written down, and the line says so.
+  async startOffer(offer       , project        , folder        , proved = false)                   {
+    const { env, home, platform } = this.host
+    if (offer.config && !configAllowed(offer.config, env, home, platform)) {
+      this.host.status(`${offer.name} belongs to the account folder ${offer.config}, which VS Code may not use: ask the coordinator for its terminal line.`)
+      return false
+    }
+    const asked                                = Object.fromEntries(OPEN_DROPPED_ENV.map(marker => [marker, null]))
+    asked[KEPT_ENV] = offer.config || null
+    const pid = await this.launch({ uuid: offer.uuid, name: offer.name, cwd: project, env: asked, pressed: true,
+      ...(proved ? { proved: true } : {}), ...(offer.letsIn ? { letsIn: true } : {}), ...(offer.harness ? { harness: offer.harness } : {}) }, () => this.host.forgetOpened(offer.uuid, folder))
+    if (pid === undefined) this.host.status(`No terminal came up for ${offer.name}.`)
+    return pid !== undefined
+  }
+
   // `open-<uuid>.<ending>`, written whole (temp + rename): Python never reads it half-written.
   answer(folder        , uuid        , ending        , text        )       {
     const file = path.join(folder, `open-${uuid}.${ending}`)
     const temp = `${file}.${process.pid}.tmp`
     try {
-      this.host.fs.writeFileSync(temp, text)
+      this.host.fs.rmSync(temp, { force: true })
+      this.host.fs.writeFileSync(temp, text, { flag: 'wx' }) // its name can be guessed: a link waiting there is not followed
       this.host.fs.renameSync(temp, file)
     } catch {
       // read-only or gone: Python's wait lapses into did not start
@@ -406,12 +465,16 @@ class OpenRequests {
     if (!path.isAbsolute(cwd) || !this.host.roots().some(root => within(root, cwd, platform))) return false
     const name = /^Claude: (.+) \(opened\)$/.exec(entry.name)?.[1]
     if (!name) return false
-    const request = { name, uuid: entry.id, cwd, env: acceptedEnv(options.env, env, home, platform) }
+    const request              = { name, uuid: entry.id, cwd, env: acceptedEnv(options.env, env, home, platform),
+      ...(isPressed(options.shellArgs) ? { pressed: true } : {}), ...(isProved(options.shellArgs) ? { proved: true } : {}),
+      ...(letsIn(options.shellArgs) ? { letsIn: true } : {}) }
     if (entry.tmux && (platform === 'win32' || entry.tmux !== tmuxSession(request))) return false
-    const expected = launchOptions(request, env, platform, home, !!entry.tmux)
-    const args = options.shellArgs
-    return options.shellPath === expected.shellPath && args.length === expected.shellArgs.length
-      && expected.shellArgs.every((word, i) => args[i] === word)
+    // Any python.exe: PATH may have changed since; a bare `python` is a terminal an older version made.
+    const python = platform !== 'win32' ? 'python3' : PYTHON_FILE.test(options.shellPath ?? '') ? options.shellPath ?? '' : ''
+    const expected = launchOptions(request, env, platform, home, !!entry.tmux, python)
+    const args = withoutDropped(withoutFolder(options.shellArgs, cwd))
+    const words = withoutDropped(withoutFolder(expected.shellArgs, cwd))
+    return options.shellPath === expected.shellPath && args.length === words.length && words.every((word, i) => args[i] === word)
   }
 
   // Re-read the live object and mapping after each wait, immediately before a close action.

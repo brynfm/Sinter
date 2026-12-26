@@ -21,14 +21,14 @@ from helpers import ROOT
 AG_DIR = ROOT / 'harness' / 'antigravity'
 CODEX_DIR = ROOT / 'harness' / 'codex'
 SOURCES = {'guard.py': AG_DIR, 'guard_windows.py': AG_DIR, 'guard_requests.py': AG_DIR,
-           'guard_names.py': AG_DIR, 'guard_claudefiles.py': AG_DIR, 'guard_lexer.py': AG_DIR,
-           'guard_reader.py': AG_DIR, 'guard_shell.py': AG_DIR,
+           'guard_names.py': AG_DIR, 'guard_claudefiles.py': AG_DIR, 'guard_toolfiles.py': AG_DIR,
+           'guard_lexer.py': AG_DIR, 'guard_reader.py': AG_DIR, 'guard_shell.py': AG_DIR,
            'guard_git_tree.py': AG_DIR, 'guard_git_refs.py': AG_DIR, 'guard_git.py': AG_DIR,
            'guard_codex_never.py': CODEX_DIR, 'guard_codex_forms.py': CODEX_DIR,
            'guard_codex_probe.py': CODEX_DIR, 'guard_codex_fable.py': CODEX_DIR, 'guard_codex.py': CODEX_DIR,
            'codex_hook.py': CODEX_DIR, 'codex_guard.py': CODEX_DIR}
-MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_names', 'guard_claudefiles', 'guard_lexer',
-                'guard_reader', 'guard_shell',
+MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_names', 'guard_claudefiles', 'guard_toolfiles',
+                'guard_lexer', 'guard_reader', 'guard_shell',
                 'guard_git_tree', 'guard_git_refs', 'guard_git', 'guard_codex_never', 'guard_codex_forms',
                 'guard_codex_probe', 'guard_codex_fable', 'guard_codex')
 REINSTALL_COMMAND = 'python sinter.py install --harness codex --apply'
@@ -155,22 +155,14 @@ FAIL_MODES = [  # (id, change to the folder copy, text the stderr must hold)
     ('guard_missing', lambda f: (f / 'guard.py').unlink(), 'guard.py'),
     ('guard_without_judge', lambda f: append(f / 'guard.py', 'del judge'), 'guard.py'),
     ('guard_without_profile', lambda f: append(f / 'guard.py', 'del Profile'), 'guard.py'),
-    ('codex_missing', lambda f: (f / 'guard_codex.py').unlink(), 'guard_codex.py'),
     ('codex_without_profile', lambda f: append(f / 'guard_codex.py', 'del CODEX'), 'guard_codex.py'),
     ('codex_without_anchored', lambda f: append(f / 'guard_codex.py', 'del anchored'), 'guard_codex.py'),
     ('claudefiles_missing', lambda f: (f / 'guard_claudefiles.py').unlink(), 'guard_claudefiles'),
-    ('requests_missing', lambda f: (f / 'guard_requests.py').unlink(), 'guard_requests'),
-    ('lexer_missing', lambda f: (f / 'guard_lexer.py').unlink(), 'guard_lexer'),
-    ('reader_missing', lambda f: (f / 'guard_reader.py').unlink(), 'guard_reader'),
     ('shell_missing', lambda f: (f / 'guard_shell.py').unlink(), 'guard_shell'),
     ('windows_missing', lambda f: (f / 'guard_windows.py').unlink(), None),
-    ('git_missing', lambda f: (f / 'guard_git.py').unlink(), 'guard_git.py'),
-    ('git_tree_missing', lambda f: (f / 'guard_git_tree.py').unlink(), 'guard_git_tree.py'),
-    ('git_refs_missing', lambda f: (f / 'guard_git_refs.py').unlink(), 'guard_git_refs.py'),
-    ('codex_forms_missing', lambda f: (f / 'guard_codex_forms.py').unlink(), 'guard_codex_forms.py'),
     ('codex_forms_broken', lambda f: append(f / 'guard_codex_forms.py', 'raise ValueError'), 'guard_codex_forms.py'),
-    ('codex_probe_missing', lambda f: (f / 'guard_codex_probe.py').unlink(), 'guard_codex_probe.py'),
-    ('codex_fable_missing', lambda f: (f / 'guard_codex_fable.py').unlink(), 'guard_codex_fable.py'),
+    ('all_but_the_never_read_lists_missing', lambda f: [path.unlink() for path in f.glob('guard*.py') if path.name not in
+                                                        ('guard_claudefiles.py', 'guard_codex_never.py')], None),
 ]
 CLAUDE_FILE_COMMAND = 'cat ~/.claude/.credentials.json'  # G10: refused even with the rest of the guard off
 

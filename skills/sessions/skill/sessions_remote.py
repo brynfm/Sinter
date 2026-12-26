@@ -12,29 +12,34 @@ from pathlib import Path
 
 import sessions_coordination  # CHAIN read at call time (spec D7): never imported by name
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import ACTIVE_MINUTES, _cut, NOT_SET_UP, _parse_moment, process_state, Refusal, State, _stamp
+from sessions_base import (ACTIVE_MINUTES, _clock, _cut, NOT_SET_UP, _one_line, _parse_moment,
+                           process_state, Refusal, State, _stamp)
 from sessions_files import load_session_files, SessionFile, _reading, _writing
-from sessions_ask_items import Ask, asks_on_user, DIALOG_MARK, group_asks
+from sessions_ask_items import Ask, asks_on_user, DIALOG_MARK
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
                                    project_coordinator)
 from sessions_background import is_working
 from sessions_directory import build_directory, Caller, Directory, find_caller, _mine, Row
 from sessions_day import _as_coordinator, _day_text, _started_today
+from sessions_needs import CANNOT_REOPEN, grouped, Needs, read_needs
 
 # j377 N3: one text each for both causes (not typed lately, remote in force); the owner-only list lives in the rule.
 DENY_SESSION = (
     'No question dialog now (the user has not typed in this window lately, or is away): file it: sessions.py ask --why '
     '"<the question, one line>" --detail "<the options, one per line>" (an owner-only item, or one needing the PC: add '
     '--at-pc), then end your turn. The answer comes in this window, or as a message telling you to run sessions.py ask '
-    '--answer <id> (an --at-pc one waits for the user at the PC).')
+    '--answer <id>, or ask --decision <id> (an --at-pc one waits for the user at the PC).')
 DENY_AGENT = ('No question dialog now (the user has not typed in this window lately, or is away). Put the question and '
               'its options in your report to your caller, and finish what you can without it.')
 NOT_REMOTE = 'Not remote: ask in your window.'
 HOLD_OPEN = 'The user typed here lately: ask in your window.'
+HOLD_FAILED = 'Could not check whether the user is here, so the question opens in your window: {error}'
 # A change of state starts its line so; the coordinator mod toasts on ON_PREFIX (j152; tests/test_remote_prefix.py
 # holds its copy equal). Keep them exact.
 ON_PREFIX = 'Remote on:'
 OFF_PREFIX = 'Remote off:'
+ALREADY_ON = 'Remote is already on. The user typed since: away again, which the board says until they have seen it.'
+AWAY_AGAIN = 'Away again since {at}.'
 DIALOGS_HEAD = 'Question dialogs open now (answer at the PC, or tell the session to close it):'
 
 
@@ -46,6 +51,9 @@ class Remote:
     buzzed: tuple[str, ...] = ()  # "<conversation id>#<ask id>" already pushed to the phone
     buzzed_day: str = ''  # the day its "Day done" buzz went out
     idle_day: str = ''  # the day its "Idle" buzz went out
+    typed_at: str = ''  # when the user last typed a prompt that left it on: back, as far as anyone can tell
+    away_again: str = ''  # when `on` last cleared such a stamp; kept when it goes off, until a board has shown it
+    away_typed: bool = False  # the user has typed in the coordinator's window since: the next board is seen
 
 
 def _text(value: object) -> str:
@@ -60,23 +68,69 @@ def read_remote(project: Path) -> Remote:
 
 
 def _remote_of(data: object) -> Remote:
-    if not isinstance(data, dict) or data.get('on') is not True:
+    if not isinstance(data, dict):
         return Remote(on=False)
+    again, seen = _text(data.get('awayAgain')), data.get('awayTyped') is True
+    if data.get('on') is not True:
+        return Remote(on=False, away_again=again, away_typed=seen)
     buzzed = data.get('buzzed')
     return Remote(on=True, since=_text(data.get('since')), by=_text(data.get('by')),
                   buzzed=tuple(item for item in buzzed if isinstance(item, str)) if isinstance(buzzed, list) else (),
-                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')))
-
-
-def write_remote(project: Path, remote: Remote) -> None:
-    with _writing(project) as conn:
-        _put_remote(conn, remote)
+                  buzzed_day=_text(data.get('buzzedDay')), idle_day=_text(data.get('idleDay')),
+                  typed_at=str(data.get('typedAt') or ''),  # damaged, not text: a stamp all the same
+                  away_again=again, away_typed=seen)
 
 
 def _put_remote(conn: store.Connection, remote: Remote) -> None:
     store.set_setting(conn, 'remote', {'on': remote.on, 'since': remote.since, 'by': remote.by,
                                        'buzzed': list(remote.buzzed), 'buzzedDay': remote.buzzed_day,
-                                       'idleDay': remote.idle_day})
+                                       'idleDay': remote.idle_day,
+                                       **({'typedAt': remote.typed_at} if remote.typed_at else {}),
+                                       **({'awayAgain': remote.away_again} if remote.away_again else {}),
+                                       **({'awayTyped': True} if remote.away_typed else {})})
+
+
+def _off(current: Remote) -> Remote:
+    return Remote(on=False, away_again=current.away_again, away_typed=current.away_typed)
+
+
+def stamp_typed(project: Path, at: str) -> None:
+    """The user typed at `at` and remote is on: back, until `remote on` says they left again. An error is the caller's:
+    unstamped, the coordinator would go on deciding for a user who is here."""
+    if not read_remote(project).on:
+        return
+    with _writing(project) as conn:
+        current = _remote_of(store.get_setting(conn, 'remote'))
+        if current.on:
+            _put_remote(conn, dataclasses.replace(current, typed_at=at))
+
+
+def _change_away(project: Path, wanted: Callable[[Remote], bool], **fields: object) -> None:
+    """The `away again` line's own marks, quiet as the relayed answers': display alone, never an error."""
+    try:
+        if not wanted(read_remote(project)):
+            return
+        with _writing(project) as conn:
+            current = _remote_of(store.get_setting(conn, 'remote'))
+            if wanted(current):
+                _put_remote(conn, dataclasses.replace(current, **fields))  # type: ignore[arg-type]
+    except store.StoreError:
+        pass
+
+
+def mark_away_typed(project: Path) -> None:
+    """The user typed in the coordinator's window, proven as for the relayed answers: the next board there is seen."""
+    _change_away(project, lambda remote: bool(remote.away_again) and not remote.away_typed, away_typed=True)
+
+
+def mark_away_shown(project: Path, shown: Remote) -> None:
+    """A board printed `shown`'s line: gone once the user has typed since."""
+    _change_away(project, lambda remote: remote.away_typed and shown.away_typed and remote.away_again == shown.away_again,
+                 away_again='', away_typed=False)
+
+
+def away_line(remote: Remote) -> str:
+    return AWAY_AGAIN.format(at=_clock(remote.away_again)) if remote.away_again else ''
 
 
 def in_force(caller: Caller, state_of: Callable[[int, int | None], State] = process_state) -> bool:
@@ -160,25 +214,31 @@ def switch_off_if_on(project: Path) -> bool:
     if not read_remote(project).on:
         return False
     with _writing(project) as conn:
-        if not _remote_of(store.get_setting(conn, 'remote')).on:
+        current = _remote_of(store.get_setting(conn, 'remote'))
+        if not current.on:
             return False
-        _put_remote(conn, Remote(on=False))
+        _put_remote(conn, _off(current))
     return True
 
 
 def _switch(root: Path, env: Mapping[str, str], now: datetime, on: bool,
             state_of: Callable[[int, int | None], State]) -> int:
     """on|off. Read first: a call that changes nothing writes nothing (m5). A change reads again and writes in one
-    write transaction (M4): a racing switch never writes over what this one read. An on lists the running sessions'
-    open question dialogs."""
+    write transaction (M4): a racing switch never writes over what this one read. An on clears a typed prompt's stamp,
+    when it is on already too: what was buzzed stays buzzed. An on lists the running sessions' open question dialogs."""
     caller, _ = _as_coordinator(root, env, state_of, what='remote')
     current = read_remote(caller.root)
-    if current.on != on:
+    if current.on != on or on and current.typed_at:
         with _writing(caller.root) as conn:
             current = _remote_of(store.get_setting(conn, 'remote'))
             if current.on != on:
-                _put_remote(conn, Remote(on=True, since=_stamp(now), by=caller.session_id) if on else Remote(on=False))
-    if current.on == on:
+                _put_remote(conn, dataclasses.replace(_off(current), on=True, since=_stamp(now), by=caller.session_id)
+                            if on else _off(current))
+            elif on and current.typed_at:
+                _put_remote(conn, dataclasses.replace(current, typed_at='', away_again=_stamp(now), away_typed=False))
+    if on and current.on and current.typed_at:
+        print(ALREADY_ON)
+    elif current.on == on:
         print(f'Remote is already {"on" if on else "off"}.')
     else:
         print(f'{ON_PREFIX} questions from the sessions come to you; sessions.py remote lists them (remote.md).' if on
@@ -256,11 +316,9 @@ def _phone_group(directory: Directory, group: Group) -> list[str]:
     """Keep one item and one buzz. Distinguish each question when one set of options could mislead."""
     file, ask = group[0]
     scopes = {(item.detail, item.blocks, item.at_pc, item.dialog) for _, item in group}
-    if ask.run or len(scopes) == 1:
-        lines = [_ask_text(directory, file, ask) + _also(directory, group)]
-        if not ask.at_pc:
-            lines.extend(f'  {line}' for line in ask.detail.splitlines())
-        return lines
+    if len(scopes) == 1:
+        return [_ask_text(directory, file, ask) + _also(directory, group),
+                *(f'  {line}' for line in ask.detail.splitlines())]
 
     lines = ['Review each request separately.']
     for member, item in group:
@@ -274,7 +332,7 @@ def _phone_group(directory: Directory, group: Group) -> list[str]:
 
 
 def phone_list(caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
-               coordinator: Coordinator | None, now: datetime) -> list[str]:
+               coordinator: Coordinator | None, now: datetime, waiting: Needs) -> list[str]:
     """The phone list: the day, who works, what waits on the user (blocking first), then what needs the PC.
     Never a path, table or address; every line cut at BOARD_LINE_MAX."""
     day = coordinator.day if coordinator is not None else None
@@ -286,29 +344,32 @@ def phone_list(caller: Caller, directory: Directory, files: Mapping[str, Session
         head = (f'Day: {_day_text(day)}; {_started_today(day, files.values())} of '
                 f'{"no limit" if day.total is None else day.total} started.')
     working = ', '.join(_row_name(directory, row) for row in _others(directory) if _is_busy(row))
-    groups = group_asks(_open_asks(directory, files))
-    prompts = _prompts(directory)
-    at_pc = [group for group in groups if _at_pc(group)]
-    blocking = [group for group in groups if not _at_pc(group) and _blocking(group)]
-    later = [group for group in groups if not _at_pc(group) and not _blocking(group)]
-    out = [head, f'Working: {working or "nobody"}.',
-           f'Waiting on you: {len(groups) + len(prompts)} ({len(blocking)} blocking; '
-           f'{len(at_pc) + len(prompts)} at the PC).']
-    for index, group in enumerate(blocking + later):
-        if index == len(blocking):
-            out.append('When you can:')
-        out.extend(_phone_group(directory, group))
-    if at_pc or prompts:
+    place = {(file.session_id, ask.id): number for number, (file, ask) in enumerate(_open_asks(directory, files))}
+    asks = sorted((item for item in waiting.items if item.group),
+                  key=lambda item: min(place.get((file.session_id, ask.id), len(place))  # closed since the listing was read
+                                       for file, ask in item.group))
+    gone = f' ({CANNOT_REOPEN})'
+    out = [head, f'Working: {working or "nobody"}.', f'Waiting on you: {waiting.words()}.',
+           *(item.line() for item in waiting.items if item.kind == 'stuck')]
+    when_you_can = []
+    for item in asks:
+        if not item.at_pc:
+            lines = _phone_group(directory, list(item.group)) + ([f'  {CANNOT_REOPEN}'] if item.is_gone else [])
+            (out if _blocking(list(item.group)) else when_you_can).extend(lines)
+    when_you_can += [item.line() for item in waiting.items if item.kind == 'reports']
+    out += ['When you can:', *when_you_can] if when_you_can else []
+    if waiting.at_pc:
         out.append('At the PC:')
-        out.extend(_ask_text(directory, *group[0]) + _also(directory, group) for group in at_pc)
-        out.extend(prompts)
+        out.extend(_ask_text(directory, *item.group[0]) + _also(directory, list(item.group))
+                   + (gone if item.is_gone else '') for item in asks if item.at_pc)
+        out.extend(item.line() for item in waiting.items if item.at_pc and not item.group)
     return [_cut(line) for line in out]
 
 
 def _buzz_news(directory: Directory, files: Mapping[str, SessionFile], coordinator: Coordinator | None,
                remote: Remote, now: datetime) -> tuple[list[str], Remote]:
     """What is new for the phone since the last buzz, and the switch as it stands after saying it."""
-    groups = group_asks(_open_asks(directory, files))
+    groups = grouped(directory, _open_asks(directory, files))
     keys = [[f'{file.session_id}#{ask.id}' for file, ask in group] for group in groups]
     # j171 D2, D3: an item is new when none of its members was buzzed; a later-only item is never said nor kept, so a
     # blocking ask joining it later is new
@@ -338,16 +399,22 @@ def _phone(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
-    if not read_remote(caller.root).on:
+    remote = read_remote(caller.root)
+    if not remote.on:
         print('Remote is off.')
+    if remote.away_again:
+        print(away_line(remote))
     directory = build_directory(root, env, now, state_of, caller=caller)
-    print('\n'.join(phone_list(caller, directory, load_session_files(caller.root), project_coordinator(caller.root),
-                               now)))
+    files = load_session_files(caller.root)
+    print('\n'.join(phone_list(caller, directory, files, project_coordinator(caller.root), now,
+                               read_needs(root, directory, files, now, caller.every_record))))
     return 0
 
 
 def _buzz(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State]) -> int:
-    """The coordinator mod's push: new questions, the day's end, every session idle; marks what it said."""
+    """The coordinator mod's push: new questions, the day's end, every session idle; marks what it said. The listing
+    takes a while: the switch is read again in the write, which changes the buzz fields alone. Written whole, it would undo
+    an off or a typed prompt's stamp of the meantime."""
     caller = find_caller(root, env)
     remote = read_remote(caller.root)
     if not caller.set_up or not remote.on:
@@ -356,7 +423,12 @@ def _buzz(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[
     directory = build_directory(root, env, now, state_of, caller=caller)
     lines, after = _buzz_news(directory, load_session_files(caller.root), coordinator, remote, now)
     if after != remote:
-        write_remote(caller.root, after)
+        with _writing(caller.root) as conn:
+            current = _remote_of(store.get_setting(conn, 'remote'))
+            if not current.on:  # the user is back: nothing for the phone
+                return 0
+            _put_remote(conn, dataclasses.replace(current, buzzed=after.buzzed, buzzed_day=after.buzzed_day,
+                                                  idle_day=after.idle_day))
     if lines:
         print('\n'.join(lines))
     return 0
@@ -367,8 +439,9 @@ def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | 
                typed_at: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`remote`: on|off (the coordinator; the coordinator mod runs `on` as the phone attaches); --check (a
     session before a dialog: exit 0 and the text to follow while in force, else exit 1); --check --hold (the mod:
-    the same, held unless typed lately, `typed_at`); --hook (PreToolUse input as `hook`; always exit 0); --buzz (the
-    coordinator: what is new for the phone); no action: the phone list."""
+    the same, held unless typed lately, `typed_at`; exit 2 = the check failed twice, the dialog
+    opens); --hook (PreToolUse input as `hook`; always exit 0); --buzz (the coordinator:
+    what is new for the phone); no action: the phone list."""
     if action is not None and (check or buzz or hook is not None):
         raise Refusal('remote on|off takes no --check, --hook or --buzz.')
     if hook is not None:
@@ -384,10 +457,14 @@ def run_remote(root: Path, env: Mapping[str, str], now: datetime, action: str | 
     if typed_at is not None and not hold:
         raise Refusal('--typed-at goes with --hold.')
     if hold:
-        try:
-            reason = _hold_denial(root, env, agent, _parse_moment(typed_at), now, state_of)
-        except Exception:  # noqa: BLE001 - a check never blocks: any error opens the dialog
-            reason = None
+        for is_last in (False, True):  # once more: a writer locks readers out for a moment only
+            try:
+                reason = _hold_denial(root, env, agent, _parse_moment(typed_at), now, state_of)
+                break
+            except Exception as error:  # noqa: BLE001 - a check never blocks: the mod opens the dialog and notes the 2
+                if is_last:
+                    print(_cut(HOLD_FAILED.format(error=_one_line(str(error)) or type(error).__name__)))
+                    return 2
         print(reason or HOLD_OPEN)
         return 0 if reason else 1
     if check:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import harness_table
+from program_lookup import find_program
 from sessions_base import FILES_DIR, _parse_moment, process_state, record_state, Refusal, State
 from sessions_harness import table_refusal
 from sessions_files import merge_lookup
@@ -40,6 +40,8 @@ RESTORE_PYTHON = sys.executable or 'python'  # the logon task's python (Windows 
 _CMD_SPECIAL = '&^%"'  # cmd.exe reads these in a path as its own: the task's command would break
 _ACCOUNT_DIR = re.compile(r'\.claude-([a-z0-9]{1,16})')  # sinterlib/account_window.py's rule, D9 (no import: standalone)
 NOTHING_LISTED = f'restore: no live list ({LIVE_LIST.as_posix()}): nothing to open'
+LIST_BROKEN = f'restore: the list of running chats ({LIVE_LIST.as_posix()}) cannot be read'
+OPEN_YOURSELF = "Nothing was opened: open this project's chats yourself, from Claude Code's own list in VS Code."
 ATTENDED_RESTORE = 'attended: opens nothing; open them from the list or switch the project to autonomous'
 TASK_NOT_BUILT = 'restore --task: not built on this system'
 TASK_PRINTED = 'Run that in your own terminal: restore printed it and ran nothing.'
@@ -52,15 +54,16 @@ def _is_windows() -> bool:
 
 
 def _live_list(project: Path) -> list[dict[str, object]] | None:
-    """live.json's rows whose id is a session id, in its order; None when missing, unreadable or holding none.
-    Any other id is skipped (final review I2): `code` is a .cmd shim run through cmd.exe, where `&` in an argument
-    runs a command."""
+    """live.json's rows whose id is a session id, in its order; None when missing or holding none. Raises OSError or
+    ValueError when it is there and cannot be read: never "no list". Any other id is skipped (final review I2): `code`
+    is a .cmd shim run through cmd.exe, where `&` in an argument runs a command."""
     try:
-        parsed = json.loads((project / LIVE_LIST).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        text = (project / LIVE_LIST).read_text(encoding='utf-8')
+    except FileNotFoundError:
         return None
+    parsed = json.loads(text)
     if not isinstance(parsed, list):
-        return None
+        raise ValueError('it holds no list')
     rows = []
     for row in parsed:
         if not isinstance(row, dict):
@@ -100,9 +103,9 @@ def _account_window(env: Mapping[str, str]) -> list[str]:
 
 
 def _open_in_code(command: list[str], cwd: Path, timeout: float = RESTORE_OPEN_TIMEOUT_SECONDS) -> int:
-    """Runs `code ...` in `cwd`: shutil.which finds code.cmd on Windows, so no shell. Review M2: a `code` that blocks
+    """Runs `code ...` in `cwd`: find_program finds code.cmd on Windows, so no shell. Review M2: a `code` that blocks
     raises subprocess.TimeoutExpired after `timeout` seconds."""
-    found = shutil.which(command[0])
+    found = find_program(command[0])
     if found is None:
         raise OSError(f'{command[0]} is not on PATH')
     return subprocess.run([found, *command[1:]], check=False, timeout=timeout,
@@ -122,7 +125,7 @@ def _open_failure(open_one: Callable[[list[str], Path], int], command: list[str]
 
 def _resume_in_console(command: list[str], cwd: Path) -> int:
     """j347 D2 (Windows): starts `claude --resume <id>` in a new console window in `cwd`; waits for nothing."""
-    found = shutil.which(command[0])
+    found = find_program(command[0])
     if found is None:
         raise OSError(f'{command[0]} is not on PATH')
     subprocess.Popen([found, *command[1:]], cwd=cwd, creationflags=CREATE_NEW_CONSOLE)
@@ -263,7 +266,11 @@ def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dr
             openers: Openers, sleeper: Callable[[float], None],
             state_of: Callable[[int, int | None], State]) -> int:
     """run_restore's reopening of the live list's sessions; 1 when any open failed."""
-    rows = _live_list(project)
+    try:
+        rows = _live_list(project)
+    except (OSError, ValueError) as broken:
+        print(f'{LIST_BROKEN} ({broken}). {OPEN_YOURSELF}')
+        return 1
     if rows is None:
         print(NOTHING_LISTED)
         return 0

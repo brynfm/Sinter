@@ -1,7 +1,7 @@
 """Tests for `board`: one compact page on what every session in the project is doing, for the coordinator."""
 import pytest
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import sessions
 import sessions_store as store
@@ -104,14 +104,6 @@ def test_brief_keeps_rows_gone_lines_and_counts(tmp_path):
     assert not any(line.startswith(('Jobs:', 'Projects:', '  p1 ', '  j1 ', '  intake:')) or 'empty Claude tab' in line
                    for line in brief)
     assert set(brief) <= set(full) | {'Stuck work: 1 (board)', 'Projects at risk: 1 (board)', candidates}  # counts
-
-
-def test_brief_leaves_out_a_count_of_nothing(tmp_path):
-    crew(tmp_path)
-    coordinated(tmp_path)
-    coordinator_file(tmp_path, SID_C, 102, START + 102)
-    text = board(tmp_path, sid=SID_C, pid=102, brief=True)
-    assert 'Stuck work' not in text and 'Projects at risk' not in text
 
 
 HOLDING = 'guns cleared and idle 360 min, holding a place; this frees it:\n  grant guns --count 0'
@@ -396,7 +388,7 @@ def test_the_board_shows_the_day_and_each_sessions_clearance_beside_what_it_is_d
                       'by': 'grant', 'grant': '2026-10-06T19:30:00Z'}])
     text = board(tmp_path, sid=SID_C, pid=102)
     since = sessions._clock('2026-10-06T19:12:00Z')
-    assert f'Day: open since {since}, normal day, 1 of 3 places held (guns: busy), 1 of 20 started.' in text
+    assert f'Day: open since {since}, normal day, 1 of 3 places in use (guns: busy), 1 of 20 started.' in text
     assert '  next: j1 task 6\n  cleared: 2 of 3 left (attachments tasks 5-7)' in text
 
 
@@ -413,9 +405,6 @@ def test_the_board_says_when_no_day_is_open_or_when_it_closed(tmp_path):
 # -- spaces (spec 2026-10-14-spaces-design §3) ----------------------------------------------------
 
 GATES_ASKED = '2026-10-06T19:50:00Z'  # mixed_crew's ask, 10 min before NOW
-# j171 M3: 1 when the ask and NOW share a local day; 0 in a zone whose midnight falls between them (UTC+4)
-GATES_NEW_TODAY = int(datetime.fromisoformat(GATES_ASKED.replace('Z', '+00:00')).astimezone().date()
-                      == NOW.astimezone().date())
 
 
 def mixed_crew(root):
@@ -432,33 +421,6 @@ def mixed_crew(root):
              status={'doing': 'nothing', 'next': [], 'stuck': 'which hull?', 'at': '2026-10-06T19:30:00Z'})
     put_file(root, SID_D, 'UI.', backlog=[request(SID_A, 'guns', job='draw the ammo counter')])
     write_transcript(root, SID_D, jsonl(title(SID_D, 'UI')))
-
-
-def test_the_board_without_spaces_is_unchanged(tmp_path):
-    # Captured whole at 142fbca, before the board learned spaces (plan review R-M8); the first line carries the time.
-    mixed_crew(tmp_path)
-    assert board(tmp_path).split('\n', 1)[1] == (
-        f'Day: none open.\n\nQuestions: 1 open ({GATES_NEW_TODAY} new today); oldest guns a1, 10 min.\n'  # j171 D4
-        'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
-        '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
-        '  waits on guns: fit the craft guns\nopen me: UI, 1 ready (top: j3 draw the ammo counter)'  # j161
-        '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
-
-
-def test_the_board_groups_sessions_by_space_with_counts(tmp_path):
-    mixed_crew(tmp_path)
-    with_spaces(tmp_path, Space('Game', 'the play itself.', ('guns', 'ships')), Space('World', 'maps.', ('terrain',)),
-                Space('Interface', 'screens.', ('ui',)))
-    assert board(tmp_path).split('\n', 1)[1] == (
-        'Day: none open.\n\n'
-        f'Questions: 1 open ({GATES_NEW_TODAY} new today); oldest guns a1, 10 min.\n'  # j171 D4
-        '[Game] 2 running: 1 busy, 2 wait on the user\n'
-        'guns (busy; status 12 min old): attachments plan, task 5\n  next: j1 task 6; j2 task 7\n'
-        '  run: Scripts/gates.ps1 -All\nships (idle; status 30 min old): nothing\n  stuck, needs Robin: which hull?\n'
-        '  waits on guns: fit the craft guns\n'
-        '[Interface] 0 running\n'
-        'open me: UI, 1 ready (top: j3 draw the ammo counter)'  # j161: was `not running: UI (1 open: ...)`
-        '\n\nJobs: 0 past intake, 3 at intake, 0 done today.\n  intake: 3 (guns 2, UI 1)')  # stage 3; stage 4: guns' next lines are jobs
 
 
 def test_a_space_counts_an_unchecked_session_unknown_never_busy(tmp_path):
@@ -514,29 +476,6 @@ def test_the_board_flags_a_stale_line_and_counts_empty_tabs_on_one_line(tmp_path
     assert text.endswith('\n1 empty Claude tab (nothing typed since opened or cleared): use or close it.') and SID_D[:8] not in text
 
 
-def test_the_jobs_block_lists_work_past_intake_furthest_first_and_counts_intake(tmp_path):
-    crew(tmp_path)
-    guns = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
-    ships = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
-    cli(tmp_path, 'job', 'new', 'Fit the gun', **guns)
-    cli(tmp_path, 'job', '--stage', 'build', **guns)
-    cli(tmp_path, 'job', 'new', 'Craft hull', **ships)
-    cli(tmp_path, 'job', '--stage', 'review', **ships)
-    put_file(tmp_path, SID_C, 'Terrain.', backlog=[request(SID_A, 'guns', job='a ridge', text='SECRET'),
-                                                   request(SID_B, 'ships', job='a pier')])
-    cli(tmp_path, 'job', 'new', 'Finished', **guns)
-    cli(tmp_path, 'job', 'done', **guns)
-    text = board(tmp_path)
-    block = text[text.index('Jobs:'):].splitlines()
-    assert block == [
-        'Jobs: 2 past intake, 2 at intake, 1 done today.',
-        '  j2  review  Craft hull  (ships; current; under a minute in review; your request)',
-        '  j1  build  Fit the gun  (guns; current; under a minute in build; your request)',
-        '  intake: 2 (terrain 2)',
-    ]
-    assert 'SECRET' not in text
-
-
 def test_a_jobs_facts_lead_its_line_so_a_long_title_never_cuts_them(tmp_path):
     crew(tmp_path)
     guns = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
@@ -561,7 +500,7 @@ def test_a_project_with_no_jobs_has_no_jobs_block(tmp_path):
 
 def _closed_lines(text, name='UI'):
     head = text.split('Jobs: ')[0]  # the Jobs block apart: its lines name owners too
-    return [line for line in head.splitlines() if name in line]
+    return [line for line in head.splitlines() if name in line and not line.startswith('Needs you:')]
 
 
 def test_open_me_line(tmp_path):

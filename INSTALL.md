@@ -4,10 +4,10 @@ Sinter installs into the AI tool you use. Go to its part of this page:
 
 - Claude Code: "Steps", below. The [README](README.md#claude-code) covers the guided install, where a Claude session runs
   these steps for you.
-- Google Antigravity: [its section](#google-antigravity). It doesn't need Claude Code.
-- OpenAI Codex: [its section](#openai-codex). It can't be the only tool yet: it needs Sinter for Claude Code on the same
-  machine.
-- Pi: start it once, then follow "Steps". Its part comes with the Claude Code install, and step 9 adds models.
+- Google Antigravity: [its section](#google-antigravity).
+- OpenAI Codex: [its section](#openai-codex).
+- Pi: start it once, then follow "Steps". After them, [its section](#pi) gives Pi chats the rules and skills, and step 9
+  adds models.
 - Claude chat, Claude Code on the web and Coder workspaces: their own sections, below.
 
 `"<sinter>"` stands for the folder that holds `sinter.py`, wherever you put it; keep the quotes.
@@ -23,8 +23,8 @@ Terms used on this page:
 - Profile: three answers in your machine list about how you work. Some rules take their wording from it.
 - Canary: the one machine that installs each Sinter update first. Other machines install only what it installed
   cleanly.
-- Autonomous project: a project whose `CLAUDE.md` lets its lead and coordinator sessions answer design questions for
-  you.
+- Autonomous project: a project whose guide (`CLAUDE.md` or `AGENTS.md`) lets its lead and coordinator sessions
+  answer design questions for you.
 
 ## Steps
 
@@ -71,6 +71,9 @@ These are the steps for Claude Code.
    font set themselves once, and only where you had chosen neither; otherwise pick Sinter in Preferences: Color Theme
    (`mods/README.md`, "The look"). Fonts are drawn, and installed, on the machine that shows the window: with VS Code
    and Claude Code on different machines, follow "VS Code on one machine, Claude Code on another", below.
+   Claude Code's own extension moves a chat that has been quiet for some days to its archive, also a role that is only
+   paused (its setting `claudeCode.archiveInactiveSessions`). Sinter's extension asks once whether to turn that off;
+   without Sinter's extension, set it to Never yourself to keep them all in the list.
 7. `python "<sinter>/sinter.py" status` reads clean when the install is done. If it shows `recorded but missing here:
    settings:...` after step 5, a Claude Code command rewrote settings.json without one of Sinter's keys: run step 4
    again. A later `claude plugin` command can do the same, so check status after running one.
@@ -165,6 +168,7 @@ Generated from `settings/shared.json`, `settings/levels/`, `machines/*.json`, `h
 Into the Claude config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names). Each file it replaces is backed up first under `sinter/backup/`.
 
 - `CLAUDE.md`: the rules the machine list names (`rules/<name>.md`), joined. The part you write yourself lives in `sinter/own.md` and is kept. On a contribute yes it also takes `rules/contribute.md`.
+- `sinter/rules/`: the full text of the rules that `CLAUDE.md` holds in short form (`rules/on-demand/<name>.md`). Claude reads one when it needs it.
 - `skills/<name>/`: the Sinter skills the list names (`skills/<name>/skill/`) and the skills in its third-party packs (`third-party/<pack>/`).
 - `hooks/`: `compact-handoff.py`, `knowledge-nudge.py`, `sinter-notice.py`, `worktree-create.py`, `worktree-remove.py`. They run only from the hook entries below.
 - `agents/`: `lean-worker.md`.
@@ -192,13 +196,13 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `env.SINTER_FABLE_SHARE` | by level (Levels, below) | all but `cloud` | the share of the week's Fable allowance after which Sinter moves work off Fable; put your own value in your list's `settings` `env` |
 | `env.CLAUDE_CODE_SUBAGENT_EFFORT` | `"high"` | all but `cloud` | the effort a subagent runs at when its caller names none |
 | `attribution` | `{"commit": "", "pr": "", "sessionUrl": false}` | all but `cloud` | no AI credit line or session link in commits and pull requests |
-| `permissions.allow` | `["Edit(~/.claude/sinter/handoffs/**)"]` | all but `cloud` | sessions write their handoff notes without a prompt |
+| `permissions.allow` | `["Edit(~/.claude/sinter/handoffs/**)", "Bash(python \"$HOME/.claude/skills/knowledge/knowledge.py\" decide *)", "Bash(python3 \"$HOME/.claude/skills/knowledge/knowledge.py\" decide *)", "PowerShell(python \"$HOME/.claude/skills/knowledge/knowledge.py\" decide *)", "Bash(python ~/.claude/skills/knowledge/knowledge.py decide *)", "Bash(python3 ~/.claude/skills/knowledge/knowledge.py decide *)"]` | all but `cloud` | sessions write their handoff notes and record decision notes (knowledge.py decide) without a prompt |
 | `skillOverrides` | off: diagnosing-bugs, tdd, grill-with-docs; name-only: dataviz, update-config, keybindings-help, fewer-permission-prompts, claude-approvals, schedule, loop, run, workflow-authoring, production-change, project-tracker, project-analysis, project-design, project-report, redesign-page, routine | all but `cloud` | off: a skill another installed skill duplicates; name-only: a skill used now and then, listed by name only so its description stays out of every session |
 | `modelSettings` | by level (Levels, below) | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)", "Edit(//**/.claude/privacy.json)", "Edit(//**/.sinter-project)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)", "Edit({claude_rule}/sinter/pi-proposals/**)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read(~/.claude-accounts/*/.credentials*)", "Read(~/.claude-accounts/*/history*)", "Read(~/.claude-accounts/*/.claude.json*)", "Read(~/.claude-accounts/*/backups/**)", "Read(~/.claude-*/.credentials*)", "Read(~/.claude-*/history*)", "Read(~/.claude-*/.claude.json*)", "Read(~/.claude-*/backups/**)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history (account folders too), Pi sessions, private runs, handoffs and high-water records. Windows also denies reads of other tools' logins and chat records and of high-water records, and edits to privacy metadata and the guard's path list |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read(~/.claude-accounts/*/.credentials*)", "Read(~/.claude-accounts/*/history*)", "Read(~/.claude-accounts/*/.claude.json*)", "Read(~/.claude-accounts/*/backups/**)", "Read(~/.claude-*/.credentials*)", "Read(~/.claude-*/history*)", "Read(~/.claude-*/.claude.json*)", "Read(~/.claude-*/backups/**)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)", "Edit(//**/.claude/privacy.json)", "Edit(//**/.sinter-project)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)", "Edit({claude_rule}/sinter/pi-proposals/**)", "Read(~/.codex/auth.json)", "Read(~/.codex/.credentials*)", "Read(~/.codex/.sandbox-secrets/**)", "Read(~/.pi/agent/auth.json)", "Read(~/.gemini/oauth_creds.json)", "Read(~/.gemini/*-oauth-tokens.json)", "Read(~/.gemini/google_accounts.json)", "Read(~/.gemini/**/antigravity-oauth-token*)", "Read(~/.gemini/antigravity*/plugin_data/**/token.json)", "Read(~/.codex/history.jsonl)", "Read(~/.codex/sessions/**)", "Read(~/.codex/archived_sessions/**)", "Read(~/.codex/*.sqlite*)", "Read(~/.pi/agent/pi-debug.log)", "Read(~/.gemini/tmp/*/chats/**)", "Read(~/.gemini/tmp/*/shell_history)", "Read(~/.gemini/antigravity*/conversations/**)", "Read(~/.gemini/antigravity*/brain/**)", "Read(~/.gemini/antigravity*/conversation_summaries.db*)", "Read(~/.claude.json*)", "Read(~/.claude/backups/**)"]` | `windows` | protect login files, prompt history (account folders too), Pi sessions, private runs, handoffs and high-water records. Windows also denies reads of other tools' logins and chat records and of high-water records, and edits to privacy metadata and the guard's path list |
 
 ### Levels
 
@@ -282,11 +286,20 @@ or `--machine-file` and that file. The file lies over that list: each key it nam
   entries, name it in `settings.permissions.deny_remove`.
 - `<key>_add` and `<key>_remove` add to or drop from the kind's lists (for example `"skills_remove": ["redesign-page"]`),
   so later additions to the kind still reach you. They work only for lists the kind has, and an item named in both ends
-  up removed.
+  up removed. A whole `third_party` list of yours still gets the skill copies of the plugins the kind turns off;
+  `third_party_remove` leaves one out.
 - `install --sandbox` records the sandbox rule in this file. `adopt` writes a key here when the file names it, else
   into the kind list.
 - `"canary": true` marks the canary (UPDATING.md, "Updates are proven on one machine first"). Leave it out on every
   other machine.
+- `"cache"` names one folder for the caches of uv, pip, npm and similar tools. Where the sandbox rule is installed and
+  you named a projects folder, it is `<projects folder>/.cache` without this key; elsewhere Sinter sets none. The install
+  makes the folder, points `XDG_CACHE_HOME` and `npm_config_cache` at it in your user settings, and adds it to the paths
+  sandboxed commands may write. Your own paths there stay, and so does an `XDG_CACHE_HOME` you set yourself. All projects
+  share the folder, so a file one project's command puts there can reach another's: docs/linux-team-sandbox.md says how.
+  `false` turns it off; the folder stays until you delete it.
+- `"cache_access"`: `"commands"` (the default) opens that folder to sandboxed commands only; `"folder"` opens it to
+  Claude's file tools too. Use `"folder"` when commands can write there but not read.
 - `"defender_offer": false` hides the install plan's Windows Defender / Dev Drive offer once you have read it.
 
 An example, placeholders in angle brackets:
@@ -309,8 +322,8 @@ The profile describes how you work; a key left out gets the generic line.
 
 - `reviews_code`: whether you read code. With `true`, Claude points you at the diff and the review when a job closes.
   With `false`, Claude proves work by the checks it ran and never asks you to review code. Either way, Claude asks you
-  to review each spec and plan after its independent review, unless the project is switched to autonomous mode. Left
-  out, it counts as `false` until you say otherwise.
+  to review each spec and plan after its independent review, unless the project is switched to autonomous mode, or you
+  allowed the coordinator there to decide while you are away. Left out, it counts as `false` until you say otherwise.
 - `tier`: the usage level. It decides which models and effort Claude's agents get, how often work is reviewed, how
   large a conversation grows, and how much Fable is used. Pick it by your largest Claude plan:
   - `economy`, for Pro: sessions run Sonnet, each job gets one review at its end, and conversations compact earliest.
@@ -328,7 +341,7 @@ The profile describes how you work; a key left out gets the generic line.
 
 `additionalDirectories` with `{claude}` lets sessions edit the Claude config folder, where handoff notes and Sinter's
 state live. Add your own folders after it. The example names no `permissions.deny`: the kind's entries (the
-`permissions.deny` row under "What the install writes") stop sessions reading Claude's login file, its history and the
+`permissions.deny` row under "What the install writes") stop sessions reading Claude's login files, its history and the
 Pi agent's private state, and a `deny` of yours adds to the kind's list.
 
 ## Claude chat
@@ -365,37 +378,43 @@ not whether skills in `~/.claude` are. In a new session, check that `/skills` li
 
 ## Google Antigravity
 
-Sinter can install into Google Antigravity (CLI and IDE) as a plugin. Each system has its own machine list:
-`machine-example.json` on macOS and Linux, `machine-windows.json` on Windows. From the Sinter folder, run the command
-once to see the plan, then again with `--apply`. Add `--contribute yes` or `--contribute no` to the `--apply` command
-to answer the plan's question about contributing back (step 3).
+Sinter can install into Google Antigravity (CLI and IDE) as a plugin. The Antigravity desktop app is not needed: `agy`
+in a terminal or the VS Code extension is enough. From the Sinter folder, run the command once to see the plan, then
+again with `--apply`. Add `--contribute yes` or `--contribute no` to the `--apply` command to answer the plan's question
+about contributing back (step 3).
 
-An Antigravity-only install needs Git and Python 3 (the same minimum as step 1), and does not need Claude Code. On
-Windows, take Python from python.org: the install refuses the Microsoft Store's, and a Python in a folder with a space
-in its path. It also stops when your Windows user folder has a space in its name, which isn't supported yet. On macOS, open a new Terminal window after
+You need Git, Python 3 (the same minimum as step 1) and Antigravity. On Windows, take Python from python.org: the install
+refuses the Microsoft Store's, and a Python in a folder with a space in its path. It also stops when your Windows user folder has a space in its name, which isn't supported yet. On macOS, open a new Terminal window after
 installing Python, so `python3` finds the new version.
 
 macOS and Linux, in Terminal:
 
 ```
 cd "<sinter>"
-python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json
-python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json --apply
+python3 sinter.py install --harness antigravity
+python3 sinter.py install --harness antigravity --apply
 ```
 
 Windows, in PowerShell:
 
 ```
 cd "<sinter>"
-python sinter.py install --harness antigravity --machine-file harness/antigravity/machine-windows.json
-python sinter.py install --harness antigravity --machine-file harness/antigravity/machine-windows.json --apply
+python sinter.py install --harness antigravity
+python sinter.py install --harness antigravity --apply
 ```
 
 The commands below are written with `python3`; on Windows type `python`.
 
+Sinter picks its own list of rules and skills for your system, and an update brings changes to it. To use a list of your
+own, copy the one for your system from `harness/antigravity` (`machine-windows.json`, `machine-macos.json` or
+`machine-linux.json`), change it, and add `--machine-file "<your list>"`. The install keeps a copy in
+`~/.gemini/sinter/machine.json`, so later runs don't need it. After you change your list, run the install with
+`--machine-file` again. If you installed earlier with an unchanged copy of one of Sinter's lists, the next install switches
+to Sinter's list by itself and says so.
+
 Applying writes the plugin to `~/.gemini/config/plugins/sinter/` and Sinter's record to `~/.gemini/sinter/`. Keep
 `--harness antigravity` on every command: on a machine that also has Sinter for Claude Code, a command without it works
-on the Claude install. Any other machine list works the same way, and can say `"harness": "antigravity"` itself.
+on the Claude install.
 With only the Antigravity install here, a plan without the flag says so and an apply without it refuses.
 
 To check the install:
@@ -406,10 +425,16 @@ python3 sinter.py status --harness antigravity
 
 `python3 sinter.py doctor --json` has an `antigravity` block.
 
-What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On every system the
+What works: Sinter's skills; Sinter's rules in `rules/AGENTS.md`, with the full testing rule beside them in
+`on-demand/testing.md`; `testing.py`; the guard. On every system the
 guard stops a bare `python` and searches of a whole drive or your home folder, such as `find /` on macOS and Linux
 or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows. It also stops any command naming Claude's login file,
-history or `~/.claude.json`. The guard is not yet checked live in Antigravity.
+history or `~/.claude.json`. In a project set up for Sinter it stops git commands that would
+take or throw away another chat's work. It has been seen stopping commands in Antigravity's terminal version on Linux
+(`agy` 1.6.4); Windows and macOS are not checked yet.
+
+Antigravity can run `git push` like any other command. With Antigravity as your only tool, Sinter does not yet check a
+push for passwords and keys, so look at what is in it first.
 
 What is left out: Superpowers, frontend-design and code-simplifier, which Claude Code gets as plugins, and the skills
 sessions, new-project, token-audit, design-systems, private-data, redesign-page and routine.
@@ -419,8 +444,8 @@ compaction, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGEN
 `.agents/rules`), knowledge rule files, and the project-level installs of the toolbox skill (its `.claude/skills/` steps
 are Claude's layout).
 
-Without Sinter for Claude Code on the same machine, the install also leaves out the sinter-inbox skill and the parts of
-the rules that need Claude Code. Install Sinter for Claude Code later and run the Antigravity install again to add them.
+The sinter-inbox skill and a few lines of the rules belong to the session team. Where Sinter for Claude Code is installed
+too, they are added: after installing that, run the Antigravity install again.
 
 The rules share Antigravity's always-on budget with your other rule files. When they go over it, Antigravity
 replaces the largest file with a pointer.
@@ -437,10 +462,6 @@ install writes the skills and rules with your home folder's full path in place o
 `agy plugin validate --strict` runs after `--apply` when `agy` is on PATH. Its result is shown and never blocks the
 install.
 
-The example list is copied to `~/.gemini/sinter/machine.json` (list name `local`) when you apply. That copy is a
-snapshot and does not follow the repository: after the example changes, run
-`install --harness antigravity --machine-file ...` again.
-
 To see what the guard receives from Antigravity, create the file `~/.gemini/sinter/guard-log`. The guard then records
 each call in `~/.gemini/sinter/guard-stdin.jsonl`. That file grows without limit, so delete both files when you are
 done.
@@ -451,12 +472,26 @@ Problems: open an issue on this repository, and leave out private details.
 
 ## OpenAI Codex
 
-A Codex chat can exchange messages with a project's Claude sessions and hold project roles. Its `msg` commands
-(`sessions.py msg join`, `inbox`, `send`) work from Codex; the external inbox works too.
+You need Git, Python, Codex and a clone of Sinter (README, [Codex](README.md#codex)). The install gives Codex a short
+set of Sinter's rules, the knowledge, testing, catch-up, sinter-check and sinter-roles skills, a command guard and
+Sinter's tool.
 
-Codex can't be Sinter's only tool yet: the install below stops unless Sinter is installed for Claude Code on the same
-machine. It gives Codex a short set of Sinter's rules, the knowledge, catch-up, sinter-roles and sinter-check skills, and
-a command guard.
+The tool lets a chat exchange messages with the project's other chats, keep a list of its own jobs and work on those of a
+role it holds. This needs a project that is set up ("Project setup" below) and a chat you let in: the chat joins the
+messages and shows a line for you to run in your own terminal, unless your press on an offer started it. Codex starts the
+tool outside its sandbox, so it also works in a linked worktree. The plan says what it does
+without asking you, and what Codex asks you about first.
+
+- The first install adds the tool, through Codex's own command `codex mcp add`. Later installs and updates never add it:
+  they print the command, and you decide.
+- No `codex` command on this machine, as with the editor extension alone: the plan prints three lines to put into
+  `~/.codex/config.toml` yourself.
+- To take it out: `codex mcp remove sinter`. It stays out. To switch it off and keep it, put `enabled = false` under
+  `[mcp_servers.sinter]` in `~/.codex/config.toml`.
+- `python "<sinter>/sinter.py" status --harness codex` says whether Codex has it.
+
+If Sinter is also installed for Claude Code on this machine, both tools use the same Sinter folder, and their chats
+share messages, jobs and roles.
 
 Run every command from the project folder Codex will work in, not from the Sinter folder: the plan checks that
 project's `AGENTS.md` files against Codex's size cap for them. In the commands, `<sinter>` is your Sinter folder and
@@ -466,22 +501,26 @@ Windows, in PowerShell:
 
 ```
 cd "<project>"
-python "<sinter>\sinter.py" install --harness codex --machine-file "<sinter>\harness\codex\machine-windows.json"
+python "<sinter>\sinter.py" install --harness codex
 ```
 
 macOS and Linux, in Terminal:
 
 ```
 cd "<project>"
-python3 "<sinter>/sinter.py" install --harness codex --machine-file "<sinter>/harness/codex/machine-example.json"
+python3 "<sinter>/sinter.py" install --harness codex
 ```
+
+Sinter picks its own list of rules and skills for your system, and an update brings changes to it. To use a list of your
+own, copy `harness/codex/machine-example.json`, change it, and add `--machine-file "<your list>"` the first time. A copy of
+the list stays with the install, so later runs don't need it.
 
 Steps:
 
-1. Run the command and read the plan. It ends with `Guard: not proven` and `Sandbox: not proven`.
+1. Run the command and read the plan. Near its end it says `Guard: not proven` and `Sandbox: not proven`.
 2. Run the same command with `--apply` added.
-3. Start `codex` in the project. Codex asks you to trust Sinter's hook: trust it each time it asks. Until you do, the guard does not run.
-4. In each Codex surface you use (terminal, VS Code extension, Codex app), ask Codex to run `$sinter-check`. It tries one command the guard must refuse and writes one file outside the project, and reports what happened. A refusal proves the hook runs, and that Codex honours a hook's refusal. If Codex runs the command instead, the hook is not running on that surface: stop and report it.
+3. Start `codex` in the project, in a new chat: open ones hold the old text. Codex asks you to trust Sinter's hook: trust it each time it asks. Until you do, the guard does not run.
+4. In each Codex surface you use (terminal, VS Code extension, Codex app), ask Codex to run `$sinter-check`. It checks that Sinter's files are all there, tries one command the guard must refuse, tries to write one file outside the project, calls Sinter's tool, and reports what happened. A refusal proves the hook runs, and that Codex honours a hook's refusal. If Codex runs the command instead, the hook is not running on that surface: stop and report it.
 5. Run step 1's command again and read the proof lines, two per surface: `Guard on <surface>: proven` with the time, and `Sandbox on <surface>: holds`. `does NOT hold` means a chat wrote outside its workspace: check that surface's sandbox setting. `probe did not run` means run `$sinter-check` there again. A surface you have not checked is not listed. The next `--apply` removes the two probe files.
 
 If the plan says Codex runs without its sandbox, your Codex settings turn the sandbox off and the guard stops accidents only. A command-line flag or the app's full-access mode is not in the settings files; `$sinter-check` shows those.
@@ -499,46 +538,145 @@ print the warning in `codex exec`, and we have not checked its interactive scree
 still refused. After the first command that runs this way, each new chat starts with `Sinter guard OFF since` and the
 time, and the install plan shows `Codex guard off`. Install again to fix it.
 
-Applying writes `~/.codex/AGENTS.md`, `~/.codex/hooks.json` (its only hook is Sinter's hook launcher, for PreToolUse
-and SessionStart), the guard scripts in `~/.codex/sinter/guard/`, the skills in `~/.agents/skills/`, and
-Sinter's record and backups in `~/.codex/sinter/`.
+Applying writes `~/.codex/AGENTS.md`, `~/.codex/hooks.json` (its only hook is Sinter's hook launcher, for PreToolUse,
+SessionStart, UserPromptSubmit, Stop and SessionEnd; UserPromptSubmit and SessionEnd do nothing yet, and Stop undoes a
+write to the project's Sinter database that was stopped half way), the guard scripts in
+`~/.codex/sinter/guard/`, the skills in `~/.agents/skills/`, the testing rule in `~/.agents/sinter/rules/`, Sinter's
+record and backups in `~/.codex/sinter/`, and in `~/.agents/sinter/` the launcher `run.py`, which runs Sinter's scripts,
+and the record of the files Sinter's tools share.
+In a project that is set up for Sinter, a chat you start in the project's top folder has a handoff file: a note to itself
+about what comes next. After a compaction, SessionStart gives the chat its own note back, once, as unverified text. A
+git submodule has no handoff file.
+Where Sinter is not installed for Claude Code, it also writes `~/.sinter/`: the scripts the skills run, and the data
+Sinter keeps for you.
+
+The plan's `Main tool:` line says which tool Sinter takes as your main one on this machine. To change it, run
+`python "<sinter>/sinter.py" install --main <tool>` with `claude`, `antigravity` or `codex`, then again with `--apply`; a plain
+`install`, `status` or `uninstall` then means that tool, and `update` updates every tool Sinter is installed for, your main
+tool first, but Claude Code before Codex, which uses its scripts. It does not change what a chat may do.
+
+If you install Sinter for Claude Code later, Sinter's data moves from `~/.sinter/sinter/` to Claude Code's folder, and
+Codex works from there too. Your main tool stays the same. The plan shows what moves and what is already there. The
+original is kept as `~/.sinter-moved-<date>`; you can delete it once you see that all is well. When an uninstalled Claude
+Code left data behind, the Codex install moves that to `~/.sinter/` in the same way.
+
 If you already have a `~/.codex/AGENTS.md`, its text moves to `~/.codex/sinter/own.md` and the new file ends with it;
 edit `own.md` and install again to change it. If you have a `~/.codex/AGENTS.override.md`, Codex reads it instead of
-`AGENTS.md`, so the plan warns you: move its text into `own.md` and the file aside. The install never writes Codex's
-`config.toml` or `auth.json`. It refuses when you have a `hooks.json` of your own or hooks in `config.toml`: move them
-aside first.
+`AGENTS.md`, so the plan warns you: move its text into `own.md` and the file aside. Sinter never writes Codex's
+`config.toml` or `auth.json` itself; its tool's entry in `config.toml` is written by `codex mcp add`. The install refuses
+when you have a `hooks.json` of your own or hooks in `config.toml`: move them aside first. It also refuses when
+`config.toml` has a tool called `sinter` that is not Sinter's.
 
-What works: the rules, in one `AGENTS.md`; the knowledge, catch-up, sinter-roles and sinter-check skills; the guard on shell
-commands. The guard stops:
+What works: the rules, in one `AGENTS.md`; the skills named above; the guard on shell commands. The guard stops:
 
 - a bare `python`;
 - searches of a whole drive or your home folder;
 - any command naming Claude's login file or history, or Codex's `auth.json` or history;
 - changes to Codex's `hooks.json`, `config.toml`, `AGENTS.md` or Sinter's folder there;
 - `claude` run without a model that is surely not Fable (`--model opus`, `sonnet` or `haiku`);
-- any command naming `SINTER_ROLE_FENCE`, and commands that print the whole environment;
+- commands that print the whole environment;
 - git commands that would change a shared checkout;
-- `git push` in the forms it reads, and Sinter's own commands that push or land work.
+- `git push` in the forms it reads, and Sinter's own commands that push or land work, `sessions.py push` included. One
+  passes: `push-main`, for the chat that coordinates the project ("Pushing" below).
 
-Testing is left out: the testing skill and rule keep their run record outside the project, where Codex's sandbox
-cannot write. The session that lands the work runs the tests.
+Project setup: in your own terminal, in the project's folder, run
+`python "$HOME/.codex/sinter/run.py" sessions/sessions.py setup --dry-run`, then the same without `--dry-run`
+(`python3` on macOS and Linux). It adds a short text between two marks to the project's `AGENTS.md`, makes
+`.claude/session-roles/` for Sinter's own files and keeps that folder out of git. Your own text in `AGENTS.md` stays as it
+is. The text holds no name and no path of your machine, so you can commit it. After an update, `setup --refresh` renews
+that text. Where Sinter is installed for Claude Code too, the first setup needs `--user "<your name>"` and also writes
+Claude Code's rule file. In a project that was set up before Sinter was installed for Codex, run the setup once more: it
+adds what Codex needs.
 
-A message sent to a Codex chat wakes it through `codex queue`; this has worked in the Codex desktop app and is not yet
-tried in the VS Code extension or the terminal.
+Tests: Codex reads the testing rule from `~/.agents/sinter/rules/testing.md` when it needs it. A run in a Codex chat is
+noted in the project's own folder and `testing.py status` shows it apart. It never counts as proof for a push.
 
-What does not work: Codex as coordinator, the mods (side bar, heartbeat, screen share, statusline), busy and idle state
-on the board, spend caps, Codex workers and agent files, the compaction handoff, and Codex plugin packaging. Only
-`install` and `uninstall` take `--harness codex`; every other command says it is not built for Codex yet.
+Pushing: when a batch is committed, run `python "$HOME/.codex/sinter/run.py" sessions/sessions.py push` in your own
+terminal, in the project's folder (`python3` on macOS and Linux; on Windows use PowerShell, since cmd.exe can't read this
+line). The same command works for every tool: where Sinter sits in Claude Code's folder it is
+`python "$HOME/.claude/skills/sessions/sessions.py" push`. It shows the commits, asks for a four-letter code, runs the
+project's tests that this batch still needs and pushes when they pass. The tests run with your own rights. It pushes the
+branch you are on, never by force, and `--dry-run` shows the plan without testing or pushing. A chat that tries it is
+refused.
 
-A Codex chat can be a member of a project role; you join it and move the seat from your own terminal:
-`sessions.py role join <role> --harness codex --label "<chat name>"`, adding `--new` when the role does not exist yet.
-Set SINTER_ROLE_FENCE in the shell before starting codex; never paste it into a chat.
+A Codex chat that holds a project's coordinator seat can push the `main` branch itself with `push-main`, once Codex has
+asked you. Whether Codex asks depends on your Codex settings: with full access it doesn't. In Sinter's own project
+`push-main` also moves `good`, the branch other machines install from. While Sinter's guard runs in Codex, the chat can't
+push any other branch, delete or overwrite anything on the server, or skip the tests; a test run made in a Codex chat
+doesn't count here, so you or a Claude chat do that run. A push that changes protected files, such as Sinter's guard or
+your settings, is refused. You push it yourself, or a Claude chat does once it has the seat: tell the Codex chat to hand
+it over (`role release coordinator --to claude`).
+
+Where Codex runs without the guard, a plain `git push` that only adds commits to `main` or `good` isn't checked for
+protected files, for passed tests or for the time a version waits before it goes to `good`. The scan for secrets still
+runs.
+
+Sinter does not need the Codex desktop app: a terminal or the VS Code extension is enough. A message wakes the chat it is
+for, usually within a few minutes; when many arrive, some wait up to an hour. Without Sinter for Claude Code on this
+machine, one that waits goes out when a chat next sends or reads a message, or when you run `sessions.py msg ring`. A busy
+chat reads it after its current answer. A chat whose last answer you stopped reads it after you next write to it. A chat
+that is not open reads it, and answers, when you next open it. The VS Code extension closes a chat in the background when
+you have not looked at it for a few hours, or when many are open; that counts as not open. Codex may ask you before it
+runs the command that reads the message.
+
+Tried on Windows, in the terminal and with the program the VS Code extension runs. Not yet tried in the extension's own
+panel, or on macOS.
+
+What does not work: the mods (side bar, heartbeat, screen share, statusline), busy and idle state on the board,
+spend caps, Codex workers and agent files, and Codex plugin packaging. `install`, `status`, `uninstall` and `profile`
+take `--harness codex`, and `update` updates Codex too; every other command says it does not work for Codex yet.
+
+A Codex chat can coordinate a project; this is not yet checked live with a signed-in Codex. Do step 1 below, then say in
+the coordinator's chat: hand the seat to Codex. When no Codex chat has held the seat yet, VS Code asks once whether to
+start a new one. Press **Start**: the chat opens in a terminal and takes the seat itself, with no code. Without VS Code, the
+coordinator gives you one line to run in your own terminal. When a Codex chat did hold the seat before, that chat is
+offered it, and VS Code asks about a new one if it has not taken the seat after two minutes. The old coordinator keeps the
+seat until the other chat has it. A new Claude chat gets the seat back in the same way.
+
+After four chats started like this within a day, VS Code stops asking; the line for your own terminal still works. This was
+never tried on a Mac. If Sinter cannot tell there that your press started the chat, it refuses it the seat, and the seat
+stays where it was. To give the seat to a Codex chat that is open already, do steps 1 to 3 below, then ask the coordinator
+to hand the seat to that chat's id.
+
+A Codex coordinator can plan the day, write a plan of jobs that open Claude chats work through by themselves, clear and queue work, give another Codex chat a task, offer you a new chat in Claude
+Code, Codex or Pi, which starts only when you press Start, show the board, push `main` ("Pushing" above) and hand the seat
+back. An open Claude chat starts by itself on work or a message from it, once that chat is idle. A chat you interrupted
+waits until you type in it again. While Codex coordinates, any open Claude chat also opens the new day in an autonomous
+project, writes the board page about every ten minutes, raises your desktop notifications, and tells the Codex chat once when
+its plan is finished or stuck. A VS Code window with the project open does the same about every two minutes, with no Claude chat
+open too. It also applies what you press in the side bar, and opens a closed Claude chat when the plan has a job for it. With
+neither open, all of that waits. A Codex coordinator can't push changes to protected files, land other chats' work, publish
+or record decisions made for you: those wait for you, or for a Claude chat once it has the seat. When another chat wants to land a change to protected files,
+VS Code on Windows asks you; after your yes, tell that chat to land it again.
+
+A Codex chat can also hold any other project role and work on that role's jobs. The project must be set up
+("Project setup" above). A chat in a linked worktree cannot take a role over or hand it back itself: move the role with the
+command in step 5. Run the commands in your own terminal, in the project's folder (`python3` on macOS and Linux):
+
+1. Make an empty file `private-names.local.txt` in the project's main folder and add its name to `.gitignore`. Put any
+   name in it that Codex must not see, one per line: of a job or note that holds one, the chat sees the number alone.
+2. Ask the Codex chat to join the project's messages. It shows you a line with a code: run that line, or on Windows
+   press **Let in** when VS Code asks. A Codex chat that the coordinator offered and you started usually needs no code
+   when VS Code's question said so, or when you ran the line the coordinator gave you; an older Codex, or one without
+   Sinter's tool, may still show one. Never tried on a Mac: the chat may show a code there.
+3. Look up the chat's id: `python "$HOME/.codex/sinter/run.py" sessions/sessions.py msg members`.
+4. Join the chat to the role, once:
+   `python "$HOME/.codex/sinter/run.py" sessions/sessions.py role join <role> --harness codex --label "<chat name>" --chat <chat id>`.
+   For a role that does not exist yet, add `--new`. It prints the chat's member id for that role.
+5. Give the chat the role. A new role, or one that nobody holds:
+   `python "$HOME/.codex/sinter/run.py" sessions/sessions.py role claim <role> --takeover --to <member id>`. When another
+   chat holds the role, ask that chat to release it to the member id, then tell the Codex chat to take the role over.
+
+The Codex chat hands the role back the same way, and the command in step 5 moves a role at any time, except the
+coordinator's seat to a Codex chat. No role but the coordinator's lets a Codex chat push.
 
 The guard is a useful guardrail, not a complete enforcement boundary. It does not protect against:
 
 - hosted tools such as web search, which it never sees;
 - `apply_patch` file edits, until a probe shows their shape (Codex's `workspace-write` sandbox is the write fence);
 - changes to the project's `.claude/session-roles/` folder, `sessions.db` included, which sits inside Codex's writable workspace: a shell command, script or `apply_patch` edit there can change who holds or belongs to a role. The guard no longer checks that folder; only a sandbox that keeps it read-only stops such a write;
+- reading a job or note that Sinter holds back from a Codex chat because of a private name: Sinter's commands do not show the text, but the chat can open `sessions.db`, or a copy of it, and read it there;
+- a message sent or a join asked by a shell command in the project's main folder after you refused it in Sinter's tool: the chat is told not to, nothing stops it;
 - MCP tool calls;
 - commands built at run time (variables, a script's own actions), including `python -c` code that reads the environment;
 - programs it does not model, which can still run `git push` or the other commands above: other shells and launchers
@@ -546,9 +684,9 @@ The guard is a useful guardrail, not a complete enforcement boundary. It does no
 - subagent tool calls (not yet known whether the hook sees them);
 - project-level hooks in a trusted project's `.codex/config.toml` or `.codex/hooks.json`;
 - anything while the hook is untrusted, turned off or failing open (step 4 shows it runs);
-- a hook that cannot start, for example because Python is missing, or that runs past its timeout (`timeout` in
-  `~/.codex/hooks.json`): Codex runs the command and says nothing (measured with codex-cli 0.178.0). The slowest commands
-  we measured took the guard a third of that time;
+- a hook that cannot start, for example because Python is missing: Codex runs the command and says nothing (measured with
+  codex-cli 0.178.0). It does the same past the hook's `timeout` in `~/.codex/hooks.json`, so well before that the guard refuses a
+  line it has not finished checking and asks for shorter commands. Over 100 KB of text built on purpose can still outlast it;
 - sessions in `danger-full-access` or with `--dangerously-bypass-approvals-and-sandbox`, where the agent could edit `hooks.json`;
 - a command you approve to run outside the sandbox: not yet probed whether the guard sees it first;
 - a forged proof: an agent allowed escalated writes could write `~/.codex/sinter/guard-proven.json` itself.
@@ -571,11 +709,54 @@ python "<sinter>\sinter.py" uninstall --harness codex --apply
 ```
 
 It removes `~/.codex/hooks.json`, the guard folder, `~/.codex/AGENTS.md` (or puts your `own.md` text back as
-`AGENTS.md`, edits included), the skill folders it recorded, and then `~/.codex/sinter/`. It refuses, removing nothing, when a
-file Sinter wrote has changed or a folder it would remove holds files of yours. It never touches Codex's
-`config.toml`, `auth.json`, history, sessions or worktrees. After uninstalling: a later reinstall of the same hook may
+`AGENTS.md`, edits included), the skill folders it recorded, Sinter's scripts in `~/.sinter/`, and then `~/.codex/sinter/`.
+Data Sinter kept for you in `~/.sinter/sinter/` stays, and the plan names it. It refuses, removing nothing, when a
+file Sinter wrote has changed or a folder it would remove holds files of yours. It takes
+Sinter's tool out of Codex's `config.toml` first, through `codex mcp remove sinter`, and leaves the rest of that file,
+`auth.json`, history, sessions and worktrees alone. Where it finds no `codex` command it can start, the plan says so: take
+the lines of `[mcp_servers.sinter]` out of `config.toml` by hand first, then uninstall. After uninstalling: a later reinstall of the same hook may
 run without a new trust prompt (UNCONFIRMED: depends on what Codex's trust hash covers); remove the trust in Codex if
 wanted.
+
+The handoff notes stay in each project, in `.claude/session-roles/handoffs`. Delete them there if you do not want them.
+
+Where Sinter is installed for Claude Code too, you can uninstall either one first. When you uninstall it for Claude Code,
+Sinter's data moves to `~/.sinter/` and Codex is installed again to work from there. The original is kept in
+`sinter-moved-<date>` in Claude Code's folder. If a move stops half way, nothing is lost: the last lines give the command
+that finishes it.
+
+Projects with privacy mode or autonomous mode have git hooks that run Sinter's scripts. They may refuse commits and
+pushes after Sinter's folder moves, or after you uninstall Sinter for Codex. The install or uninstall then prints one
+command that writes them again: run it in that project's folder.
+
+## Pi
+
+Sinter for Pi needs Sinter for Claude Code on the same machine: Pi's skills and its session extension run the scripts
+that install put there. Do "Steps" first, start Pi once, then run the plan, and run it again with `--apply`
+(`python3` on macOS and Linux):
+
+```
+python "<sinter>/sinter.py" install --harness pi
+python "<sinter>/sinter.py" install --harness pi --apply
+```
+
+It writes only in Pi's own folder, `~/.pi/agent` or the one `PI_CODING_AGENT_DIR` names:
+
+- `AGENTS.md`: Sinter's short rules. An `AGENTS.md` of yours moves to `sinter/own.md`, and its text stays at the end of
+  the new file. Put your later changes in `sinter/own.md` and install again. Pi stops reading a `CLAUDE.md` there: the
+  plan says so, and `sinter/own.md` is the place for its text too.
+- `skills/`: one short file for each skill, which points at the skill in Claude Code's folder. The list is
+  `harness/pi/machine-<system>.json`; for a list of your own, add `--machine-file <path>`.
+- `extensions/sinter-session/`: the extension the Claude Code install put there. From now on this install keeps it.
+- `sinter/`: the record of what was written, and the backups.
+
+Pi's `settings.json`, login, models and sessions are never touched. Open Pi chats keep the old text until you start a
+new one or type `/reload`. `sinter.py update` updates Pi too. `status`, `adopt`, `keep-local`, `profile` and `rollback`
+do not work for Pi yet.
+
+To take it out, before Sinter for Claude Code goes, close every running Pi, then run `python "<sinter>/sinter.py" uninstall --harness pi` and again with
+`--apply`. Your own `AGENTS.md` text goes back, and the backups stay in `sinter/backup/`. It refuses, removing nothing, when a file Sinter wrote has changed or a
+folder it would remove holds files of yours.
 
 ## Coder workspaces
 
@@ -706,9 +887,17 @@ A terminal opened in the second window has the variable set, so `sessions.py` th
 database. Run from a terminal of the first window, it reads the first account's database, even on a project the second
 account works on.
 
+## Optional: the coordinator decides while you are away
+
+In a project that is not autonomous, you can let the coordinator answer ordinary questions for you while you are away:
+design, plans, the order of work, a chat's question with its options. What only you may decide still waits for you, and
+its board shows you what it decided when you are back. In a terminal of your own (PowerShell, or a shell on macOS or
+Linux), in the project's main folder, type `python "$HOME/.claude/skills/sessions/sessions.py" mode --while-away yes`
+(`python3` on macOS and Linux). The same line with `no` at the end takes it back; from your phone, tell the coordinator.
+
 ## Optional: sessions back after a restart
 
-In a project switched to autonomous (its `CLAUDE.md` has a `## Decisions: autonomous project` section), `sessions.py
+In a project switched to autonomous (its `CLAUDE.md` or `AGENTS.md` has a `## Decisions: autonomous project` section), `sessions.py
 restore` reopens the sessions that were running before the PC restarted, with the coordinator last. It reads the list
 the coordinator keeps in `.claude/session-roles/live.json`, skips sessions that are already running, and leaves out any
 not seen for 24 hours. Run it from your own terminal in the project folder; add `--dry-run` to see what it would open.

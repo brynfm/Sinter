@@ -2,6 +2,7 @@
 on an attribute, no in-place str append: a long word cost O(n^2) (4x length -> about 8x time). LinearShellLexer
 gathers it in a list. Pins: linear growth (tests/growth.py), and the same tokens, errors and end state as stdlib shlex
 on every input: the existing guard test texts plus seeded random ones."""
+# testing-select: reads tests/test_antigravity_guard*.py
 import ast
 import importlib.util
 import random

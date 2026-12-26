@@ -6,6 +6,7 @@ while a shipped path has uncommitted changes (the zip is HEAD, so it would not b
 import os
 import re
 import zipfile
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -27,8 +28,8 @@ class _Done:
 
 
 def _git(sinter: Path, *args: str, stdin: str | None = None) -> _Done:
-    ran = process.run_bounded(['git', '-C', str(sinter), *args], timeout=GIT_TIMEOUT_S,
-                              env={**os.environ, **process.NO_PROMPT_ENV}, stdin_text=stdin)
+    ran = process.run_git(sinter, *args, timeout=GIT_TIMEOUT_S, env={**os.environ, **process.NO_PROMPT_ENV},
+                          stdin_text=stdin)
     if ran is None:
         return _Done(-1, '', f'git did not run, or ran past {GIT_TIMEOUT_S} s')
     return _Done(ran.code, ran.out, ran.err)
@@ -109,10 +110,13 @@ def names_file(sinter: Path) -> Path:
 def _names(sinter: Path) -> list[str]:
     """The owner's list: one a line, `name` or `name = what text says instead`; `#` a comment."""
     try:
-        lines = names_file(sinter).read_text(encoding='utf-8-sig').splitlines()  # a BOM is no name's part
+        return names_in(names_file(sinter).read_text(encoding='utf-8-sig'))  # a BOM is no name's part
     except OSError:
         return []
-    names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
+
+
+def names_in(text: str) -> list[str]:
+    names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in text.splitlines())
     return [name for name in names if name]
 
 
@@ -128,26 +132,47 @@ def private_pattern(names: list[str]) -> re.Pattern:
     return re.compile('|'.join(part(name) for name in names))
 
 
+def _plain(text: str) -> str:
+    """Lower case; the other characters `(?i:...)` takes for an ASCII letter become it (lower() does the Kelvin sign)."""
+    if not text.isascii():
+        text = text.replace('\u0130', 'i').replace('\u0131', 'i').replace('\u017f', 's')
+    return text.lower()
+
+
+def may_hold(names: list[str]) -> Callable[[str], bool]:
+    """False only where private_pattern finds none: a plain look, twenty times cheaper than the pattern on a whole file.
+    A name that is no ASCII: always True."""
+    words = [_plain(name[1:] if name[:1] in ('~', '!') else name) for name in names]
+    if not all(name.isascii() for name in names):
+        return lambda text: True
+
+    def look(text: str) -> bool:
+        plain = _plain(text)
+        return any(word in plain for word in words)
+    return look
+
+
 def unchecked_note(sinter: Path) -> list[str]:
     """A missing list turns the private-name guard off: say so (not a refusal: a colleague's clone has no list)."""
     return [] if _names(sinter) else [f'Private names not checked: no {PRIVATE_NAMES}.']
 
 
-def private_hits(sinter: Path, unchecked: list[str] | None = None) -> list[str]:
+def private_hits(sinter: Path, unchecked: list[str] | None = None, only: Collection[str] | None = None) -> list[str]:
     """`path: private name` for each tracked file holding a listed name (j7; never the name itself): a clone holds
     them all, so export-ignore is no shelter. A binary or archive is read as publish reads it
     (publish_checks.blob_name_hits; j261, audit M6), its hit `path!member: private name`. `unchecked` (a caller's list)
     gets `path: archive not fully readable` per archive publish cannot read whole: no refusal here, publish gates.
-    Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private repo may name names there."""
+    Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private repo may name names there.
+    `only`: these tracked paths, not all."""
     names = _names(sinter)
     if not names:
         return []
     listed = _git(sinter, 'ls-files', '-z')
     if listed.returncode != 0:
         raise Refusal(f'git ls-files failed in {posix(sinter)}: {listed.stderr.strip()}')
-    pattern = private_pattern(names)
-    tracked = [path for path in listed.stdout.split('\0') if path]
-    unpublished = _set_paths(sinter, tracked, 'publish-ignore')
+    pattern, may = private_pattern(names), may_hold(names)
+    tracked = [path for path in listed.stdout.split('\0') if path and (only is None or path in only)]
+    unpublished = _set_paths(sinter, tracked, 'publish-ignore') if tracked else set()
     hits = []
     for path in sorted(path for path in tracked if path not in unpublished):
         try:
@@ -161,7 +186,8 @@ def private_hits(sinter: Path, unchecked: list[str] | None = None) -> list[str]:
             if unread and unchecked is not None:
                 unchecked.append(f'{path}: archive not fully readable')
             continue
-        if pattern.search(raw.decode('utf-8', 'replace')):
+        text = raw.decode('utf-8', 'replace')
+        if may(text) and pattern.search(text):
             hits.append(f'{path}: private name')
     return hits
 
@@ -179,6 +205,25 @@ def install_dirty(sinter: Path) -> list[str]:
         return _dirty(sinter)
     except Refusal:
         return []
+
+
+def own_write(sinter: Path, write: Callable[[], Path | None]) -> dict[str, bytes]:
+    """The shipped file an install's own step writes into its folder, as it left it: edited_since passes over it. A file
+    somebody had changed before that write is not the install's own."""
+    before = edited_since(sinter, {})
+    path = write()
+    if path is None or before is None:
+        return {}
+    return {name: path.read_bytes() for name in edited_since(sinter, {}) or []  # git's own spelling of the name
+            if name not in before and (sinter / name).exists() and (sinter / name).samefile(path)}
+
+
+def edited_since(sinter: Path, own: Mapping[str, bytes]) -> list[str] | None:
+    """Shipped files with uncommitted changes, but for `own` as they were written. None: git could not say."""
+    try:
+        return [name for name in _dirty(sinter) if name not in own or (sinter / name).read_bytes() != own[name]]
+    except (Refusal, OSError):
+        return None
 
 
 def pack(sinter: Path, out_dir: Path, now: datetime) -> list[str]:

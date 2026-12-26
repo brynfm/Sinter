@@ -4,7 +4,8 @@ import re
 from sinterlib import apply as applying
 from sinterlib import plan as planning
 from sinterlib.antigravity import short_commit
-from sinterlib.config import (ANTIGRAVITY, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, RENAMED, UNMANAGED_SKILLS, Refusal,
+from sinterlib.config import (ANTIGRAVITY, CLAUDE, HOOK_SCRIPT_SUFFIXES, LOCAL, NO_GIT, RENAMED, UNMANAGED_SKILLS,
+                            Refusal,
                             context_list_label, harness_flag, ignored, list_line, only_caches, posix)
 from sinterlib.machine_tokens import tokens_note
 
@@ -30,7 +31,7 @@ HINTS = {EDITED_HERE: 'keep it: sinter.py adopt <id>; drop it: sinter.py install
 
 def hints(ctx) -> dict:
     """A local list adopts a setting into itself and no file (T1a-L2): its hints name the route that works. Under
-    Antigravity each command carries --harness antigravity, and no setting is adopted (CLAUDE_ONLY)."""
+    Antigravity each command carries --harness antigravity, and no setting is adopted (NOT_FOR_ANTIGRAVITY)."""
     flag = harness_flag(ctx)
     if flag:
         return _antigravity_hints(ctx, flag)
@@ -97,7 +98,8 @@ def unknown(ctx, record, items) -> list:
     return found
 
 
-def lists(ctx, record, items, python_ok) -> dict:
+def differences(items) -> dict:
+    """The planned items by list; UNKNOWN and PYTHON empty."""
     out = {name: [] for name in LISTS}
     for item in items:
         if item.action == planning.EDITED:
@@ -106,6 +108,11 @@ def lists(ctx, record, items, python_ok) -> dict:
             out[NEWER].append(item.id)
         elif item.action == planning.ADD:
             out[MISSING_HERE if item.why == 'missing here' else NEWER].append(item.id)
+    return out
+
+
+def lists(ctx, record, items, python_ok) -> dict:
+    out = differences(items)
     out[UNKNOWN] = unknown(ctx, record, items)
     if python_ok is False:
         out[PYTHON].append(f'"{ctx.values["python"]}" does not run Python here: set "python" in '
@@ -170,9 +177,10 @@ def header(ctx, record) -> list:
     return out
 
 
-def brief(found: dict) -> str:
+def brief(found: dict, harness: str = CLAUDE) -> str:
+    """One line, or ''; its command names the tool, since a bare one means the main tool."""
     counts = [f'{len(found[name])} {name}' for name in LISTS if name != PYTHON and found[name]]
-    return f'Sinter: {"; ".join(counts)}. Run: sinter.py status' if counts else ''
+    return f'Sinter: {"; ".join(counts)}. Run: sinter.py status --harness {harness}' if counts else ''
 
 
 def format_status(found: dict, named: dict = HINTS) -> list:

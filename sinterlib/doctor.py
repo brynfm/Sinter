@@ -19,7 +19,8 @@ from sinterlib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
 from sinterlib import old_install
 from sinterlib.old_install import old_record_file, reading, translated_record
 from sinterlib.plan import record_path, sha
-from sinterlib.process import NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
+from sinterlib.git_start import QUIET
+from sinterlib.process import GIT_OFF, NO_PROMPT_ENV, Ran, run_bounded, which_outside_start
 
 TOOL_TIMEOUT_S = 10
 LS_REMOTE_TIMEOUT_S = 10
@@ -194,7 +195,8 @@ def _sinter(probes: Probes, sinter: Path, claude: Path) -> dict:
 def _sinter_version(probes: Probes, sinter: Path) -> dict:
     """A clone (.git, a folder or a worktree's file): version `<sha> <date>` from git; a zip: VERSION's first line."""
     if (sinter / '.git').exists():
-        log = probes.run(['git', '-C', str(sinter), 'log', '-1', '--format=%H %cs'], None, TOOL_TIMEOUT_S)
+        log = probes.run(['git', '-C', str(sinter), *GIT_OFF, 'log', '-1', '--format=%H %cs'],
+                         {**probes.env, **QUIET}, TOOL_TIMEOUT_S)
         remote = probes.run(['git', '-C', str(sinter), 'remote', 'get-url', 'origin'], None, TOOL_TIMEOUT_S)
         version = _first_line(log.out) if log is not None and log.code == 0 else ''
         url = _first_line(remote.out) if remote is not None and remote.code == 0 else ''

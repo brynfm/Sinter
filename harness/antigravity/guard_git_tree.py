@@ -3,8 +3,9 @@ guard_git.py (fix round 2, size). Stdlib only, Python 3.10+, no subprocess, no s
 before guard_git.
 
 - git_tree(cwd): the checkout a folder sits in, read from disk as `git rev-parse --show-toplevel --git-common-dir`.
-- inside_project (W1), own_codex_worktree (d348 ruling 2, C10's narrower exception): path questions, links refused.
+- own_codex_worktree (d348 ruling 2, C10's narrower exception): a path question, links refused.
 - in_scratch_repo: a throwaway repo below the temp folder, where G2-G4 stay off.
+- is_autonomous: its pushes run unattended (G7).
 """
 import os
 import re
@@ -163,8 +164,9 @@ def in_scratch_repo(folder, home=None) -> bool:
 
 # ---- W1: path questions for C10
 
-def _absolute(path: str, cwd: str, home: str | None) -> str | None:
-    """path as an absolute local path, or None: a variable, a UNC or device path, a drive-relative or rooted path."""
+def _absolute(path: str, cwd: str, home: str | None, folded: bool = True) -> str | None:
+    """path as an absolute local path (`..` folded unless told not to), or None: a variable, a UNC or device path, a
+    drive-relative or rooted path."""
     text = str(path)
     if re.search(r'[$%`]', text) or text.startswith(('\\\\', '//')):
         return None
@@ -180,17 +182,7 @@ def _absolute(path: str, cwd: str, home: str | None) -> str | None:
         if not os.path.isabs(str(cwd)):
             return None
         text = os.path.join(str(cwd), text)
-    return os.path.normpath(text)
-
-
-def inside_project(path: str, cwd: str, home: str) -> bool:
-    """W1: path under the working tree cwd sits in, or under its main repo's root (common dir named .git). No tree,
-    a link in either path, an unreadable path -> False."""
-    tree = git_tree(cwd)
-    target = _absolute(path, cwd, home)
-    if tree is None or target is None or _link_on_way(target):
-        return False
-    return any(_under(target, root) for root in (tree.root, tree.main_root) if root is not None)
+    return os.path.normpath(text) if folded else text
 
 
 AGREEMENT = os.path.join('.claude', 'rules', 'sessions.md')  # what `sessions.py setup` writes (mod command.ts)
@@ -203,6 +195,43 @@ def in_sessions_tree(folder) -> bool:
     tree = git_tree(folder)
     root = None if tree is None else (tree.main_root if tree.linked else tree.root)
     return root is not None and any(os.path.lexists(os.path.join(place, AGREEMENT)) for place in (root, *root.parents))
+
+
+AUTONOMOUS_HEADING = '## Decisions: autonomous project'  # `sessions.py mode autonomous` writes it (mod command.ts)
+INSTRUCTION_FILES = ('AGENTS.md', 'CLAUDE.md')
+INSTRUCTIONS_LIMIT = 1 << 20  # bytes read of each
+FENCE = re.compile(r' {0,3}(```|~~~)')
+
+
+def _holds_heading(path) -> bool:
+    """command.ts holdsAutonomousHeading: the heading on a line of its own, outside a fence; no such file -> False."""
+    try:
+        with open(path, 'rb') as handle:
+            lines = handle.read(INSTRUCTIONS_LIMIT).decode('utf-8', 'replace').split('\n')
+    except OSError:
+        return False
+    fence = ''
+    for line in map(str.rstrip, lines):
+        marker = FENCE.match(line)
+        if fence or marker:
+            fence = (marker[1] if marker else '') if not fence else '' if marker and marker[1] == fence else fence
+        elif line == AUTONOMOUS_HEADING:
+            return True
+    return False
+
+
+def is_autonomous(folder) -> bool:
+    """command.ts autonomousProject: AGENTS.md or CLAUDE.md beside the first `.git` upwards holds the heading (a linked
+    worktree's own copy too). No repository, a network path -> False."""
+    place = os.path.normpath(os.path.abspath(str(folder)))
+    if place.startswith('\\\\'):
+        return False
+    while not os.path.lexists(os.path.join(place, '.git')):
+        above = os.path.dirname(place)
+        if above == place:
+            return False
+        place = above
+    return any(_holds_heading(os.path.join(place, name)) for name in INSTRUCTION_FILES)
 
 
 def in_linked_worktree(folder) -> bool:

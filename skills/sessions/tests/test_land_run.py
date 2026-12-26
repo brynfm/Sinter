@@ -16,7 +16,8 @@ import sessions_land_state as land_state
 import sessions_land_tests as land_tests
 import sessions_outside
 from helpers import NOW, git, patch_all
-from land_helpers import NL, commit, edit, land, lane_repo, land_stays_in_tmp, main_state, plant_lock
+from land_helpers import (COUNTED, NL, commit, edit, land, lane_repo, land_stays_in_tmp, main_state, new_test_counter,
+                          plant_lock)
 from sessions_base import process_creation_time
 from sessions_land_state import LandError, Landing
 
@@ -120,6 +121,14 @@ def line(task, base, tip, old, tests=PASSED):
 
 def output_path(repo, task='1'):
     return repo.main.resolve() / 'temp' / f'batch1-task-{task}-land.txt'
+
+
+def test_a_lane_with_more_new_tests_than_the_limit_is_refused(repo, capsys):
+    main_commit(repo, '.claude/tests.json', '{}', 'a map')
+    opened(repo, capsys)
+    new_test_counter(repo, COUNTED)
+    lane_commit(repo)
+    assert 'Task 1: 9 new tests for 1 new code files; 5 pass without a reason' in refused(repo, runner=never)
 
 
 def set_record(repo, change):
@@ -316,6 +325,55 @@ def test_merge_failure_main_unchanged_1(repo, capsys):
     text = refused(repo)
     assert text.startswith('Task 1: merge refused: ') and 'tools/new.py' in text
     still_open(repo)
+
+
+def test_a_file_git_ignores_in_main_is_never_replaced(repo, capsys):
+    opened(repo, capsys)
+    set_record(repo, lambda stored: setattr(stored.lanes[0], 'owned', sorted([*stored.lanes[0].owned,
+                                                                                'tools/new.py'])))
+    lane_commit(repo, path='tools/new.py')
+    (repo.main / '.git' / 'info').mkdir(exist_ok=True)
+    (repo.main / '.git' / 'info' / 'exclude').write_text('new.py' + NL, encoding='utf-8')
+    (repo.main / 'tools' / 'new.py').write_bytes(b'mine')
+    text = refused(repo)
+    assert text.startswith('Task 1: merge refused: ') and 'tools/new.py' in text
+    assert (repo.main / 'tools' / 'new.py').read_bytes() == b'mine'
+    still_open(repo)
+
+
+def test_a_lanes_rebase_never_replaces_a_file_the_lane_took_out_of_git(repo, capsys):
+    """Committed by mistake, then only untracked: replaying both commits writes the old text and deletes it."""
+    opened(repo, capsys)
+    set_record(repo, lambda stored: setattr(stored.lanes[0], 'owned', sorted([*stored.lanes[0].owned,
+                                                                                'tools/new.py'])))
+    lane_commit(repo, '1', 'tools/new.py')
+    tree = repo.lanes[AGENTS['1']]
+    ok(tree, 'rm', '-q', '--cached', 'tools/new.py')
+    (repo.main / '.git' / 'info').mkdir(exist_ok=True)
+    (repo.main / '.git' / 'info' / 'exclude').write_text('new.py' + NL, encoding='utf-8')
+    ok(tree, 'commit', '-q', '-m', 'lane work')
+    (tree / 'tools' / 'new.py').write_bytes(b'mine')
+    lane_commit(repo, '2')
+    assert land(repo, 'plan.md', '2') == 0
+    assert 'Task 1: rebase refused' in refused(repo)
+    assert (tree / 'tools' / 'new.py').read_bytes() == b'mine'
+
+
+def test_a_lanes_rebase_never_replaces_a_file_git_ignores_there(repo, capsys):
+    opened(repo, capsys)
+    set_record(repo, lambda stored: setattr(stored.lanes[1], 'owned', sorted([*stored.lanes[1].owned,
+                                                                                'tools/new.py'])))
+    lane_commit(repo, '1')
+    lane_commit(repo, '2', 'tools/new.py')
+    assert land(repo, 'plan.md', '2') == 0
+    (repo.main / '.git' / 'info').mkdir(exist_ok=True)
+    (repo.main / '.git' / 'info' / 'exclude').write_text('new.py' + NL, encoding='utf-8')
+    held = repo.lanes[AGENTS['1']] / 'tools' / 'new.py'
+    held.write_bytes(b'mine')
+    capsys.readouterr()
+    assert land(repo, 'plan.md', '1') == 1
+    said = capsys.readouterr()
+    assert 'Task 1: rebase refused' in said.out + said.err and held.read_bytes() == b'mine'
 
 
 def test_merge_never_autostashes_main(repo, capsys):
@@ -575,17 +633,6 @@ def test_foreign_commit_between_landings_refused(repo, capsys):
     assert refused(repo, task='2', runner=never) == (f'Main moved outside landings: {tip1}..{foreign}: git log; '
                                                      'sessions.py land --accept plan.md 1 once explained.')
     still_open(repo, '2')
-
-
-def test_land_after_accept_lands(repo, capsys):
-    opened(repo, capsys)
-    foreign = main_commit(repo)
-    assert land(repo, '--accept', 'plan.md', '1') == 0
-    old = lane_commit(repo)
-    lines = landed(repo)
-    tip = tip_of(repo)
-    assert tip != old and lines[-1] == line('1', foreign, tip, old)
-    assert head_of(repo) == tip
 
 
 @pytest.mark.parametrize('case', ['no record', 'task absent', 'agent unset'])

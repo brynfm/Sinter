@@ -262,6 +262,17 @@ def test_backlog_done_by_handle_finishes_it_for_the_session_and_the_coordinator(
     assert backlog(tmp_path, 'done', 'j10') == 0  # its own entry, by its handle
 
 
+def test_queued_work_finished_and_reopened_stays_open_at_the_sessions_next_writes(tmp_path, capsys):
+    guns_queued(tmp_path)
+    backlog(tmp_path, 'done', 'j7')
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['j7', 'reopen'], state_of=alive) == 0
+    assert sessions.run_status(tmp_path, me(tmp_path), NOW, 'Fitting', None, None, state_of=alive) == 0
+    [job] = [each for each in jobs_of(tmp_path) if each['id'] == 7]
+    assert job['closed_at'] is None
+    capsys.readouterr()
+    assert backlog(tmp_path) == 0 and 'j7' in capsys.readouterr().out
+
+
 # -- the board ----------------------------------------------------------------------------------------------------
 
 def board(root, as_json=False, sid=SID_C, pid=102):

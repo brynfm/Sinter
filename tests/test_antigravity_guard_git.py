@@ -160,7 +160,7 @@ def test_switch_names_the_coordinated_route_with_no_typed_lift(tmp_path):
 
 
 def test_codex_security_extras_stay_out(tmp_path, temp_elsewhere):
-    """Guard cut 2026-12-17, j761 F3/F5: no push refusal, no unknown-subcommand or inline-alias refusal, no
+    """Guard cut 2026-12-17, j761 F3/F5: a plain push free, no unknown-subcommand or inline-alias refusal, no
     hidden-folder refusal, GIT_* words not read; Codex (security on) still refuses each."""
     folder = project(tmp_path)
     scratch = temp_elsewhere / 'scratch-env'
@@ -173,6 +173,28 @@ def test_codex_security_extras_stay_out(tmp_path, temp_elsewhere):
     for command, where in cases[1:]:
         argv = guard.plain_segments(command)[0][0]
         assert codex(argv, False, where.as_posix()), command
+
+
+HEADING = '## Decisions: autonomous project'
+SKIPS = ['git push --no-verify', 'git push --no-ver origin main', 'git -c core.hooksPath=/dev/null push',
+         'git -c core.hookspath push', 'git --config-env=core.hooksPath=EMPTY push', 'bash -c "git push --no-verify"',
+         'git status; git push --no-verify', 'cd $X && git push --no-verify', 'git -C "$R" push --no-ver']
+
+
+def test_push_past_the_scan_refused_in_an_autonomous_project(tmp_path):
+    """A secret leaves by a push nobody watches; the rule is the mod's (rules.ts hookSkippingPushes, command.ts)."""
+    folder, plain = project(tmp_path), project(tmp_path / 'plain')
+    (folder / 'AGENTS.md').write_text(f'# P\n{HEADING}\n', encoding='utf-8')
+    (plain / 'AGENTS.md').write_text(f'# P\n```\n{HEADING}\n```\n', encoding='utf-8')  # an example of the section
+    for command in SKIPS:
+        assert (judge(command, folder) or '').startswith('guard G7: this project is autonomous'), command
+        assert judge(command, plain) is None, command
+    assert judge(f'git -C {folder.as_posix()} push --no-verify', plain).startswith('guard G7:')
+    assert judge('git push --no-verify', folder, True).startswith('guard G7:')
+    for command in ('git push', 'git push --no-thin', 'git -c user.name=x push', 'git log --grep=--no-verify'):
+        assert judge(command, folder) is None, command
+    mod = (ROOT / 'mods' / 'guard' / 'hooks' / 'command.ts').read_text(encoding='utf-8')
+    assert f"const AUTONOMOUS_HEADING = '{HEADING}'" in mod and guard.git_rule.__globals__['tree'].AUTONOMOUS_HEADING == HEADING
 
 
 def test_hook_output_denies_with_the_rule(tmp_path):

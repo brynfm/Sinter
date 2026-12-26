@@ -5,7 +5,6 @@ import re
 
 import pytest
 
-import role_fence
 import role_identity as identity
 import sessions_role as role
 import sessions_role_seat as role_seat
@@ -135,32 +134,32 @@ def test_join_refused_inside_codex_walk(folder, tmp_path, monkeypatch, capsys, w
     assert members(folder) == []
 
 
-def test_takeover_to_codex_non_power_no_token(folder, tmp_path, monkeypatch, capsys):
+def test_takeover_to_an_unlinked_codex_member_refused_with_the_join_line(folder, tmp_path, monkeypatch, capsys):
     add(folder, 'builder', '1', 'claude')
     add(folder, 'builder', 'codex-1a2b3c4d', 'codex')
     bind(folder, 'builder', '1')
     owner_console(monkeypatch)
-    assert run(tmp_path, 'claim', 'builder', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
+    assert run(tmp_path, 'claim', 'builder', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 1
     out = capsys.readouterr().out
-    assert out.strip() == role_seat.SEAT_MOVED.format(member='codex-1a2b3c4d')
-    assert TOKEN.search(out) is None
-    seat = binding(folder, 'builder')
-    assert seat.fence_hash is not None and seat.holder == 'codex-1a2b3c4d'
+    assert 'role join builder --harness codex' in out and TOKEN.search(out) is None
+    assert binding(folder, 'builder').holder == '1'
 
 
-def test_token_line_one_sentence(folder, tmp_path, monkeypatch, capsys):
+def test_a_takeover_to_a_codex_chat_is_refused_unasked(folder, tmp_path, monkeypatch, capsys):
+    """Fault: the user types a code for a move that is refused anyway, or a token is made again."""
     with _writing(folder) as conn:
         for member_id, row, harness in (('1', 1, 'claude'), ('codex-1a2b3c4d', None, 'codex')):
             roles.add_member(conn, roles.Member('coordinator', member_id, row, harness, None, None, 'x',
                                                 '2026-12-14T10:00', 'session', None))
     bind(folder, 'coordinator', '1')
-    owner_console(monkeypatch)
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
-    lines = capsys.readouterr().out.strip().splitlines()
-    tokens = [index for index, line in enumerate(lines) if TOKEN.fullmatch(line)]
-    assert len(tokens) == 1 and len(TOKEN.findall('\n'.join(lines))) == 1
-    assert lines[tokens[0] + 1] == role_fence.TOKEN_LINE
-    assert binding(folder, 'coordinator').fence_hash == role.fence_hash(lines[tokens[0]])
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    monkeypatch.setattr(identity, 'open_console', never_opened)
+    before = binding(folder, 'coordinator')
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 1
+    said = capsys.readouterr().out
+    assert said.strip() == role_seat.CODEX_NO_CHAT and TOKEN.search(said) is None
+    assert log_rows(folder) == [('takeover refused', None)]
+    assert binding(folder, 'coordinator') == before
 
 
 def test_role_check_push_unaffected(folder, tmp_path, capsys):

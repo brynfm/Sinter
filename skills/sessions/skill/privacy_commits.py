@@ -7,8 +7,8 @@ it adds (a text file: lines not in the old blob; any other blob read whole throu
 new path. Per commit: author and committer (D6, user list + terms only) and the message. Kinds in WARNING_KINDS never
 block: the caller prints them.
 
-Stdlib plus outside_hook_privacy, privacy_config and privacy_scan; never a sessions module. git runs with cwd = the
-repo's top level; GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR dropped so only `root` decides the repo (a hook's own
+Stdlib plus git_start, outside_hook_privacy, privacy_config and privacy_scan; never a sessions module. git runs with
+cwd = the repo's top level; GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR dropped so only `root` decides the repo (a hook's own
 values name the same repo); GIT_INDEX_FILE kept (a pre-commit hook's index)."""
 from __future__ import annotations
 
@@ -22,10 +22,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import git_start
 from outside_hook_privacy import CONFIG, ConfigUnreadable, marks_at, matches, read_config
 from privacy_config import identity_refused
-from privacy_scan import (GENERIC_TERMS, Finding, Matcher, email_findings, load_lists, mask_path, matcher,
-                          matcher_of, run_time_terms, scan_text, secret_file, term_forms)
+from privacy_scan import (GENERIC_TERMS, Finding, Matcher, email_findings, lists_line, load_lists, mask_path,
+                          matcher, matcher_of, run_time_terms, scan_text, secret_file, term_forms)
+from push_range import AS_SENT, lacks_files
 
 MACHINE_ONLY = ('temp/', '*.local.*', '.env', '.env.*')  # D10: gitignore lines `on` writes; pre-commit refuses them
 MACHINE_ONLY_EXCEPTIONS = ('.env.example',)
@@ -33,6 +35,7 @@ NOT_FULLY_CHECKED = 'not fully checked'
 EMAIL_KIND = 'email address'
 WARNING_KINDS = frozenset({NOT_FULLY_CHECKED, EMAIL_KIND})  # Checks: email warns at commit; D19 blocks at publish only
 IDENTITY_KIND = 'identity holds a listed name or run-time term'
+ALL_PATHS = '--ignore-submodules=none'  # else a setting, or `ignore` in a committed .gitmodules, hides a submodule's path
 GITLINK_MODE = '160000'  # a submodule entry: its commit lives in another repo
 ZERO_SHA = re.compile(r'0+')
 _DROPPED = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_EXTERNAL_DIFF')
@@ -53,6 +56,7 @@ class Scope:
     allow_paths: tuple[str, ...]
     allow_emails: tuple[str, ...]
     marks: tuple[str, ...]  # `private` mark patterns (P10)
+    loaded: str  # privacy_scan.lists_line: how many names, none shown
 
     def mask(self, text: str) -> str:
         """`text` fit to print: names, terms and keys -> `***`."""
@@ -95,16 +99,16 @@ def scope_of(root: Path, env: Mapping[str, str]) -> Scope:
     forms = [form for texts in term_forms(terms).values() for form in texts]
     return Scope(mode, matcher(lists), Matcher(lists.user, lists.allowed_phrases), terms, matcher_of(forms),
                  _strings(config or {}, 'paths'), _strings(config or {}, 'emails'),
-                 tuple(mark.pattern for mark in marks_at(root)))
+                 tuple(mark.pattern for mark in marks_at(root)), lists_line(lists))
 
 
 # -- git ---------------------------------------------------------------------------------------------------------------
 
 def run_git(root: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     env = {key: value for key, value in os.environ.items() if key.upper() not in _DROPPED}
-    env['GIT_NO_REPLACE_OBJECTS'] = '1'  # a replace ref must not show a stand-in for what is committed
+    env.update(AS_SENT)  # a replace ref must not show a stand-in for what is committed
     try:
-        return subprocess.run(['git', *args], cwd=root, input=stdin, capture_output=True, env=env)
+        return git_start.git(root, *args, data=stdin, seconds=None, env=env, own=True)  # the chat's own folder
     except OSError as error:
         raise GitFailed(f'git did not start: {error}') from error
 
@@ -113,7 +117,7 @@ def git(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
     done = run_git(root, *args, stdin=stdin)
     if done.returncode != 0:
         first = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [f'exit {done.returncode}'])[0]
-        raise GitFailed(f'git {args[0]} failed: {first}')
+        raise GitFailed(f'git {args[0]} failed: {first}{lacks_files(root)}')
     return done.stdout
 
 
@@ -129,7 +133,7 @@ def objects(root: Path, shas: list[str]) -> dict[str, bytes]:
         end = out.index(b'\n', at)
         header = out[at:end].split()
         if len(header) != 3:
-            raise GitFailed(f'object {sha[:12]} missing')
+            raise GitFailed(f'object {sha[:12]} missing{lacks_files(root)}')
         size = int(header[2])
         found[sha] = out[end + 1:end + 1 + size]
         at = end + 1 + size + 1
@@ -260,7 +264,7 @@ def staged(root: Path, scope: Scope) -> list[Finding]:
     """pre-commit: what the index adds against HEAD (the empty tree before a first commit), emails included."""
     base = 'HEAD' if run_git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode == 0 else \
         git(root, 'hash-object', '-t', 'tree', '--stdin', stdin=b'').decode('ascii').strip()
-    found = changes(root, 'diff-index', '--cached', '-z', '--no-abbrev', '-M', base)
+    found = changes(root, 'diff-index', '--cached', ALL_PATHS, '-z', '--no-abbrev', '-M', base)
     blobs = _blobs(root, found)
     return [finding for change in found for finding in change_findings(change, blobs, scope, emails=True)]
 
@@ -319,7 +323,7 @@ def scan_commits(root: Path, commits: list[str], accepted: str | None, *,
                   for finding in scan_text('', message, scope.matcher, scope.terms)]
         parents = [line.split()[1].decode('ascii') for line in header.split(b'\n') if line.startswith(b'parent ')]
         args = [parents[0], commit] if parents else ['--root', commit]
-        listed = changes(root, 'diff-tree', '--no-commit-id', '-r', '-z', '--no-abbrev', '-M', *args)
+        listed = changes(root, 'diff-tree', '--no-commit-id', '-r', ALL_PATHS, '-z', '--no-abbrev', '-M', *args)
         blobs = _blobs(root, listed)
         found += [finding for change in listed for finding in change_findings(change, blobs, scope, label=label)]
     return found

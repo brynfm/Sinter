@@ -251,9 +251,11 @@ def test_writing_the_clone_root_is_denied(guard, tree):
     assert_denied(ask(guard, tree, 'write', path='.', content='x'))
 
 
-def test_reading_a_missing_file_is_denied(guard, tree):
-    # Pi's read tries look-alike names when the path is missing (path-utils.js resolveReadPath): never let it guess
-    assert_denied(ask(guard, tree, 'read', path='src/missing.py'))
+@pytest.mark.parametrize('tool, extra', [('read', {}), ('edit', {'edits': []}), ('grep', {'pattern': 'x'}),
+                                         ('find', {'pattern': '*.py'}), ('ls', {})])
+def test_a_missing_path_is_denied(guard, tree, tool, extra):
+    # Pi tries look-alike names when the path is missing (path-utils.js readCandidates): never let it guess
+    assert_denied(ask(guard, tree, tool, path='src/missing.py', **extra))
 
 
 @pytest.mark.parametrize('tool', ['read', 'write', 'edit'])

@@ -2,15 +2,14 @@
 
 Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, the project guide naming the tiers.
 
-The project guide defaults to CLAUDE.md. Use AGENTS.md only for an intact, owner-approved new-project pair.
-Verify the original setup. An import alone grants nothing. If unclear, pause guide edits. Keep the Claude
+The project's guide: CLAUDE.md with text of its own, else AGENTS.md. Keep the Claude
 import and managed sections intact. Guide edits require owner approval. The testing rule still governs gate exceptions.
 
 1. Read the stack's layout, not the code: packages, crates, plugins, modules, each test folder, the gate scripts.
 2. Targets: one per package/crate/plugin/module with tests. `command` = argv list, run from the project root, no
    shell, no globs (list files); `{python}`, `{node}`, `{junit}`, `{basetemp}` placeholders. Pytest:
    `--junitxml={junit}` + `"junit": true` (per-test times feed `slowest`); `--basetemp {basetemp}` (own temp
-   folder per target: pytest's shared temp cleanup otherwise bills the next run).
+   folder per target: pytest's shared temp cleanup otherwise bills the next run; new and empty each run: no cache there).
    Every map gets the rule-budget target (rule files and guides fit their budgets), `budget_seconds` from step 8:
    `{"name": "knowledge-budget", "beside": true, "paths": [".claude/rules/**", "**/.claude/rules/**", "CLAUDE.md", "**/CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "**/AGENTS.md", "**/AGENTS.override.md"], "command": ["{python}", "{knowledge}", "budget"]}`.
    `{knowledge}` = knowledge.py beside this skill; none there -> CANNOT RUN (step 11). `beside: true`: `covers: "all"`
@@ -33,6 +32,11 @@ import and managed sections intact. Guide edits require owner approval. The test
    `.gitattributes`, CI): a change forces the full tier and joins every reuse id. `shared_inputs`: files every target
    reads (a shared conftest, a toolchain pin).
    `tool_versions` / `env_keys`: tool versions and env values a result depends on (joins every reuse id).
+   `first_look` (optional): list of argvs, a few seconds of cheap checks (lists, pins, copies) that often fail a
+   job's run: go before a heavy run queues; a failure ends it, unrecorded. Its tests stay in their targets too.
+   `risky` (optional): globs of shared code where a missed fault costs most (stores, locks, history, deploys,
+   guards): a fix there makes `run --failed` run every test that reads it again, not only what failed.
+   An older runner refuses a map with a key it does not know: update Sinter on every machine of the project first.
    `fileLines` (optional): `{"soft": N, "hard": N, "exempt": [globs]}` replaces `testing.py sizes`' line limits
    (defaults: `SOFT_LINES`, `HARD_LINES` in testing_sizes.py); `exempt` adds to its tests, generated, vendored globs.
    `codeShape` (optional): `testing.py shape` limits (defaults: constants in testing_shape.py); `exempt`:
@@ -50,8 +54,8 @@ import and managed sections intact. Guide edits require owner approval. The test
    `full.budget_minutes` = 1.25 x measured minutes, rounded up (no measurement: 5). Each target's `budget_seconds`
    the same from its time. Compiled project: the measured time = this run's tests + the median compile over several runs
    that changed source, never one run's compile (a Rust project 2026-10-30: 23 s measured, 20-56 s that day: OVER BUDGET from
-   compile alone). A gate reporting per binary logs each as it ends: a timeout keeps what ran. Timeouts catch a hang: default max(5 x budget, 300 s) per target, max(2 x budget, 600 s)
-   for the full tier (a timeout FAIL names itself). Set `timeout_seconds` only for a run that can pass slower than
+   compile alone). A gate reporting per binary logs each as it ends: a timeout keeps what ran. Timeouts catch a hang: the default is a multiple of the budget with a floor
+   (testing.py `TIMEOUT_FLOOR_SECONDS`, `FULL_TIMEOUT_FLOOR_SECONDS`; a timeout FAIL names itself). Set `timeout_seconds` only for a run that can pass slower than
    that on a loaded machine, or a known hang to kill sooner. A target slower than a minute: tier it (cheap targeted
    part, slow part in the full tier only) or record why.
    `budget_processes` (optional, whole number): processes a target may start (Windows count, a conhost.exe per
@@ -71,8 +75,14 @@ import and managed sections intact. Guide edits require owner approval. The test
    `tier: full` once stable (check mode step 8).
    A structural check whose `paths` glob every test file (a static scan of them) takes `"batch_shared": true`:
    `sessions.py batch` then never reads two tasks' files under it as one component; the runner ignores it.
-9. Project guide (`Done means` and `How work is checked`): targeted per task (`testing.py run --since <BASE>`), full at key gates
-   (`testing.py run --full`), the record replaces re-runs.
+9. Project guide (`Done means` and `How work is checked`): targeted once per job (`testing.py run --since <BASE>`);
+   the main run (`testing.py run --main`; no target marked `main: true`: `testing.py run --full`) for a publish, a playtest, what the
+   project guide names, before irreversible work, or when the user asks;
+   the full run (`testing.py run --full --fresh`) only before production; the record replaces re-runs.
+   From day one: `"junit": true` on every target whose tool can write a report. A test starts a program only where
+   that start, or the program's own behaviour, is its subject; else it calls in process. Set-up is made once per file and
+   copied, never a whole install, database or repository per test. The shared set-up file names only what every test
+   needs: what it names decides what a change runs. `testing.py where` at the first milestone (speed.md).
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate
     scripts as targets, or this role records the reason in the same guide.
 11. Commit the map by pathspec. A CANNOT RUN target here (no node, no tool) stays in the map: say so in the report.

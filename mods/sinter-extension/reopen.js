@@ -10,18 +10,22 @@
 
 
 
+
+
 const vscode                          = require('vscode')
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const os                           = require('node:os')
 const childProcess                                      = require('node:child_process') // called through the module, so a test's stand-in is seen
 const {
-  projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, restoredDidNotStart, resumeTerminalName,
+  projectFolder, tabNames, sessionsScript, reopenAllowed, reopenRefused, BY_HAND, ANOTHERS_TAB, restoredDidNotStart, resumeTerminalName,
   REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal,
 }           = require('./board.js')
 const { beforeOpen, putBackAfterOpen, bringToFront }               = require('./focusback.js')
 const { writeAtomic, writeAtomicRetried }            = require('./atomic.js')
 const { SESSION_ID, OPEN_COMMAND, OpenRoute, isClaudeTab, claudeTabs }           = require('./route.js')
+const { pythonProgram }                   = require('./pythonProgram.js')
+const { withoutFolderPrograms }                 = require('./terminalEnv.js')
 
 
 const REOPEN_CLAIMED = 'reopen.claimed.json' // the ask, renamed by the window that took it: Python still holds its place (R21)
@@ -34,9 +38,14 @@ const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the f
 const START_CHECK_MS = REOPEN_HOLD_MS
 const START_CHECK_SECONDS = Math.round(START_CHECK_MS / 1000)
 
+// Every start's Python; throws when none is found.
+const pythonNow = ()         => pythonProgram(process.env, process.platform, os.homedir(),
+  (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath))
 
 
 
+
+// `unopened` ends why it was not opened where nothing says it runs, `opened` is said once it was started.
 
 const errorText = (error         )         => (error instanceof Error ? error.message : String(error))
 // j445: an asked start still not running after the hold (checkStarted)
@@ -136,7 +145,6 @@ const terminalDidNotStart = (name        )         =>
     let name = id.slice(0, 8)
     const token = asked ? this.automatic(id, folder) : null
     if (token && !token.current()) return
-    let checking = false // this call holds `reopening` for its state check
     try {
       const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
       if (allowed.ok) name = allowed.name
@@ -150,7 +158,40 @@ const terminalDidNotStart = (name        )         =>
         this.notStarted(id, folder, asked, allowed.why, claim)
         return
       }
-      const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+      this.startIfClosed(id, allowed, folder, asked, token, claim)
+    } catch (error) {
+      this.notStarted(id, folder, asked, `Could not check whether ${name} is running: ${errorText(error)}`, claim)
+    }
+  }
+
+  // The closed Claude chat the coordinator's seat goes to, on the user's press alone (seatMove.ts). No board data is
+  // asked: under a holder outside Claude nobody keeps it fresh. So only a tab with the whole label is taken for the
+  // chat's: a shortened one could be another's, and bringing that forward would start or blame the wrong chat. No label
+  // (held back): an old tab of this chat cannot be told here, and shown later it starts a second copy; the user is told.
+  openForSeat(id        , label        , folder        )       {
+    if (!SESSION_ID.test(id)) return
+    const name = label || id.slice(0, 8)
+    const here = claudeTabs().map(tab => tab.label)
+    const tabs = label ? here.filter(tab => tabNames(tab, label)) : []
+    if ((this.reopening.get(id) || 0) > Date.now()) this.notStarted(id, folder, false, `${name} is being opened in this window already.`)
+    else if (tabs.length > 1)
+      this.notStarted(id, folder, false, `More than one Claude tab here could be ${name}: bring its tab to the front by hand.`)
+    else if (tabs.length && tabs[0] !== label) this.notStarted(id, folder, false, `${name}${ANOTHERS_TAB}`)
+    else {
+      const allowed          = { name, unopened: ` If that chat is closed, ${BY_HAND}` }
+      if (tabs.length) allowed.restored = tabs[0]
+      if (!label && here.length) allowed.opened = `Opened ${name}. If an older tab of this chat was here already, close that one.`
+      this.startIfClosed(id, allowed, folder, false, null)
+    }
+  }
+
+  // startReopen, only once `sessions.py state` says not running.
+  startIfClosed(id        , allowed         , folder        , asked         , token                  , claim         )       {
+    const { name } = allowed
+    let checking = false // this call holds `reopening` for its state check
+    try {
+      const python = pythonNow()
+      const { script } = sessionsScript(process.env, process.platform, os.homedir())
       const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
       const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } }
       const previous = this.automaticChecks.get(id)
@@ -176,12 +217,14 @@ const terminalDidNotStart = (name        )         =>
         }
         this.reopening.delete(id)
         this.notStarted(id, folder, asked,
-          reopenRefused(allowed.name, allowed.terminal === true, said, allowed.restored !== undefined))
+          reopenRefused(allowed.name, allowed.terminal === true, said, allowed.restored !== undefined)
+            + (said === 'running' ? '' : allowed.unopened ?? ''))
       })
     } catch (error) {
       // j445: a throw before state answered (a spawn refused at once): nothing started; this call's hold freed
       if (checking) this.reopening.delete(id)
-      this.notStarted(id, folder, asked, `Could not check whether ${name} is running: ${errorText(error)}`)
+      this.notStarted(id, folder, asked,
+        `Could not check whether ${name} is running: ${errorText(error)}${allowed.unopened ? `.${allowed.unopened}` : ''}`, claim)
     }
   }
 
@@ -204,11 +247,12 @@ const terminalDidNotStart = (name        )         =>
         this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
         this.resumeInTerminal(id, allowed.name, folder, asked, failed, askState)
       }
+      if (allowed.opened) vscode.window.setStatusBarMessage(allowed.opened, 10_000)
     } catch (error) {
       failed()
       this.reopening.delete(id)
       this.frontPending.delete(id)
-      this.notStarted(id, folder, asked, `Could not open ${allowed.name}: ${errorText(error)}`)
+      this.notStarted(id, folder, asked, `Could not open ${allowed.name}: ${errorText(error)}${allowed.unopened ? `.${allowed.unopened}` : ''}`)
     }
   }
 
@@ -409,7 +453,7 @@ const terminalDidNotStart = (name        )         =>
     const session = { id, name, shortId: id.slice(0, 8) }
     const shown = name || session.shortId
     try {
-      const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
+      const terminal = vscode.window.createTerminal(withoutFolderPrograms({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) }))
       terminal.show()
       terminal.sendText('claude --resume ' + id)
     } catch (error) {
@@ -464,6 +508,6 @@ const terminalDidNotStart = (name        )         =>
   }
 }
 
-const api = { REOPEN_CLAIMED, STATE_TIMEOUT_MS, Reopener }
+const api = { REOPEN_CLAIMED, STATE_TIMEOUT_MS, Reopener, pythonNow }
 module.exports = api
 

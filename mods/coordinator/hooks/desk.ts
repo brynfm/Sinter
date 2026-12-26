@@ -6,32 +6,61 @@ import type { AgentSpawnInput, EngineInterface } from 'claude-code'
 import {
   agentMeta, agentsRunning, deskListed, deskMetaDue, deskMetaRead, deskRows, deskTotal, hasJobLine, withJobLine,
 } from './agents.ts'
-import { live, note } from './live.ts'
+import { live, MIN, note } from './live.ts'
 import { currentJobs, PANE, type PaneDesk, parseHere } from './pane.ts'
 import { configFolder, EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
 
 // Every session of a set-up project: its running agents, saved through `sessions.py agents` AGENTS_SETTLE_MS after a
-// change (a burst of starts is one run), only when the count moved; sessions.db changes, so the board follows.
+// change (a burst of starts is one run), only when the count moved; sessions.db changes, so the board follows. A count
+// left too high keeps this chat's place, a silent coordinator's seat too: so every look (register.ts lookAround) asks
+// again. That saves an agent dropped as silent, and tries a failed save again after AGENTS_RETRY_MS.
 const AGENTS_SETTLE_MS = 1_000
+const AGENTS_RETRY_MS = MIN
 
 export function reportAgents($: EngineInterface) {
   if (live.agentsQueued) return
   live.agentsQueued = true
   $.clock.after(AGENTS_SETTLE_MS, () => {
     live.agentsQueued = false
-    live.agentsChain = live.agentsChain.then(() => saveAgents($)).catch(() => {})
+    live.agentsChain = live.agentsChain.then(async () => {
+      live.agentsSaving = true
+      await saveAgents($)
+    }).catch(() => {}).finally(() => {
+      live.agentsSaving = false
+    })
   })
 }
 
+// Nothing for a chat that never had an agent: its first save would give an empty tab a row. Nor while a save runs: the
+// looks would queue up behind one that hangs, and the next look asks again.
+export function agentsLook($: EngineInterface) {
+  if (live.agentsSaving) return
+  if (live.agents.size > 0 || live.agentsSaved !== null || live.agentsRetryMs > 0) reportAgents($)
+}
+
 async function saveAgents($: EngineInterface) {
-  const running = agentsRunning(live.agents, await $.clock.now())
-  if (running === live.agentsSaved) return
+  const now = await $.clock.now()
+  const running = agentsRunning(live.agents, now)
+  if (running === live.agentsSaved || now < live.agentsRetryMs) return
   const root = await projectRoot($)
   if (!(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return
-  await readPid($)
-  const ran = await runSessions($, ['agents', '--running', String(running)])
-  if (ran.exitCode === 0) live.agentsSaved = running
-  else await note($, `agents failed (exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`)
+  let failed: string
+  try {
+    await readPid($)
+    const ran = await runSessions($, ['agents', '--running', String(running)])
+    if (ran.exitCode === 0) {
+      live.agentsSaved = running
+      live.agentsRetryMs = 0
+      return
+    }
+    failed = `(exit ${ran.exitCode}): ${(ran.stdout + ran.stderr).trim().slice(0, 160)}`
+  } catch (error) {
+    failed = `: ${String(error).slice(0, 160)}`
+  }
+  const isFirst = live.agentsRetryMs === 0 // noted once until a save works: the log is short
+  live.agentsSaved = null // a run that timed out may have saved
+  live.agentsRetryMs = (await $.clock.now()) + AGENTS_RETRY_MS // `now` is from before the run, which may take as long
+  if (isFirst) await note($, `agents failed ${failed}`)
 }
 
 // j775 D1, the helper desk's conversation total, in $.state: the pane reads it while drawing, so a write redraws it.

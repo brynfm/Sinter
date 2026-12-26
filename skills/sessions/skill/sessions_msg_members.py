@@ -4,6 +4,7 @@ identity by its thread id, admission by a code only the user carries, and `speak
 nothing here prints either, or a hash. Part of sessions.py, one module per area."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -19,13 +20,20 @@ import role_identity as identity
 import sessions_pi_caller as pi_caller
 import sessions_msg_store as msg_store
 import sessions_msg_trust as msg_trust
+import sessions_role_own as own
+import sessions_role_store as roles
+import sessions_role_work as work
 import sessions_user_view as user_view  # process_walk read through the module: tests set the walk there
 from role_fence import ROLE_POWERS
-from role_identity import Caller, Proc
-from sessions_base import _one_line, DATABASE, Refusal, STAMP_FORMAT, _stamp
+from role_identity import Caller, CODEX_SESSION_ENV, ENV_ONLY, Proc, SUBAGENT, WALK, WORKER_ENV  # noqa: F401 -- also read here by callers
+from sessions_agreement import _script_path
+from sessions_base import _one_line, CODEX_CHAT_ID, DATABASE, Refusal, STAMP_FORMAT, _stamp
 from sessions_directory import find_caller
 from sessions_external import _holds_private, _shown_outside
-from sessions_files import _reading, _writing
+from sessions_files import _reading, _writing, refuse_gone
+from sessions_merge_names import merged_away_line
+from sessions_relayed import is_user_press
+from sessions_seat import WAY_OUT
 from sessions_store import classified, Connection, key_of, sanitize
 
 ADMIT_CODE_MINUTES = 10  # a code's life; also the window wrong codes are counted in
@@ -36,28 +44,28 @@ ADMIT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'  # 24 letters: no I or O (look like 
 CODE_LENGTH = 6
 LABEL_PATTERN = r'^[A-Za-z0-9 ._-]{1,40}$'
 CODEX_THREAD_ENV = user_view.CODEX_THREAD_ENV  # the name the Codex binary carries (T0); one source
-WORKER_ENV = ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID', 'PI_SESSION_ID')  # a dispatcher's env inherited: a worker
-CODEX_SESSION_ENV = 'CODEX_SESSION_ID'  # T0: the thread id in a chat, another id in its sub-agents (ruling d411)
-WALK, ENV_ONLY, SUBAGENT = 'walk', 'env', 'subagent'  # codex_how: a Codex chat's proof; a sub-agent's refusal
+SERVER = 'server'  # the proof of a ChatHash caller
 RESERVED_LABELS = ('user', 'owner', 'board', 'coordinator')
 OWNER = 'user'  # admitted_by / ended_by when the owner proved itself at the console
 EXPIRED = 'expired'  # ended_by of a pending row whose code ran out, ended to make room
+REFUSED = 'refused'  # ended_by of a pending row the user said No to in VS Code; 'left', as 'revoked' shuts its thread out for good
 _CODE_TEXT = re.compile(r'[A-Za-z -]{%d,%d}' % (CODE_LENGTH, CODE_LENGTH * 4))  # letters, spaces, hyphens only
-_MEMBER_ID = re.compile(r'codex-[0-9a-f]{8}')  # msg_store.mint_codex_id's form
 _WRONG = {'reason': 'wrong code'}  # msg_log detail of a wrong admit code: the lock counts these only
 
-ONLY_USER_ADMITS = 'Only the user admits a chat.'
+ONLY_USER_ADMITS = 'Only the user admits a chat, never in a Herdr window.'
 NO_THREAD = 'this Codex chat has no thread id'
 WORKER_NO_MEMBERSHIP = 'workers carry no membership; report to whoever sent you'
 SUBAGENT_REFUSED = 'a Codex sub-agent cannot use msg; its chat can'
 NOT_MEMBER = 'not a member of this project'
+NOT_MEMBER_TOOL = 'This chat is not a member here. Call msg join, then show the user the code.'  # to a ChatHash caller
 WAITING = 'waiting for admission until {time}'
 WAIT_EXPIRED = 'your admission code expired at {time}: run msg join for a new one'
 JOINED_BY_TRUST = 'joined {label} ({member}): the user trusts the Codex chats of this folder'
 ONLY_USER_TRUSTS = 'Only the user turns Codex trust on or off, in a Claude chat of this project.'
-ADMITTED = 'messages only: no role, no work, no approval'
-CARRY_CODE = ('Show the user this line, word for word, then carry on with your task: Give this to any Claude chat of '
-              'this project to let me message them: sessions.py msg admit {code}')  # says itself what to run
+ADMITTED = 'messages and a job list of its own: no role, no approval'
+CARRY_CODE = ('Show the user this line, word for word, then carry on with your task: To let me message the other chats '
+              "of this project, run this in your own terminal, in the project's folder: {command} msg admit {code} "
+              '(a Claude Code chat of this project can run it for you too)')
 CARRY_ONLY = 'Only the user carries this code. Do not write it anywhere else.'
 CODEX_ONLY = 'only a Codex chat joins or leaves; a Claude session registered here is a member already'
 ALREADY_MEMBER = 'this chat is a member already ({member})'
@@ -65,6 +73,7 @@ LABEL_SHAPE = 'a label is 1 to 40 of letters, digits, space, dot, underscore and
 LABEL_PRIVATE = 'that label holds a private name'
 LABEL_RESERVED = 'label {label} is reserved'
 LABEL_ROLE = 'label {label} is a role name here'
+LABEL_CHAT = 'label {label} is the name of a chat here'
 LABEL_TAKEN = 'label {label} is taken in this project'
 PENDING_FULL = '{count} chats wait for admission here: no new one until {time}'
 WRONG_CODE = 'no chat waits for admission with that code'
@@ -74,6 +83,16 @@ ONLY_MEMBERS_REVOKE = 'Only a Claude session of this project or the user revokes
 NO_LIVE_CHAT = 'no live chat {member} here'
 NO_CHAT = 'no live chat with that id here'
 STILL_HOLDS = 'still holds {role}: the user moves it'
+STILL_HAS_WORK = STILL_HOLDS + ', in their own terminal: sessions.py role claim {role} --takeover --to <chat>'
+KEPT = '{role} waits for that chat, which cannot claim it any more. '
+RELEASE_FIRST = 'this chat holds {role} and has its work: release it first, then leave'
+HOLDS_SEAT = ("this chat holds the coordinator's seat, so it cannot leave yet: once the user says here to hand the seat over, "
+              'run sessions.py role release coordinator --to claude. When that chat has taken it, this one leaves.')
+CLOSE_FIRST = ('this chat has open jobs of its own: {jobs}. Close each first, sessions.py role work jN --done, or ask the '
+               'user; then leave')
+OWN_LEFT = ('its own open jobs stay on record: {jobs}. Admitted again, that chat has them; else the coordinator ends each, '
+            'sessions.py job jN drop --for-owner --because cancelled --why "<line>", or moves it, sessions.py job jN '
+            '--owner <session> --for-owner --why "<line>"')
 NO_STORE = 'this project has no sessions database yet: refused, nothing written'
 
 
@@ -83,7 +102,18 @@ class Speaker:
     harness: str  # one of role_identity.HARNESSES
     label: str  # Claude: its session name (else its row); Codex: its join label
     session_row: int | None  # Claude's sessions row; None for Codex
-    proof: str = 'session'  # Codex: codex_how's WALK or ENV_ONLY (logged with each use; msg members shows it)
+    proof: str = 'session'  # Codex: WALK or ENV_ONLY (codex_how), SERVER; logged with each use, msg members shows it
+    folder: Path | None = None  # a ChatHash caller's own tree: its private names count too
+
+
+@dataclass(frozen=True)
+class ChatHash:
+    """The Codex chat Sinter's own server for Codex names (codex_server.py), and where. Nothing but the server's child
+    makes one. With it a verb reads neither the environment nor the programs above for who calls, and gives the outside
+    view. No proof of membership: each transaction looks its row up again."""
+    value: str  # _sha of the thread id
+    project: Path  # the main tree, its store checked by the server's child
+    folder: Path  # the chat's own tree
 
 
 # -- codes --------------------------------------------------------------------------------------------------------------
@@ -101,9 +131,14 @@ def admit_code_shape(value: str) -> bool:
             and all(letter.upper() in ADMIT_ALPHABET for letter in code))
 
 
+def admit_word_shape(value: str) -> bool:
+    """The admit arguments are code-made: a code, or the id and the label's hash a press names (sender gate validator)."""
+    return admit_code_shape(value) or member_id_shape(value) or re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
 def member_id_shape(value: str) -> bool:
     """A Codex member id (sender gate validator for revoke)."""
-    return _MEMBER_ID.fullmatch(value.strip()) is not None
+    return CODEX_CHAT_ID.fullmatch(value.strip()) is not None
 
 
 def make_code() -> str:
@@ -128,38 +163,15 @@ def _claude_row(caller: Caller) -> int | None:
     return caller.session_rows[-1] if proven else None
 
 
-def _codex_worker(walk: list[Proc]) -> bool:
-    """Review F-I1 (lead ruling d409; S1 resolve left as is): codex rows directly above the nearest one are that
-    chat's own launcher (command runner -> codex.exe, npm's node codex.js, the desktop app); any marker past them
-    (another harness, UNPROVEN, a codex row after a shell) makes the caller a worker."""
-    found = [identity.marker(proc) for proc in walk]
-    above = found.index('codex') + 1
-    while above < len(found) and found[above] == 'codex':
-        above += 1
-    return any(name is not None for name in found[above:])
-
-
 def codex_how(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> str:
-    """How a caller stands as a Codex chat. WALK: nearest harness Codex, under its own launcher only. ENV_ONLY (ruling
-    d410): a cut walk with no marker at all (sandboxed desktop), the thread id set, no Claude, Pi or other harness env
-    key; residual: a local process can learn a thread id (rollout file names). 'worker'. SUBAGENT (ruling d411):
-    CODEX_SESSION_ENV set and not the thread id (T0: only a sub-agent). 'none': not a Codex chat. Grants nothing:
-    admission still needs the user's code, or the project's trust switch (j686)."""
+    """role_identity.codex_how, for a tool whose chats the harness table lets in by the user's code: admission still needs
+    that code, or the project's trust switch."""
     if walk is None:
         return 'none'
-    thread = (env.get(CODEX_THREAD_ENV) or '').strip()
-    dispatched = any(identity._has_key(env, key) for key in WORKER_ENV)
-    if msg_store.membership(caller.harness) == msg_store.OWNER_JOIN:
-        if _codex_worker(walk) or dispatched:
-            return 'worker'
-        how = WALK
-    elif (caller.harness is None and thread and not dispatched and not identity._harness_env(env)
-          and all(identity.marker(proc) is None for proc in walk)):
-        how = ENV_ONLY
-    else:
+    joins = msg_store.membership(caller.harness) == msg_store.OWNER_JOIN  # an unreadable table refuses every caller
+    if caller.harness is not None and not joins:
         return 'worker' if caller.how == 'worker' else 'none'
-    session = (env.get(CODEX_SESSION_ENV) or '').strip()
-    return SUBAGENT if session and thread and session != thread else how
+    return identity.codex_how(env, walk, caller)
 
 
 def _thread_hash(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> tuple[str, str]:
@@ -177,10 +189,13 @@ def _thread_hash(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller
 
 
 def speaker(env: Mapping[str, str], project: Path, conn: Connection, walk: list[Proc] | None, *,
-            now: datetime | None = None) -> Speaker:
+            now: datetime | None = None, given: ChatHash | None = None) -> Speaker:
     """Who calls a msg verb: a Claude session (S1 env or bridge) -> its row and name; a Codex chat -> its admitted
     row by thread hash. Refusal: NO_THREAD, WORKER_NO_MEMBERSHIP, NOT_MEMBER (unreadable walk, anonymous, Pi, AG, no
-    row), WAITING (pending; WAIT_EXPIRED once `now` passes its code's expiry)."""
+    row), WAITING (pending; WAIT_EXPIRED once `now` passes its code's expiry). `given`: that chat's row, or
+    NOT_MEMBER_TOOL; `env` and `walk` unread."""
+    if given is not None:
+        return dataclasses.replace(_admitted(conn, given.value, SERVER, now, NOT_MEMBER_TOOL), folder=given.folder)
     caller = identity.resolve(env, project, walk, conn)
     row = _claude_row(caller)
     if row is not None:
@@ -190,13 +205,36 @@ def speaker(env: Mapping[str, str], project: Path, conn: Connection, walk: list[
     if msg_store.membership(caller.harness) == msg_store.EXTENSION_JOIN and caller.how != 'worker':
         return _pi_speaker(env, project, conn, now or datetime.now(timezone.utc))
     thread_hash, proof = _thread_hash(env, walk, caller)
+    return _admitted(conn, thread_hash, proof, now, NOT_MEMBER)
+
+
+def _admitted(conn: Connection, thread_hash: str, proof: str, now: datetime | None, absent: str) -> Speaker:
+    """The member a Codex thread is now; `absent`: the refusal where it has no live row."""
     chat = msg_store.chat_member_by_thread(conn, thread_hash)
     if chat is None:
-        raise Refusal(NOT_MEMBER)
+        raise Refusal(absent)
     if chat.state == 'pending':
         expired = now is not None and _expired(chat, _stamp(now))
         raise Refusal((WAIT_EXPIRED if expired else WAITING).format(time=_clean(chat.code_expires)))
     return Speaker(chat.member_id, chat.harness, _clean(chat.label), None, proof)
+
+
+def is_unadmitted(refusal: str) -> bool:
+    """Whether `speaker` refused for want of the user's admission alone."""
+    return refusal in (NOT_MEMBER, NOT_MEMBER_TOOL) or refusal.startswith(
+        tuple(said.partition('{')[0] for said in (WAITING, WAIT_EXPIRED)))
+
+
+def _own_followed(conn: Connection, member_id: str, stamp: str) -> None:
+    """The chat just admitted has its open own jobs again, from the ids it had here before."""
+    from sessions_role_codex import chat_row  # call time: it sits above this part
+    if own.has_left_own(conn, member_id):
+        chat_row(conn, member_id, stamp)
+
+
+def _own_open(conn: Connection, member_id: str) -> str:
+    row = key_of(conn, member_id)
+    return work.handles(own.open_own(conn, row)) if row is not None else ''
 
 
 def _pi_speaker(env: Mapping[str, str], project: Path, conn: Connection, now: datetime) -> Speaker:
@@ -234,11 +272,23 @@ def _codex_thread(env: Mapping[str, str], project: Path, conn: Connection,
     return _thread_hash(env, walk, caller)
 
 
-def _project(root: Path, env: Mapping[str, str]) -> Path | None:
+def _project(root: Path, env: Mapping[str, str], given: ChatHash | None = None) -> Path | None:
     """The folder whose store the msg verbs open (msg_store.msg_root); None when it has no database (a refused verb
-    never makes one)."""
-    folder = msg_store.msg_root(find_caller(root, env, need_records=False).root)
-    return folder if (folder / DATABASE).is_file() else None
+    never makes one); a lost one: StoreGone."""
+    folder = given.project if given is not None else msg_store.msg_root(find_caller(root, env, need_records=False).root)
+    if (folder / DATABASE).is_file():
+        return folder
+    refuse_gone(folder / DATABASE)
+    return None
+
+
+def no_store(root: Path, env: Mapping[str, str], given: ChatHash | None = None) -> str:
+    """The refusal where the project has no store; a Codex chat's names the user's command that makes it."""
+    if given is None and (not env.get(CODEX_THREAD_ENV) or any(env.get(name) for name in WORKER_ENV)):
+        return NO_STORE
+    from sessions_setup_agents import setup_first  # here, not at the top: it imports setup
+    return setup_first(root, given.project if given is not None else
+                       msg_store.msg_root(find_caller(root, env, need_records=False).root), for_tool=given is not None)
 
 
 def _clean(value: object) -> str:
@@ -256,6 +306,16 @@ def _say(line: str) -> int:
     return 1
 
 
+def script_command(root: Path, for_chat: bool = False) -> str:
+    """How the user runs sessions.py on this install, from any folder and in any shell. `for_chat`: as Sinter's texts
+    for Codex have it, where it is installed for Codex."""
+    from sessions_setup_agents import codex_recorded, COMMAND, own_kind  # here, not at the top: it imports setup
+    python = 'python' if os.name == 'nt' else 'python3'
+    if own_kind(root) or for_chat and codex_recorded():
+        return python + COMMAND.removeprefix('python').removesuffix(' setup')
+    return f'{python} "{_script_path(root)}"'
+
+
 # -- join ---------------------------------------------------------------------------------------------------------------
 
 def _role_names(conn: Connection) -> set[str]:
@@ -264,18 +324,24 @@ def _role_names(conn: Connection) -> set[str]:
     return {name.casefold() for name in (*found, *ROLE_POWERS)}
 
 
-def _label_refusal(conn: Connection, project: Path, label: str, own: str | None, stamp: str) -> str | None:
-    """Spec D2 label rules; a private name is checked before any text echoes the label. Another thread's expired pending
-    row holds no label (T3-M2)."""
+def _label_refusal(conn: Connection, project: Path, label: str, own: str | None, stamp: str,
+                   also: Path | None = None) -> str | None:
+    """Spec D2 label rules; a private name (by `also`'s list too) is checked before any text echoes the label. Another
+    thread's expired pending row holds no label (T3-M2)."""
     if re.fullmatch(LABEL_PATTERN, label) is None:
         return LABEL_SHAPE
-    if _holds_private(project, label):
+    if _holds_private(project, label, also):
         return LABEL_PRIVATE
     folded = label.casefold()
-    if folded in RESERVED_LABELS:
+    if folded in RESERVED_LABELS or is_user_press(label):
         return LABEL_RESERVED.format(label=label)
     if folded in _role_names(conn):
         return LABEL_ROLE.format(label=label)
+    with classified(conn.path):  # what it writes would read as that chat's
+        chats = {str(name).casefold() for (name,) in conn.execute(
+            'SELECT name FROM sessions WHERE has_file = 1 AND name IS NOT NULL')}
+    if folded in chats:
+        return LABEL_CHAT.format(label=label)
     if any(row.label.casefold() == folded for row in msg_store.live_members(conn)
            if row.member_id != own and not _expired(row, stamp)):
         return LABEL_TAKEN.format(label=label)
@@ -299,17 +365,25 @@ def _make_room(conn: Connection, stamp: str) -> str | None:
     return None
 
 
-def run_join(root: Path, env: Mapping[str, str], now: datetime, label: str) -> int:
+def _close_offer(conn: Connection, project: Path, member_id: str, label: str, now: datetime) -> str | None:
+    """The chat is a member now: an offer the user pressed for a Codex chat of this name is answered. As close_offer."""
+    from sessions_offer_outside import close_offer, started_codex  # lazy: that module imports this one
+    offer = started_codex(conn, label, now)
+    return close_offer(conn, project, offer, member_id, label, now) if offer is not None else None
+
+
+def run_join(root: Path, env: Mapping[str, str], now: datetime, label: str, *, given: ChatHash | None = None) -> int:
     """A Codex chat with no live row asks to join: a pending row and a code only the user carries. Its thread's row
     still pending: refused while the code lives (the user may be typing it), a new code once it expired."""
-    project = _project(root, env)
+    import sessions_join_pressed as join_pressed  # call time: it sits above this part
+    project = _project(root, env, given)
     if project is None:
-        return _say(NO_STORE)
-    walk = user_view.process_walk()
+        return _say(no_store(root, env, given))
+    walk = user_view.process_walk() if given is None else None
     stamp, name = _stamp(now), label.strip()
     with _writing(project) as conn:
         try:
-            thread_hash, proof = _codex_thread(env, project, conn, walk)
+            thread_hash, proof = _codex_thread(env, project, conn, walk) if given is None else (given.value, SERVER)
         except Refusal as refusal:
             return _say(str(refusal))
         chat = msg_store.chat_member_by_thread(conn, thread_hash)
@@ -318,12 +392,14 @@ def run_join(root: Path, env: Mapping[str, str], now: datetime, label: str) -> i
         trusted = msg_trust.lets_in(env, project, conn, thread_hash)
         if not trusted and chat is not None and (chat.code_expires or '') > stamp:
             return _say(WAITING.format(time=chat.code_expires))
-        problem = _label_refusal(conn, project, name, chat.member_id if chat is not None else None, stamp)
+        problem = _label_refusal(conn, project, name, chat.member_id if chat is not None else None, stamp,
+                                 given.folder if given is not None else None)
         if problem is None and chat is None:
             problem = _make_room(conn, stamp)
         if problem is not None:
             return _say(problem)
-        code, expires = make_code(), _stamp(now + timedelta(minutes=ADMIT_CODE_MINUTES))
+        code, expires, untold = make_code(), _stamp(now + timedelta(minutes=ADMIT_CODE_MINUTES)), None
+        asks_user = not trusted and not msg_store.was_revoked(conn, thread_hash) and join_pressed.asks_user(conn, now)
         if chat is not None:
             member_id = chat.member_id
             msg_store.set_code(conn, member_id, code_hash(code), expires, stamp, name)
@@ -336,12 +412,19 @@ def run_join(root: Path, env: Mapping[str, str], now: datetime, label: str) -> i
         if trusted:  # j686: the project's one yes stands in for the code
             msg_store.set_state(conn, member_id, 'member', stamp, msg_trust.BY_TRUST)
             msg_store.log(conn, stamp, member_id, 'admit', {'by': msg_trust.BY_TRUST})
+            _own_followed(conn, member_id, stamp)
+            untold = _close_offer(conn, project, member_id, name, now)
+        # a chat not admitted yet learns nothing of the project: `msg admit` tells the user
+        merged_away = merged_away_line(conn, name, now, lambda line: _holds_private(project, line)) if trusted else None
+    join_pressed.tell_windows(project, f'{stamp} {member_id} asks')
     if trusted:
         print(JOINED_BY_TRUST.format(label=_clean(name), member=member_id))
-        print(ADMITTED)
+        print(ADMITTED, *filter(None, (merged_away, untold)), sep='\n')
         return 0
+    if asks_user:
+        print(join_pressed.ASKS_USER)
     print(f'admission code {code}, valid until {expires}')
-    print(CARRY_CODE.format(code=code))
+    print(CARRY_CODE.format(command=script_command(root), code=code))
     print(CARRY_ONLY)
     return 0
 
@@ -365,12 +448,24 @@ def _console_owner(env: Mapping[str, str], walk: list[Proc] | None, action: str)
     return walk is not None and identity.owner_at_console(env, walk, identity.open_console(), action)
 
 
+def let_in(conn: Connection, project: Path, chat: msg_store.ChatMember, by: str, now: datetime) -> list[str]:
+    """The pending `chat` becomes a member, in the caller's write; what the user is told."""
+    stamp = _stamp(now)
+    msg_store.set_state(conn, chat.member_id, 'member', stamp, by)
+    msg_store.log(conn, stamp, chat.member_id, 'admit', {'by': by})
+    _own_followed(conn, chat.member_id, stamp)
+    untold = _close_offer(conn, project, chat.member_id, chat.label, now)
+    merged_away = merged_away_line(conn, chat.label, now)
+    return [f'admitted {_clean(chat.label)} ({_clean(chat.member_id)}), joined {_clean(chat.joined_at)}', ADMITTED,
+            *filter(None, (merged_away, untold))]
+
+
 def run_admit(root: Path, env: Mapping[str, str], now: datetime, code: str) -> int:
     """A Claude session registered here, or the owner at the console, admits the pending row whose live code the user
     typed. Codex, Pi, AG, anonymous: ONLY_USER_ADMITS. Wrong codes count per admitting caller, never against a row."""
     project = _project(root, env)
     if project is None:
-        return _say(NO_STORE)
+        return _say(no_store(root, env))
     walk = user_view.process_walk()
     stamp = _stamp(now)
     with _writing(project) as conn:
@@ -397,10 +492,8 @@ def run_admit(root: Path, env: Mapping[str, str], now: datetime, code: str) -> i
             return _say(WRONG_CODE)
         if (chat.code_expires or '') <= stamp:
             return _say(CODE_EXPIRED.format(time=chat.code_expires))
-        msg_store.set_state(conn, chat.member_id, 'member', stamp, who)
-        msg_store.log(conn, stamp, chat.member_id, 'admit', {'by': who})
-    print(f'admitted {_clean(chat.label)} ({_clean(chat.member_id)}), joined {_clean(chat.joined_at)}')
-    print(ADMITTED)
+        said = let_in(conn, project, chat, who, now)
+    print(*said, sep='\n')
     return 0
 
 
@@ -409,7 +502,7 @@ def run_trust(root: Path, env: Mapping[str, str], now: datetime, state: str | No
     the user's typed word, or the owner at the console)."""
     project = _project(root, env)
     if project is None:
-        return _say(NO_STORE)
+        return _say(no_store(root, env))
     if state is not None:
         walk = user_view.process_walk()
         with _reading(project) as conn:
@@ -421,11 +514,18 @@ def run_trust(root: Path, env: Mapping[str, str], now: datetime, state: str | No
             msg_trust.switch(conn, state == 'on', _stamp(now), str(row) if row is not None else OWNER)
     with _reading(project) as conn:
         if conn is None:
-            return _say(NO_STORE)
+            return _say(no_store(root, env))
         print(msg_trust.line(conn))
     if state == 'off':
         print(msg_trust.STAYS)
     return 0
+
+
+def _kept_lines(conn: Connection, chat: msg_store.ChatMember) -> list[str]:
+    """One line for each building role that waits for `chat`: ended, it can claim none."""
+    from sessions_role_codex import KEPT_FOR_NONE  # call time: it sits above this part
+    return [(KEPT + KEPT_FOR_NONE).format(role=_clean(role)) for role in msg_store.roles_kept_for(conn, chat.member_id)
+            if work.is_building(role)]
 
 
 def _ended(conn: Connection, chat: msg_store.ChatMember, state: str, stamp: str, by: str) -> tuple[str, ...]:
@@ -439,7 +539,7 @@ def run_revoke(root: Path, env: Mapping[str, str], now: datetime, member: str) -
     """Any Claude session registered here, or the owner at the console, ends a live Codex chat row."""
     project = _project(root, env)
     if project is None:
-        return _say(NO_STORE)
+        return _say(no_store(root, env))
     walk = user_view.process_walk()
     stamp = _stamp(now)
     with _reading(project) as conn:
@@ -452,17 +552,23 @@ def run_revoke(root: Path, env: Mapping[str, str], now: datetime, member: str) -
         if chat is None or chat.state not in msg_store.LIVE:
             return _say(NO_LIVE_CHAT.format(member=member.strip()) if member_id_shape(member) else NO_CHAT)
         held = _ended(conn, chat, 'revoked', stamp, str(row) if row is not None else OWNER)
+        with_work = {role for role in held if work.carries_work(conn, role)}
+        kept, jobs = _kept_lines(conn, chat), _own_open(conn, chat.member_id)
     print(f'revoked {_clean(chat.label)} ({_clean(chat.member_id)})')
     for role in held:
-        print(STILL_HOLDS.format(role=_clean(role)))
+        print(f'still holds {role}: {WAY_OUT}' if role == roles.COORDINATOR
+              else (STILL_HAS_WORK if role in with_work else STILL_HOLDS).format(role=_clean(role)))
+    for line in [*kept, *([OWN_LEFT.format(jobs=jobs)] if jobs else [])]:
+        print(line)
     return 0
 
 
 def run_leave(root: Path, env: Mapping[str, str], now: datetime) -> int:
-    """A Codex chat ends its own live row (pending or member)."""
+    """A Codex chat ends its own live row (pending or member), never while it has a role's work or the coordinator's
+    seat."""
     project = _project(root, env)
     if project is None:
-        return _say(NO_STORE)
+        return _say(no_store(root, env))
     walk = user_view.process_walk()
     with _writing(project) as conn:
         try:
@@ -471,34 +577,48 @@ def run_leave(root: Path, env: Mapping[str, str], now: datetime) -> int:
             return _say(str(refusal))
         if chat is None:
             return _say(NOT_MEMBER)
+        holds = msg_store.roles_held_by(conn, chat.member_id)  # by the member linked to it too
+        if roles.COORDINATOR in holds:
+            return _say(HOLDS_SEAT)
+        if with_work := [role for role in holds if work.carries_work(conn, role)]:
+            return _say(RELEASE_FIRST.format(role=with_work[0]))  # gone, it could prove itself to no role verb
+        if jobs := _own_open(conn, chat.member_id):
+            return _say(CLOSE_FIRST.format(jobs=jobs))
         held = _ended(conn, chat, 'left', _stamp(now), chat.member_id)
+        kept = _kept_lines(conn, chat)
     print(f'left: {_clean(chat.label)} ({_clean(chat.member_id)}) is no longer a member here')
     for role in held:
         print(STILL_HOLDS.format(role=_clean(role)))
+    for line in kept:
+        print(line)
     return 0
 
 
 # -- members ------------------------------------------------------------------------------------------------------------
 
-def run_members(root: Path, env: Mapping[str, str], now: datetime, as_json: bool) -> int:
+def run_members(root: Path, env: Mapping[str, str], now: datetime, as_json: bool, *,
+                given: ChatHash | None = None) -> int:
     """Anyone: the Claude sessions registered here and the live Codex chats. Claude names to any reader but a proven
     Claude session or the user's own terminal pass _shown_outside (R32). No code, thread id or hash is printed."""
-    project = _project(root, env)
+    project = _project(root, env, given)
     if project is None:
-        return _say(NO_STORE)
-    walk = user_view.process_walk()
+        return _say(no_store(root, env, given))
+    walk = user_view.process_walk() if given is None else None
     with _reading(project) as conn:
         if conn is None:
-            return _say(NO_STORE)
-        caller = identity.resolve(env, project, walk, conn)
+            return _say(no_store(root, env, given))
+        caller = identity.resolve(env, project, walk, conn) if given is None else None
         with classified(conn.path):
             found = conn.execute('SELECT id, name, conversation_id FROM sessions WHERE has_file = 1 ORDER BY id')
             sessions = [(int(row[0]), str(row[1] or ''), str(row[2])) for row in found]
         chats = [(chat, msg_store.last_use(conn, chat.member_id), msg_store.last_proof(conn, chat.member_id))
                  for chat in msg_store.live_members(conn)]
         trust, trust_line = msg_trust.since(conn), msg_trust.line(conn)
-    inside = _claude_row(caller) is not None or user_view.is_user_view(env.get(identity.SESSION_ENV), walk, env)
-    claude = [{'id': str(row), 'name': _clean((name if inside else _shown_outside(project, name, sid)) or str(row))}
+    inside = caller is not None and (
+        _claude_row(caller) is not None or user_view.is_user_view(env.get(identity.SESSION_ENV), walk, env))
+    also = given.folder if given is not None else None
+    claude = [{'id': str(row),
+               'name': _clean((name if inside else _shown_outside(project, name, sid, also)) or str(row))}
               for row, name, sid in sessions]
     stamp = _stamp(now)
     codex = [{'id': _clean(chat.member_id), 'label': _clean(chat.label),  # F-M3: the store is same-user writable
@@ -510,13 +630,14 @@ def run_members(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         return 0
     shown = {'member': 'member since {admitted}, last use {last}', 'pending': 'pending until {until}',
              EXPIRED: 'code expired at {until}'}
+    ways = {msg_trust.BY_TRUST: ' (joined by trust)', msg_trust.BY_PRESS: " (let in by the user's press in VS Code)"}
     proofs = {ENV_ONLY: ' (proven by its thread id only: ruling d410)'}
     lines = ['Claude sessions:', *([f"  {entry['name']} ({entry['id']})" for entry in claude] or ['  none']),
              'Codex chats:']
     lines += [f"  {entry['label']} ({entry['id']}): " + shown.get(str(entry['state']), '{state}').format(
         admitted=entry['admitted'], last=entry['last_use'] or 'never', until=entry['until'], state=entry['state'])
-        + proofs.get(str(entry['proof']), '') + (' (joined by trust)' if entry['by_trust'] else '')
-        for entry in codex] or ['  none']
+        + proofs.get(str(entry['proof']), '') + ways.get(chat.admitted_by or '', '')
+        for entry, (chat, _, _) in zip(codex, chats)] or ['  none']
     lines.append(trust_line)
     print('\n'.join(lines))
     return 0

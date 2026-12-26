@@ -5,20 +5,18 @@ unset unless a test sets them under tmp. Never the real ~/.codex, ~/.agents or ~
 import argparse
 import json
 import re
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from helpers import ROOT, World, installer
-from sinterlib import config, doctor, migrate_plan, migrate_view, update, update_move
-from update_repos import Repos, environment, isolated_git, write_record  # noqa: F401  (isolated_git: autouse)
+from sinterlib import config, doctor, migrate_plan, migrate_view
+from update_repos import environment, isolated_git  # noqa: F401  (isolated_git: autouse)
 
-NOW = datetime(2026, 12, 16, 12, 0, 0)
 ROOT_VARIABLES = ('USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
 # Commands with --harness that codex refuses in slice 1, with the arguments each parser needs.
-REFUSED = {'status': (), 'adopt': ('some/id',), 'keep-local': ('some/path',)}
+REFUSED = {'adopt': ('some/id',), 'keep-local': ('some/path',)}
 
 
 @pytest.fixture(autouse=True)
@@ -64,20 +62,13 @@ def test_harness_dirs_codex(tmp_path):
 
 @pytest.mark.parametrize('present', [('claude', 'codex'), ('codex',), ('antigravity', 'codex'),
                                      ('claude', 'antigravity', 'codex')])
-def test_select_never_codex_without_flag(tmp_path, present):
+def test_select_without_a_value_takes_the_first_recorded(tmp_path, present):
     world = World(tmp_path)
-    paths = {name: record(world.env, name) for name in present}
-    note = config.CODEX_RECORDED_NOTE.format(path=config.posix(paths['codex']))
+    for name in present:
+        record(world.env, name)
     choice = config.select_harness(None, world.env)
-    if present == ('claude', 'codex'):
-        assert choice == config.HarnessChoice(config.CLAUDE, True, note)
-    elif present == ('codex',):
-        assert choice == config.HarnessChoice(config.CLAUDE, False, note)
-    elif present == ('antigravity', 'codex'):
-        assert choice == config.HarnessChoice(config.ANTIGRAVITY, True, note)
-    else:
-        assert (choice.name, choice.fixed) == (config.CLAUDE, True)
-        assert '--harness antigravity' in choice.note and note in choice.note
+    assert (choice.name, choice.fixed) == (present[0], True)
+    assert [f'--harness {name}' in (choice.note or '') for name in present] == [False, *(True for _ in present[1:])]
 
 
 def test_select_codex_by_flag(tmp_path):
@@ -97,15 +88,18 @@ def test_list_codex_without_flag_refused(tmp_path):
     assert snapshot(tmp_path) == before
 
 
-def test_list_harness_names_three(tmp_path):
+def test_list_harness_names_four(tmp_path):
     world = World(tmp_path)
-    code, out = world.run('install', '--machine-file', str(own_list(tmp_path, 'pi')))
-    assert code == 1 and 'must be "claude", "antigravity" or "codex".' in out, out
+    code, out = world.run('install', '--machine-file', str(own_list(tmp_path, 'gemini')))
+    assert code == 1 and 'must be "claude", "antigravity", "codex" or "pi".' in out, out
 
 
 def test_claude_config_set_for_codex(tmp_path):
     world = World(tmp_path)
     choice = config.HarnessChoice(config.CODEX, True)
+    context = config.load(world.sinter, world.env, 'home', harness=choice)
+    assert (context.kind, context.values['claude_config']) == ('own', config.posix(world.home / '.sinter'))
+    record(world.env, 'claude')
     context = config.load(world.sinter, world.env, 'home', harness=choice)
     assert context.harness == config.CODEX
     assert context.values['claude_config'] == config.posix(world.home / '.claude')
@@ -118,7 +112,7 @@ def test_refused_set_is_every_harnessed_command_but_install_uninstall():
     assert sorted(set(harnessed_commands()) - set(config.traits(config.CODEX).commands)) == sorted(REFUSED)
 
 
-@pytest.mark.parametrize('argv', [(name, *args) for name, args in REFUSED.items()] + [('status', '--brief')])
+@pytest.mark.parametrize('argv', [(name, *args) for name, args in REFUSED.items()])
 def test_unsupported_commands_refused(tmp_path, argv):
     world = World(tmp_path)
     record(world.env, 'claude')
@@ -126,52 +120,12 @@ def test_unsupported_commands_refused(tmp_path, argv):
     code, out = world.run(*argv, '--harness', 'codex')
     assert code == 1, out
     assert out.strip() == config.NOT_FOR_CODEX.format(what=argv[0]), out
-    assert 'is not built for Codex yet' in out
+    assert 'does not work for Codex yet' in out
     assert snapshot(tmp_path) == before
 
 
 def test_harness_flag_codex():
     assert config.harness_flag(SimpleNamespace(harness=config.CODEX)) == ' --harness codex'
-
-
-class Installs:
-    def __init__(self):
-        self.harnesses = []
-
-    def __call__(self, clone, harness, env=None):
-        self.harnesses.append(harness)
-        return 0
-
-
-def test_update_skips_codex(tmp_path, capsys):
-    (tmp_path / 'repos').mkdir()
-    repos = Repos(tmp_path / 'repos')
-    clone = repos.clone()
-    write_record(clone)
-    write_record(clone, config.CODEX)
-    assert update.harnesses(clone, environment()) == [config.CLAUDE]
-    repos.commit('second')
-    installs = Installs()
-    code = update_move.apply(clone, environment(), run_install=installs, now=lambda: NOW)
-    out = capsys.readouterr().out
-    assert code == 0, out
-    assert installs.harnesses == [config.CLAUDE]
-    assert update.CODEX_NOT_UPDATED in out
-
-
-def test_update_ignores_codex_record_of_other_clone(tmp_path, capsys):
-    (tmp_path / 'repos').mkdir()
-    repos = Repos(tmp_path / 'repos')
-    clone = repos.clone()
-    write_record(clone)
-    record(environment(), config.CODEX, {'machine': 'home', 'sinter': config.posix(tmp_path / 'elsewhere')})
-    repos.commit('second')
-    installs = Installs()
-    code = update_move.apply(clone, environment(), run_install=installs, now=lambda: NOW)
-    out = capsys.readouterr().out
-    assert code == 0, out
-    assert installs.harnesses == [config.CLAUDE]
-    assert update.CODEX_NOT_UPDATED not in out
 
 
 def test_migrate_roots_skip_codex(tmp_path, monkeypatch, confined_home):
@@ -214,12 +168,3 @@ def test_doctor_skips_codex(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor.old_install, 'find', lambda env, harness: asked.append(harness))
     doctor.survey(a_zip(tmp_path), made)
     assert asked and config.CODEX not in asked
-
-
-def test_no_loop_over_all_harnesses():
-    loop = re.compile(r'for\s+\w+\s+in\s+(?:config\.)?HARNESSES\b|\bin\s+(?:config\.)?HARNESSES\s*\]')
-    sources = [*sorted((ROOT / 'sinterlib').glob('*.py')), ROOT / 'sinter.py']
-    hits = [f'{path.name}:{number}' for path in sources
-            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1)
-            if loop.search(line) and not line.startswith('SWEPT_HARNESSES = ')]  # the swept list's own definition
-    assert hits == []

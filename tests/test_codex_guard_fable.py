@@ -3,6 +3,7 @@ guard's G8; cases from mods/guard/tests/rules.test.ts). Deny tables hold (POSIX 
 tests/test_codex_guard.py; HOME, USERPROFILE = tmp."""
 import importlib
 import sys
+import time
 
 import pytest
 
@@ -87,7 +88,8 @@ def test_claude_spellings_allowed(command, windows):
     assert_allowed(command, windows)
 
 
-@pytest.mark.parametrize('model,expected', FABLE_ROWS)
+@pytest.mark.parametrize('model,expected', [
+    *FABLE_ROWS, ('fable[[1m]', True), ('fable[]', True), ('fable[1][2]', False), ('fable]', False), (']', False)])
 def test_is_fable_matches_sessions_fable(model, expected):
     """The hook side keeps its own copy (it cannot import sessions_fable); both give every row the same answer."""
     folder = str(ROOT / 'skills' / 'sessions' / 'skill')  # last on sys.path, as tests/conftest.py puts it
@@ -96,3 +98,12 @@ def test_is_fable_matches_sessions_fable(model, expected):
     sessions_fable = importlib.import_module('sessions_fable')
     assert fable.is_fable(model) is expected
     assert sessions_fable.is_fable(model) is expected
+
+
+def test_a_long_run_of_brackets_is_read_in_time():
+    """Fault: the rest read once per `[`, 15 s and more: past the hook's time the line runs unchecked."""
+    start = time.perf_counter()
+    for model in ('claude-opus-4' + '[' * 100000 + 'x', '[' * 100000):
+        assert not fable.is_fable(model)
+        assert not sys.modules['guard_codex_never'].spells(model, 'auth.json')
+    assert time.perf_counter() - start < 5

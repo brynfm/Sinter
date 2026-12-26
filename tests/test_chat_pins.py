@@ -27,8 +27,8 @@ def test_an_edited_pinned_source_refuses_with_a_pin_mismatch():
 
     def edited(prefixes):
         files = read(prefixes)
-        if 'rules/testing.md' in files:
-            files['rules/testing.md'] += b'\nedited\n'
+        if 'rules/values.md' in files:
+            files['rules/values.md'] += b'\nedited\n'
         return files
 
     with pytest.raises(chat_pack.Refusal, match='Pin mismatch'):

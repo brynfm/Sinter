@@ -30,10 +30,12 @@ class SeenStamp {
 
 
                                                         // j404: the session the active opened terminal runs
+                                 // other work on this timer, focused or not (olderWindow.ts)
 
 
   constructor(locate                     , latest                            , pending                         ,
-    terminalSession                              ) {
+    terminalSession                              , eachMinute            ) {
+    this.eachMinute = eachMinute
     this.pending = pending
     this.terminalSession = terminalSession
     this.locate = locate
@@ -44,7 +46,10 @@ class SeenStamp {
   start()       {
     this.stop()
     this.write(vscode.window.state)
-    this.timer = setInterval(() => this.write(vscode.window.state), SEEN_STAMP_MS)
+    this.timer = setInterval(() => {
+      this.write(vscode.window.state)
+      this.eachMinute()
+    }, SEEN_STAMP_MS)
   }
 
   write(state                )       {

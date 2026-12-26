@@ -72,7 +72,8 @@ def test_adopt_takes_the_closed_sessions_role_and_deletes_its_file(tmp_path, cap
     assert capsys.readouterr().out.startswith(  # then the rebuild steps (test_transcript_gone.py)
         'Adopted weapons (9c1f4e2a): its note; its status line; 1 open request, before your own; its wait on ships; '
         "1 command for the user, now a5; 1 start today.\n"
-        'Ask the user to rename this conversation "weapons" (/rename).\n')
+        'Name this chat "weapons": the renameSession tool when your list has it (isAskedFor true only if the user said yes '
+        'to that name here), else ask the user to type /rename.\n')
 
 
 def test_the_callers_own_note_status_and_wait_are_kept_and_its_note_said(tmp_path, capsys):
@@ -84,6 +85,15 @@ def test_the_callers_own_note_status_and_wait_are_kept_and_its_note_said(tmp_pat
     out = capsys.readouterr().out
     assert 'kept your note (its note: Weapons: guns, attachments.)' in out
     assert 'its status line' not in out and 'its wait' not in out
+
+
+def test_an_adopted_ask_keeps_who_filed_it(tmp_path):
+    """The fault: `origin` lost, a question the coordinator put on that card itself reads as unknown or the chat's own,
+    or the chat's own can no longer be decided."""
+    asks = [{**ASK, 'id': 1, 'origin': 'own'}, {**ASK, 'id': 2, 'run': '', 'why': 'Red?', 'origin': 'coordinator'}]
+    setting(tmp_path, theirs={'asks': asks, 'askLast': 2})
+    assert adopt(tmp_path) == 0
+    assert [item.origin for item in sessions.load_session_files(project(tmp_path))[SID_A].asks] == ['own', 'coordinator']
 
 
 def test_adopting_keeps_the_days_started_count_and_the_callers_clearance(tmp_path):

@@ -5,20 +5,20 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_background import is_working
-from sessions_base import CLOSE_IDLE_MINUTES, process_state, _parse_stamp, _stamp, State
+from sessions_base import CLOSE_IDLE_MINUTES, process_state, _stamp, State
 from sessions_files import load_session_files, _reading, SessionFile
 from sessions_directory import build_directory, Directory, _session_caller
+from sessions_jobs import _reached_finish
 from sessions_setup import _git
 from sessions_workload import _ids_of as conversation_ids
 
 
-FINISHED_STAGES = ('review', 'gates')  # j161 4c: a `(jN)` commit after the job reached one says its work is done
 STALE_GIT_SECONDS = 5  # review I4: the board's git lookup gives up so; a hung git leaves that job unnamed
 STALE_GIT_CANDIDATES = 20  # commits whose message has a line ending `(jN)`: the newest whose subject does wins
 JOB_SUBJECT = re.compile(r'\(j([0-9]+)\)[ \t]*$')
@@ -31,19 +31,6 @@ class Stale:
     name: str
     idle_minutes: int
     commit_at: datetime | None
-
-
-def _reached_finish(history: Sequence, stage: str) -> datetime | None:
-    """When the job last reached review or gates and stayed there (the first of its trailing rows in those stages);
-    None while its stage is neither: a job sent back to build is not finished."""
-    if stage not in FINISHED_STAGES:
-        return None
-    reached = None
-    for row in reversed(history):
-        if row['stage'] not in FINISHED_STAGES:
-            break
-        reached = _parse_stamp(row['at'])
-    return reached
 
 
 def _last_job_commit(repo: Path, number: int, since: datetime | None = None) -> datetime | None:

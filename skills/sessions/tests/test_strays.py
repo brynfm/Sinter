@@ -237,8 +237,8 @@ def test_strays_says_the_machine_is_full_of_handles(capsys):
 LOW = {'cpu': 10.0, 'memory': 40.0, 'gpu': 3.0}
 
 
-def busy(tmp_path, strays, as_json=False):
-    return sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, as_json, processes=lambda: [], load=lambda: dict(LOW),
+def busy(tmp_path, strays):
+    return sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, False, processes=lambda: [], load=lambda: dict(LOW),
                              machine=lambda: (strays, None), processes_top=dict, headroom=lambda: (None, None))
 
 
@@ -254,19 +254,11 @@ def test_busy_says_the_machine_is_full_of_handles_and_stays_free(tmp_path, capsy
                              machine=lambda: ([], 9_000_000), processes_top=dict)
     assert code == 0
     assert 'across the machine' in capsys.readouterr().out
-    sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, True, processes=lambda: [], load=lambda: dict(LOW),
-                      machine=lambda: ([], 9_000_000), processes_top=dict, headroom=lambda: (None, None))
-    assert json.loads(capsys.readouterr().out)['handles'] == 9_000_000
 
 
 def test_busy_with_no_stray_says_nothing_more(tmp_path, capsys):
     assert busy(tmp_path, []) == 0
     assert capsys.readouterr().out == 'Free: CPU 10%, memory 40%, GPU 3%.\n'
-
-
-def test_busy_json_holds_them(tmp_path, capsys):
-    assert busy(tmp_path, strays_from(table()), as_json=True) == 0
-    assert json.loads(capsys.readouterr().out)['strays'][0]['pid'] == 20
 
 
 # ---- this machine: a real tool-call-shaped process whose parent is gone

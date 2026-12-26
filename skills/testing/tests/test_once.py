@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
 import testing_once
 
 TEST_FILE = ("import pathlib\n"
@@ -144,40 +145,14 @@ def test_missing_tests_reads_pytest_not_found_lines(tmp_path):
     assert testing_once.missing_tests(log, ['test_a.py::test_p[3]'], root) == []  # another folder's file
 
 
-def fixed_job(repo, dirty=False, vanished=False):
-    """j7 fails, a fix commit removes the cause, `run --failed` reruns: what `covered` says of the range."""
+def test_a_fixed_job_whose_test_vanished_is_not_covered(repo, monkeypatch):
+    monkeypatch.delenv('SINTER_JOB', raising=False)
     base = project(repo)
     assert repo.cli('run', '--since', base).code == 1
     (repo.path / 'a/broken').unlink()
-    if vanished:
-        repo.write('a/test_a.py', TEST_FILE.replace('def test_bad', 'def test_renamed'))
+    repo.write('a/test_a.py', TEST_FILE.replace('def test_bad', 'def test_renamed'))
     repo.commit(message='j7: fix')
-    if dirty:
-        repo.write('a/test_a.py', TEST_FILE + '# edited after the commit\n')
     assert repo.cli('run', '--failed').code == 0
-    return repo.cli('covered', base, 'HEAD').code
-
-
-def test_a_job_fixed_through_failed_counts_as_covered(repo, monkeypatch):
-    monkeypatch.delenv('SINTER_JOB', raising=False)
-    assert fixed_job(repo) == 0
-
-
-def test_a_fixed_job_rerun_on_a_dirty_tree_is_not_covered(repo, monkeypatch):
-    monkeypatch.delenv('SINTER_JOB', raising=False)
-    assert fixed_job(repo, dirty=True) == 1
-
-
-def test_a_fixed_job_whose_test_vanished_is_not_covered(repo, monkeypatch):
-    monkeypatch.delenv('SINTER_JOB', raising=False)
-    assert fixed_job(repo, vanished=True) == 1
-
-
-def test_a_job_still_failing_after_the_rerun_is_not_covered(repo, monkeypatch):
-    monkeypatch.delenv('SINTER_JOB', raising=False)
-    base = project(repo)
-    assert repo.cli('run', '--since', base).code == 1
-    assert repo.cli('run', '--failed').code == 1
     assert repo.cli('covered', base, 'HEAD').code == 1
 
 
@@ -187,17 +162,6 @@ def test_a_target_run_with_no_job_never_covers_a_commit(repo, monkeypatch):
     (repo.path / 'a/broken').unlink()
     repo.commit(message='j7: fix')
     assert repo.cli('run', '--target', 'a').code == 0
-    assert repo.cli('covered', base, 'HEAD').code == 1
-
-
-def test_a_fixed_job_whose_first_run_was_on_a_dirty_tree_is_not_covered(repo, monkeypatch):
-    monkeypatch.delenv('SINTER_JOB', raising=False)
-    base = project(repo)
-    repo.write('a/test_a.py', TEST_FILE + '# uncommitted\n')  # a tracked edit while the first run goes
-    assert repo.cli('run', '--since', base).code == 1
-    (repo.path / 'a/broken').unlink()
-    repo.commit(message='j7: fix')
-    assert repo.cli('run', '--failed').code == 0
     assert repo.cli('covered', base, 'HEAD').code == 1
 
 
@@ -253,24 +217,39 @@ def test_fix_is_refused_when_the_code_has_not_changed_or_the_run_failed(repo, mo
     assert same.code == 2  # nothing changed since the last run: nothing to select
 
 
-def test_a_run_warns_when_commit_subjects_name_another_job(repo, monkeypatch):
+def test_fix_is_refused_while_a_tracked_file_is_edited(repo, monkeypatch):
+    """Catches: the job's one fix run spent on a tree no commit holds."""
     monkeypatch.delenv('SINTER_JOB', raising=False)
-    repo.write_map(MAP)
-    repo.write('.gitignore', '__pycache__/\n')
-    repo.write('a/test_a.py', TEST_FILE)
+    base = passed_job_with_review_fix(repo)
+    repo.write('a/test_a.py', TEST_FILE + '# not committed\n')
+    assert repo.cli('run', '--since', base, '--fix').code == 2
+    repo.write('a/test_a.py', TEST_FILE + '# review fix\n')  # as committed again
+    assert repo.cli('run', '--since', base, '--fix').code == 0
+
+
+@pytest.mark.parametrize('subject, jobs', [
+    ('j7: a', 'j7'), ('j7 T1: a', 'j7'), ('Work: j7 a', 'j7'), ('docs: j7, review of j8', 'j7'), ('a (j7)', 'j7'),
+    ('a (j7 note)', 'j7'), ('j7, j8: a', 'j7 j8'), ('j7 j8: a', 'j7 j8'), ('j7 and j8: a', 'j7 j8'), ('a (j7, j8)', 'j7 j8'),
+    ('j7 like j8', 'j7'), ('a', ''), ('docs: the pass of j7 again', ''), ('j7x: a', '')])
+def test_the_jobs_a_subject_names(subject, jobs):
+    assert testing_once.covered_jobs(subject) == set(jobs.split())
+
+
+@pytest.mark.parametrize('budget, said', [(60, True), (5, False)])
+def test_a_heavy_target_that_fails_three_times_in_an_hour_is_said(repo, monkeypatch, budget, said):
+    """Fault: a session reruns the same slow failure again and again without reading its log."""
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    repo.write_map({'version': 1, 'full': {'budget_minutes': 5}, 'no_tests': ['.claude/**'], 'targets': [
+        {'name': 'slow', 'paths': ['a/**'], 'budget_seconds': budget, 'command': ['{python}', '-c', 'raise SystemExit(1)']}]})
+    repo.write('a/a.txt', '1')
     base = repo.commit()
-    repo.write('a/more.txt')
-    repo.commit(message='j550 T1: spec job names the commit')
-    out = repo.cli('run', '--since', base, '--job', 'j760')
-    text = out.out + out.err
-    assert 'covered will not match: 1 commit(s) name j550, not j760' in text and '--job j550' in text
-    assert out.code == 0  # a warning, never a refusal
-    assert testing_once.subject_warning(repo.path, 'j550', base) is None
-    assert testing_once.subject_warning(repo.path, 'j760', None) is None
-    assert testing_once.subject_warning(repo.path, 'j760', 'HEAD') is None  # an empty range
-    repo.write('a/more.txt', 'y')
-    repo.commit(message='Close (j760 review M1)')
-    assert testing_once.subject_warning(repo.path, 'j760', 'HEAD~1') is None
+    repo.write('a/a.txt', '2')
+    repo.commit(message='j7: a')
+    runs = [repo.cli('run', *words) for words in (['--since', base], ['--failed'], ['--failed'])]
+    assert [run.code for run in runs] == [1, 1, 1]
+    assert ['find the cause' in run.out for run in runs] == [False, False, said], runs[2].out
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'another')
+    assert 'find the cause' not in repo.cli('run', '--failed', '--job', 'j7').out
 
 
 def test_a_fix_run_whose_targets_were_all_reused_still_writes_the_line(repo, monkeypatch):

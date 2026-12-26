@@ -4,7 +4,7 @@ mods/guard/hooks/names.ts ports it, mods/guard/tests/windows_names.ts holds the 
 NTFS. Every reading is one more beside the path as written, never instead of it: it only adds refusals. Loaded by path
 before the files that use it. Imports nothing of the guard's; stdlib only, Python 3.10+. Linear in the path.
 The names are off (each path only as written) but inside then_names(), after the verdict on the line as written and with
-a time limit: so no reading here can cost a refusal or the hook's time. Blind to `cd C:x`,
+a time limit, a refusal once it is up: so no reading here can cost a refusal or the hook's time. Blind to `cd C:x`,
 curl's `{a,b}`, a path a program's own text puts together."""
 import re
 import time
@@ -12,11 +12,12 @@ import unicodedata
 from urllib.parse import unquote
 
 # What a program strips before the path: `-Path:x`, `-T//host/x`, `/G:x`, `if=x`, `file:`, PowerShell's provider,
-# curl's `@x`, `any name=@ x`, `any name@x`, cmd's `copy a+x` (these three open no wildcard: `s/ +.*//` is a pattern)
+# curl's `@x`, `any name=@ x`, `any name@x`, cmd's `copy a+x` (these three open no wildcard: `s/ +.*//` is a pattern).
+# `(?![ \t])`: a run of blanks is given back at once, never blank by blank
 _LEAD = re.compile(r'[-\u2013-\u2015]+\w[\w-]*?(?:[:=]|(?=[@.~$%/\\]))|/\w+:|file:|(?:[\w.]+[/\\])?filesystem::'
-                   r'|(?:[^=]*?=[@<][ \t]*|[^@=]*@[ \t]*|[^+]*\+)(?=[^*?\[{]*\Z)|[\w.-]*=', re.I | re.A)
+                   r'|(?:[^=]*?=[@<][ \t]*(?![ \t])|[^@=]*@[ \t]*(?![ \t])|[^+]*\+)(?=[^*?\[{]*\Z)|[\w.-]*=', re.I | re.A)
 _FLAGS = re.compile(r'[-\u2013-\u2015](\w{1,3})(?=.)', re.A | re.S)  # one-letter flags, the value joined: `-sTname`
-_PATH_MOST = 40000  # Windows opens none over 32,767: read as written alone
+_PATH_MOST = 131072  # Linux hands a program no longer word, Windows none over 32,767
 _STARTS_MOST = 16  # `-Fx=@file:` gives half as many
 _URL_END = re.compile('[?#].*', re.S)  # of a `file:` address
 _HERE = re.compile(r'(?:\$\{?(?:env:)?PWD\}?|%CD%|~\+)(?=[/\\])', re.I)  # the folder the command runs in
@@ -24,8 +25,11 @@ _HERE = re.compile(r'(?:\$\{?(?:env:)?PWD\}?|%CD%|~\+)(?=[/\\])', re.I)  # the f
 _HERE_ASKED = re.compile(r'(?:\$\(\s*(?:pwd(?:\s+-[a-z])?|gl|\(?get-location\)?(?:\.path)?'
                          r'|\$pwd(?:\.path)?)\s*\)|`pwd`|%cd:~[-\d,]*%)'
                          r'(?=["\']?[/\\])', re.I)
-_ASKS_MOST = 64  # a parse's time grows with their square, and a changed line may bring in ones that quotes hid
+_ASKS_MOST = 256  # a parse's time grows with their square, and a changed line may bring in ones that quotes hid
 _VERB_JOINED = re.compile(r'(?<![\w./\\-])(?:type|copy|move|ren|rename|del|erase|cd|chdir|pushd)(?="|\.\.?[/\\])', re.I)
+# Past _ASKS_MOST: a name in the quotes (JSON's `"type": "x"` has none)
+_VERB_PATH = re.compile(r'(?<![\w./\\-])(?:type|copy|move|ren|rename|del|erase|cd|chdir|pushd)'
+                        r'(?="[\w.~$%*/\\-][^"\n]*"|\.\.?[/\\])', re.I | re.A)
 _QUOTES = re.compile('[\'"]')  # inside a word: curl's `x=@"name"`
 _OTHER_ROOT = re.compile(r'[/\\]{2}|[/\\]\?\?[/\\]|[/\\]proc[/\\]', re.I | re.A)  # a share, a device, Git Bash's /proc
 _DISK = re.compile(r'([a-z])(?::[. ]*|\$.*)', re.I | re.A | re.S)  # there: `C:`, the administrative share `C$`
@@ -52,29 +56,43 @@ _ANSI = str.maketrans({char: plain for plain, chars in {
 }.items() for char in chars})
 
 
+# The answer when a check ran out of time (guard.py's judge() too): what was not read may name a login file
+TIME_TEXT = ('guard: the time for checking this line ran out before the check was done, so it did not run. Split it into '
+             'shorter commands; write a long file with the file tool. A short line refused this way: the computer is '
+             'busy, try again.')
+SIZE_TEXT = (f'guard: this line holds more than the guard reads (a word over {_PATH_MOST} characters, or over '
+             f'{_ASKS_MOST} command substitutions and a path beside $(pwd) or a joined command), so it did not run. '
+             'Split it into shorter commands; write a long text with the file tool.')
+
+
 class NamesSpent(Exception):
     """opened() called past then_names' time."""
 
 
-_on, _until = False, 0.0
+_on, _until, _spent = False, 0.0, False  # _spent: opened() raised, whoever caught it
+_unread = False  # a part was past _PATH_MOST or _ASKS_MOST
 
 
 def then_names(seconds, written, named):
-    """written(), the verdict with the names off; none -> named() with them on, for seconds: None once they are up, or
-    on a bug in a reading. A written() that took longer itself is the verdict (named() parses the line again). The one
-    way to turn the names on: off is the state everywhere else."""
-    global _on, _until
+    """written(), the verdict with the names off; none -> named() with them on, for seconds: TIME_TEXT once they are up,
+    SIZE_TEXT where a part was not read, None on a bug in a reading. A written() that took longer itself: TIME_TEXT at
+    once (named() parses the line again).
+    The one way to turn the names on: off is the state everywhere else."""
+    global _on, _until, _spent, _unread
     start = time.monotonic()
     text = written()
-    if text or time.monotonic() - start > seconds:
+    if text:
         return text
-    _on, _until = True, time.monotonic() + seconds
+    if time.monotonic() - start > seconds:
+        return TIME_TEXT
+    _on, _until, _spent, _unread = True, time.monotonic() + seconds, False, False
     try:
-        return named()
+        text = named()
     except Exception:  # noqa: BLE001 -- the verdict on the line as written stands
-        return None
+        text = None
     finally:
         _on = False
+    return text or (TIME_TEXT if _spent else SIZE_TEXT if _unread else None)
 
 
 def names_on():
@@ -83,8 +101,12 @@ def names_on():
 
 def line_named(command):
     """command with the folder it runs in as `.` where it asks for it (`$(pwd)/x`), and cmd's verbs cut from a path
-    joined to them (`type..\\x`). Names off, or a line of many substitutions: command."""
-    if not _on or command.count('$(') + command.count('`') > _ASKS_MOST:
+    joined to them (`type..\\x`). Names off or past _ASKS_MOST: command."""
+    global _unread
+    if not _on:
+        return command
+    if command.count('$(') + command.count('`') > _ASKS_MOST:
+        _unread = _unread or bool(_HERE_ASKED.search(command) or _VERB_PATH.search(command))
         return command
     return _VERB_JOINED.sub(r'\g<0> ', _HERE_ASKED.sub('.', command))
 
@@ -144,10 +166,15 @@ def _windows_names(path):
 
 def opened(path):
     """Every reading of path, itself first: what a program strips before it dropped, its ANSI spelling, each as Windows
-    opens it. A relative reading is relative to the folder the command runs in. Names off: path alone."""
-    if not _on or len(path) > _PATH_MOST:
+    opens it. A relative reading is relative to the folder the command runs in. Names off or past _PATH_MOST: path alone."""
+    global _spent, _unread
+    if not _on:
+        return [path]
+    if len(path) > _PATH_MOST:
+        _unread = True
         return [path]
     if time.monotonic() > _until:
+        _spent = True
         raise NamesSpent()
     starts = list(dict.fromkeys((path, _QUOTES.sub('', path))))
     for start in starts:

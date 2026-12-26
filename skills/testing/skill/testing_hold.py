@@ -1,6 +1,6 @@
 """`testing.py hold -- COMMAND ...`: any heavy job (an engine build, an editor test, a render) takes the machine's test
-turn for as long as COMMAND runs, from any worktree, harness or project: the same first-come queue and slot locks the test
-runs use (testing_turn), so a heavy job and a test run of the normal slots never overlap (the short lane's quick runs may)
+turn for as long as COMMAND runs, from any worktree, harness or project: the same queue and slot locks the test
+runs use (testing_turn), so a heavy job and a test run of the normal slots never overlap (a short run in a small lane may)
 and two heavy jobs never overlap. No daemon, no new lock, no test run. COMMAND's exit code is the command's; 75 = the turn
 stayed held for --wait-seconds (nothing ran; the place is kept RESERVE_S: run the same line again to adopt it; a command
 that exits 75 or 2 itself reads the same: the `hold:` line on stderr tells); 2 = no command or it cannot start. The
@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Sequence
 
 import testing_turn
+from testing_argv import find_program
 from testing_slots import ALL, Need, workers_per_slot
 from testing_turn import Turn
+from testing_waits import record_hold
 
 PAUSED_EXIT = 75
 INTERRUPT_WAIT_SECONDS = 30     # after Ctrl-C: the command's own cancel, before it is killed
@@ -152,7 +154,7 @@ def _job_that_dies_with_us(process: subprocess.Popen, mask: int = 0, say=print) 
 
 def _resolved(argv: list[str]) -> list[str]:
     """Windows runs only an .exe by name: a .bat or .cmd (npm, RunUAT) is found on PATH here."""
-    found = shutil.which(argv[0]) if _system() == 'win32' else None
+    found = find_program(argv[0]) if _system() == 'win32' else None
     return [found, *argv[1:]] if found else argv
 
 
@@ -167,13 +169,13 @@ def _start(argv: list[str], env: dict[str, str], say, mask: int) -> subprocess.P
     return subprocess.Popen(_resolved(argv), env=env)
 
 
-def _run(argv: list[str], env: dict[str, str], say, mask: int = 0) -> int:
-    """`mask`: the logical processors COMMAND may use; 0 = no cap."""
+def _run(argv: list[str], env: dict[str, str], say, mask: int = 0) -> int | None:
+    """COMMAND's exit code; None: it cannot start. `mask`: the logical processors it may use; 0 = no cap."""
     try:
         process = _start(argv, env, say, mask)
     except OSError as err:
         say(f'hold: cannot start {argv[0]}: {err}')
-        return 2
+        return None
     job = _job_that_dies_with_us(process, mask, say)  # kept open until this function ends
     try:
         return process.wait()
@@ -209,7 +211,12 @@ def hold(argv: list[str], env: dict[str, str], key: str, project: Path | str, sl
         # Own slots only: a default hold also locks other configs' slot files past its slot count (testing_turn
         # slot_indices); none held = nested (the outer hold's cap stands) or unqueued.
         held = sorted(slot for slot, _ in turn.descriptors if slot < turn.slot_count)
-        return _run(argv, {**env, **turn.child_env()}, say, _cap(held, workers_per_slot(env), say))
+        started_ns, started = time.time_ns(), time.monotonic()
+        code = _run(argv, {**env, **turn.child_env()}, say, _cap(held, workers_per_slot(env), say))
+        if code is None:
+            return 2
+        record_hold(records, started_ns, time.monotonic() - started, held, argv[0], code)
+        return code
     finally:
         turn.release()
 
@@ -225,7 +232,8 @@ def add_parser(commands) -> None:
     parser = commands.add_parser('hold', help="run a heavy command while holding the machine's test turn (any project)")
     parser.add_argument('--slots', type=_slots, metavar='N', help='take N of the slots (default: every slot, alone)')
     parser.add_argument('--wait-seconds', type=float, metavar='S',
-                        help="wait this long for the turn, then exit 75 (default: a test run's wait)")
+                        help="wait this long for the turn, then exit 75 (default: a test run's wait); 1800 "
+                             "or more: longer while the queue moves")
     parser.add_argument('words', nargs=argparse.REMAINDER, metavar='-- COMMAND ...')
 
 

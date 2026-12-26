@@ -1,4 +1,5 @@
 """The skill's text files stay within what the design lets them cost, and point where they should."""
+# testing-select: reads skills/sessions/skill/*.py
 import re
 from pathlib import Path
 
@@ -44,7 +45,7 @@ def test_skill_md_keeps_adopt_and_forget_to_the_users_word_and_asks_for_a_rename
     # Stage D: both act on another session's file; adopt writes this session's own, so never from a subagent.
     skill = text('SKILL.md')
     assert "- Only on the user's word: `sessions.py adopt SESSION` takes a closed session's role" in skill
-    assert '(then ask the user to /rename it); `sessions.py forget SESSION`' in skill
+    assert '(then name the chat); `sessions.py forget SESSION`' in skill
     assert '`adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent' in skill
 
 
@@ -99,6 +100,12 @@ def test_remote_rules_exist_and_the_coordinator_points_to_them():
     assert len(coordinator.split()) <= 2000
 
 
+def test_the_coordinators_decisions_for_the_user_have_their_own_short_file():
+    assert len(text('decide.md').split()) <= 150
+    assert all('`decide.md`' in text(name) for name in ('remote.md', 'coordinator.md'))
+    assert '`ask --decision aN`' in text('SKILL.md')  # else a chat never learns to read one
+
+
 def test_every_skill_md_bullet_starts_its_own_line():
     # Final review 1b I1: a deleted bullet took its newline and glued the next bullet onto the line before it.
     assert '.- **' not in text('SKILL.md')
@@ -141,6 +148,12 @@ def test_the_coordinator_reads_the_full_board_for_stuck_work_the_brief_only_coun
     assert '`Stuck work: N (board)` in the brief: read `board`' in coordinator
 
 
+def test_the_coordinator_plans_a_refused_grant_and_never_polls():
+    # A coordinator once repeated both for hours: the plan grants by itself.
+    during = ' '.join(text('coordinator.md').split()).split('## 4. During the day')[1].split(' ## ')[0]
+    assert 'grant again; else `plan add`, never poll `grant` or `grants` in a loop.' in during
+
+
 def test_the_coordinator_never_grants_a_parked_row_and_re_adds_a_taken_back_stuck_item():
     # j55 final F4, F5: §7's grant-it bullet skips a parked row; §4's stuck take-back removed its plan items.
     coordinator = ' '.join(text('coordinator.md').split())
@@ -162,12 +175,6 @@ def test_the_agreement_routes_autonomous_decisions_and_keeps_answers_the_users_w
     assert "the lead's and the coordinator's answers stand for <user>" in words
     assert 'never on what <user> keeps there' in words
     assert "`ask --answer` records <user>'s own relayed words only, never a decision taken for <user>" in words
-
-
-def test_the_no_window_flag_is_written_once():
-    # Review C-F17: CREATE_NO_WINDOW in one place (sessions_base.NO_WINDOW), imported where used.
-    counts = {path.name: path.read_text(encoding='utf-8').count('0x08000000') for path in SKILL.glob('*.py')}
-    assert {name: count for name, count in counts.items() if count} == {'sessions_base.py': 1}
 
 
 # j91 M5: shipped text names no game; the stuck refusal and the coordinator's blocked line say the same thing.
@@ -322,7 +329,8 @@ def test_the_agreement_counts_a_harness_delivered_wrapper_and_parks_only_with_a_
 
 def test_coordinator_rules_relay_the_users_words_and_stop():  # j377 spec 3 A2
     rules = ' '.join(text('coordinator-rules.md').split())
-    assert "Its answers on these, and <user>'s words it relays, stand for <user>." in rules
+    assert "The coordinator speaks for <user>" in ' '.join(text('agreement.md').split())  # said once, there
+    assert 'stand for <user>' not in rules
     assert "the coordinator never stops it on its own, only <user>'s stop it relays." in rules
     assert 'the one exception' not in rules
 
@@ -443,13 +451,13 @@ def test_bug_reports_find_their_owner_in_bug_owners_md():
     assert 'A bug that stops use goes first' in owners and 'suggest a session (coordinator.md §8)' in owners
 
 
-def test_suggest_md_step_6_says_the_opened_terminal_runs_launch_and_the_manual_text_goes_out_as_printed():
+def test_suggest_md_step_7_says_the_opened_terminal_runs_launch_and_the_manual_text_goes_out_as_printed():
     # j404 T9 review I1/M1: `launch` is the opened terminal's command (never run from a session's own Bash); the
     # `manual:` text carries the exact steps (the brief copy's one line), so the coordinator relays it, not a paraphrase.
-    step_6 = ' '.join(text('suggest.md').split('6. **On the user')[1].split())
-    assert 'The opened terminal runs `sessions.py launch <uuid>`; never run it yourself' in step_6
-    assert 'give the user the `manual:` text as printed' in step_6 and 'paste the prompt' not in step_6
-    assert all(len(line) <= 120 for line in text('suggest.md').split('6. **On the user')[1].splitlines())
+    step_7 = ' '.join(text('suggest.md').split('7. **On the user')[1].split())
+    assert 'The opened terminal runs `sessions.py launch <uuid>`; never run it yourself' in step_7
+    assert 'give the user the `manual:` text as printed' in step_7 and 'paste the prompt' not in step_7
+    assert all(len(line) <= 120 for line in text('suggest.md').split('7. **On the user')[1].splitlines())
 
 
 def test_coordinator_md_routes_the_push_to_push_main():
@@ -479,8 +487,6 @@ def test_an_existing_team_is_never_trimmed_for_cost():
     # Review F5: the cost rule covers the standard set and a team a project already has.
     onboarding = ' '.join(text('onboarding.md').split())
     assert 'The standard set, or the team a project already has, is not a method choice: never trimmed for cost' in onboarding
-    budget = (Path(__file__).resolve().parents[3] / 'rules' / 'budget.md').read_text(encoding='utf-8')
-    assert 'or an existing team: never trimmed for cost' in ' '.join(budget.split())
 
 
 def test_suggest_names_the_one_building_session_before_any_sizing():

@@ -15,7 +15,6 @@ import sessions
 import sessions_land_branch as branch_land
 import sessions_store as store
 import sessions_worktrees
-import sessions_worktrees_pi
 
 NOW = datetime.now(timezone.utc)
 STAMP = '2026-12-07T09:00:00Z'
@@ -113,6 +112,15 @@ def test_left_dirty_tree_is_kept_with_the_reason(repo, capsys):
     assert 'kept' in out and '1 uncommitted change' in out
 
 
+def test_left_tree_with_an_edit_git_is_told_not_to_look_at_is_kept(repo, capsys):
+    path = landed_tree(repo)
+    held = git(path, 'ls-files').split()[0]
+    git(path, 'update-index', '--skip-worktree', held)
+    (path / held).write_text('an edit status never shows\n', encoding='utf-8')
+    run(repo, clean=True, names=['pi-mapper'])
+    assert (path / held).is_file() and 'files git skips checking' in capsys.readouterr().out
+
+
 def test_a_role_still_listed_refuses(repo, capsys):
     path = pi_tree(repo, 'keeper', 'keep\n')
     git(repo, 'merge', '-q', '--ff-only', 'pi/keeper')
@@ -194,16 +202,16 @@ def test_a_commit_after_the_judging_keeps_the_branch(repo, capsys, monkeypatch):
     """j380 M4: landed when judged; a commit reaches pi/mapper while the tree goes: the second check keeps the
     branch (its tip is no longer landed)."""
     path = landed_tree(repo)
-    real_git = sessions_worktrees_pi._git
+    real_git = sessions_worktrees._git
 
     def git_then_commit(cwd, *args, **kwargs):
         ran = real_git(cwd, *args, **kwargs)
-        if args[:2] == ('worktree', 'remove'):
+        if 'remove' in args:
             tree = git(repo, 'rev-parse', 'pi/mapper^{tree}').strip()
             late = git(repo, 'commit-tree', tree, '-p', 'pi/mapper', '-m', 'late').strip()
             git(repo, 'update-ref', 'refs/heads/pi/mapper', late)
         return ran
-    monkeypatch.setattr(sessions_worktrees_pi, '_git', git_then_commit)
+    monkeypatch.setattr(sessions_worktrees, '_git', git_then_commit)
     assert run(repo, clean=True, names=['pi-mapper']) == 0
     out = capsys.readouterr().out
     assert not path.exists() and 'pi/mapper' in branches(repo)
@@ -221,3 +229,17 @@ def test_workspace_route_cleans_a_named_left_tree(repo, capsys):
     assert run(repo, clean=True, names=['pi-mapper']) == 0
     assert not path.exists() and 'pi/mapper' not in branches(repo)
     assert 'removed' in pi_line(capsys.readouterr().out)
+
+
+def test_the_branch_of_a_cleaned_tree_goes_without_a_hook(repo, tmp_path):
+    """Fault: a clean nobody asked for runs a hook of the project."""
+    path, mark = landed_tree(repo), tmp_path / 'started'
+    hook = repo / '.git' / 'hooks' / 'reference-transaction'
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\necho x >> {mark.as_posix()}\n', newline='\n')
+    hook.chmod(0o755)
+    git(repo, 'branch', 'other')
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    assert run(repo, clean=True, names=['pi-mapper']) == 0
+    assert not path.exists() and 'pi/mapper' not in branches(repo) and not mark.exists()

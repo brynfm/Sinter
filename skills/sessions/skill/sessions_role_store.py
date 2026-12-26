@@ -9,10 +9,11 @@ import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from sessions_store import Connection, classified
+from sessions_store import Connection, classified, get_setting, set_setting
 
 ROLE_NOTE_TEXT_MAX = 8000  # chars of a release note's text (spec D1)
 COORDINATOR = 'coordinator'  # the role coordinator.data mirrors (spec D6)
+OWN_JOBS_KEY = 'role_own_jobs'  # settings: row -> the jobs it keeps whatever role it holds (sessions_role_work's rules)
 MIRROR_KEYS = ('holder', 'holderPid', 'holderProcStart')  # coordinator.data's holder fields: the binding's alone
 
 ROLE_DDL: tuple[str, ...] = (
@@ -61,7 +62,7 @@ class Binding:
     reserved_for: str | None  # vacant but held for this member_id
     since: str
     revision: int
-    fence_hash: str | None  # sha256 of the fence token, never the token
+    fence_hash: str | None  # always NULL now; one an older version stored opens nothing
     claim_tip: str | None
 
 
@@ -127,6 +128,12 @@ def add_member(conn: Connection, row: Member) -> None:
                      'chat_member = COALESCE(excluded.chat_member, chat_member)',
                      (row.role, row.member_id, row.session_row, row.harness, row.pid, row.proc_start, row.label,
                       row.joined_at, row.joined_how, row.chat_member))
+
+
+def set_row(conn: Connection, role: str, member_id: str, row: int) -> None:
+    """The sessions row that has this member's jobs. add_member never changes one on a rejoin."""
+    with classified(conn.path):
+        conn.execute('UPDATE role_members SET session_row = ? WHERE role = ? AND member_id = ?', (row, role, member_id))
 
 
 def set_left(conn: Connection, role: str, member_id: str, at: str) -> None:
@@ -206,6 +213,15 @@ def log(conn: Connection, at: str, role: str, revision: int, member_id: str | No
                      (at, role, revision, member_id, action, json.dumps(dict(detail))))
 
 
+# -- own jobs --------------------------------------------------------------------------------------------------------
+
+def own_job_lists(conn: Connection) -> dict[str, list[int]]:
+    """Each row's own jobs, by the row's number as text; a damaged entry left out."""
+    found = get_setting(conn, OWN_JOBS_KEY)
+    return {row: [number for number in jobs if type(number) is int]
+            for row, jobs in (found.items() if isinstance(found, dict) else ()) if isinstance(jobs, list)}
+
+
 # -- the coordinator mirror and merges -------------------------------------------------------------------------------
 
 def mirror_fields(conn: Connection) -> dict | None:
@@ -230,10 +246,10 @@ def mirror_fields(conn: Connection) -> dict | None:
     return fields
 
 
-def repoint(conn: sqlite3.Connection, gone: int, into: int, stamp: str) -> None:
+def repoint(conn: Connection, gone: int, into: int, stamp: str) -> None:
     """Row `gone` merging into `into` (store._merge only, before `gone` goes): every role key naming it names `into`.
     Both members of one role: the earlier joined row kept (process fields from `into`'s row), active when either was;
-    a 'merge' log line."""
+    a 'merge' log line. Its own jobs join `into`'s: they stay out of a role's work."""
     old, new = str(gone), str(into)
     pairs = conn.execute('SELECT a.role, a.joined_at, b.joined_at, a.left_at IS NULL OR b.left_at IS NULL, b.pid, b.proc_start '
                          'FROM role_members AS a JOIN role_members AS b ON b.role = a.role AND b.member_id = ? '
@@ -257,3 +273,8 @@ def repoint(conn: sqlite3.Connection, gone: int, into: int, stamp: str) -> None:
         conn.execute('INSERT INTO role_log (at, role, revision, member_id, action, detail) VALUES (?, ?, ?, ?, ?, ?)',
                      (stamp, role, seat[0] if seat is not None else 0, new, 'merge',
                       json.dumps({'from': old, 'to': new, 'joined_at': min(old_joined, new_joined)})))
+    from sessions_seat_move import merged  # call time: it imports this module
+    merged(conn, old, new)
+    own = own_job_lists(conn)
+    if joining := own.pop(old, None):
+        set_setting(conn, OWN_JOBS_KEY, {**own, new: sorted({*own.get(new, ()), *joining})})

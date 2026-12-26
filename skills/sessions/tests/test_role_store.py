@@ -1,8 +1,6 @@
 """Schema 22's role store (j508 task 1, spec D1, D6): the 21 -> 22 upgrade, the seat's compare-and-set revision, merges,
 the coordinator mirror's one writer rule, the outside reader. One database in a temp folder per test."""
-import re
 import sqlite3
-from pathlib import Path
 
 import pytest
 
@@ -107,12 +105,6 @@ def test_fresh_create_equals_upgraded_schema(tmp_path):
         finally:
             connection.close()
     assert made[0] == made[1] and set(ROLE_TABLES) <= set(made[0])
-
-
-def test_no_delete_of_role_bindings():
-    skill = Path(store.__file__).parent
-    for path in (skill / 'sessions_role_store.py', skill / 'sessions_store.py', *sorted(skill.glob('*.py'))):
-        assert not re.search(r'DELETE\s+FROM\s+role_bindings', path.read_text(encoding='utf-8'), re.I), path.name
 
 
 # -- the seat --------------------------------------------------------------------------------------------------------

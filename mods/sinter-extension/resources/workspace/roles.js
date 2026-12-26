@@ -14,13 +14,18 @@
     return node
   }
   const when = at => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  // As workspaceRoles.ts: the chat's name now, else its label; the role's open jobs, '' for none or no count.
+  const nameOf = m => m.chatName || m.label
+  const jobsText = role => !role.openJobs ? ''
+    : role.openJobs + ' open job' + (role.openJobs === 1 ? '' : 's') + (role.sharedWith?.length ? ', shared with ' + role.sharedWith.join(' and ') : '')
   function summary(role) {
+    if (!role.holder && role.shownAs) return [role.shownAs, jobsText(role)].filter(Boolean).join(', ')
     if (role.state === 'vacant') return 'vacant'
     if (role.state === 'reserved') return role.reservedFor
       ? 'reserved for ' + (role.members.find(m => m.member === role.reservedFor)?.label || role.reservedFor) : 'reserved'
-    const h = role.holder, mode = h?.member ? role.members.find(m => m.member === h.member)?.chat.mode : undefined
-    return [h && h.label + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), mode && 'chat ' + mode,
-      role.since && 'since ' + when(role.since), role.state].filter(Boolean).join(', ')
+    const h = role.holder, held = h?.member ? role.members.find(m => m.member === h.member) : undefined, mode = held?.chat.mode
+    return [h && (held?.chatName || h.label) + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), mode && 'chat ' + mode,
+      role.since && 'since ' + when(role.since), role.state, jobsText(role)].filter(Boolean).join(', ')
   }
 
   // The age line ticks once a minute while the page is visible; hidden, gone or unloaded -> no timer.
@@ -65,13 +70,13 @@
       block.append(title)
       for (const m of role.members) {
         if (!m.continue) continue
-        if (m.continue === 'none') block.append(element('span', m.label + ' (' + m.chat.label + ')'), element('span', cannot, 'muted'))
-        else block.append(element('span', 'Continue in ' + m.label + ' (' + m.chat.label + ')'),
+        if (m.continue === 'none') block.append(element('span', nameOf(m) + ' (' + m.chat.label + ')'), element('span', cannot, 'muted'))
+        else block.append(element('span', 'Continue in ' + nameOf(m) + ' (' + m.chat.label + ')'),
           button('Copy command', page.blocked || "Copy the command for a terminal in this project's folder. Nothing is run.",
             !!page.blocked, () => post(role.role, m.member, 'command')))
         if (prompts.includes(role.role)) block.append(button('Copy prompt',
           "Copy this role's handoff prompt to paste in the chat. Nothing is sent.", false, () => post(role.role, m.member, 'prompt')))
-        if (m.continue !== 'none') block.append(element('span', m.chat.mode, 'muted'))
+        if (m.continue !== 'none') block.append(element('span', (m.standby ? 'standby, ' : '') + m.chat.mode, 'muted'))
       }
       return block
     })

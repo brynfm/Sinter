@@ -23,6 +23,7 @@ COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'config.ts': SKILL / 'pi' / 'sinter-session' / 'config.ts',
           'board.ts': SKILL / 'pi' / 'sinter-session' / 'board.ts',
           'woken.ts': SKILL / 'pi' / 'sinter-session' / 'woken.ts',
+          'filetools.ts': SKILL / 'pi' / 'sinter-session' / 'filetools.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
           'pi_session_snapshot.py': SKILL / 'pi' / 'pi_session_snapshot.py',
           'pi_budget_start.py': SKILL / 'pi' / 'pi_budget_start.py',
@@ -133,6 +134,22 @@ def test_uninstall_removes(tmp_path, agent, capsys, clean_prefix):
     (folder / 'notes.md').write_text('mine\n', encoding='utf-8')
     assert verb(tmp_path, agent, '--uninstall') == 0
     assert installed(agent) == ['notes.md']
+
+
+def test_refused_while_pi_install_records_it(tmp_path, agent, capsys, clean_prefix):
+    """Pi's own Sinter install record there: install, plan and uninstall each refuse naming sinter.py's Pi command;
+    the extension stays as it is."""
+    assert verb(tmp_path, agent) == 0
+    record = agent / install.PI_RECORD
+    record.parent.mkdir(parents=True)
+    record.write_text('{"harness": "pi"}', encoding='utf-8')
+    (install.extension_dir(agent) / 'index.ts').write_text('// newer elsewhere\n', encoding='utf-8')
+    before = {name: (install.extension_dir(agent) / name).read_bytes() for name in installed(agent)}
+    capsys.readouterr()
+    for more, command in (((), 'install'), (('--plan',), 'install'), (('--uninstall',), 'uninstall')):
+        assert verb(tmp_path, agent, *more) == 2, more
+        assert install.PI_OWNS.format(record=record.as_posix(), verb=command) in capsys.readouterr().out
+    assert {name: (install.extension_dir(agent) / name).read_bytes() for name in installed(agent)} == before
 
 
 def test_retired_guard_copies_removed_on_install_and_uninstall(tmp_path, agent, capsys, clean_prefix):

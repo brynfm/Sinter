@@ -9,7 +9,8 @@ sys.modules); missing -> the adapter's broken-guard path. Security area: in doub
 - G-9: what a wrapper (timeout, nice, sudo, env, xargs ...) runs; guard_codex and guard_codex_fable read it.
 - C10's one exception: a line that is one plain command running Sinter's run.py, start to end.
 - F-6 (C10): a brace group that can expand to `.codex`, or any brace group in a word naming the home folder.
-- F-9 (C10): `.agents` (home or project; Codex loads both) itself or its `skills` other than in one plain read.
+- F-9 (C10): `.agents` (home or project; Codex loads both) itself, its `skills` or its `sinter` (rules, the shared
+  skill record) other than in one plain read.
 """
 import ntpath
 import re
@@ -114,9 +115,10 @@ def wrapped(argv):
     return argv[at:] or None
 
 
+# A name read from its start only: from every letter, one long word (70 KB of hex) took 40 s, and a regex lets no timer run.
 _RENAMES = re.compile(
     r'(?<![\w-])(?:set-alias|new-alias|sal|nal)(?![\w-])|(?<![\w.$-])(?:alias|doskey)\s+(?:-\S+\s+)*[^\s=]+='
-    r'|(?<![\w-])(?:function|filter)\s+[\w:.-]+\s*(?:\([^)]*\)\s*)?\{|function:|[\w.-]+\s*\(\s*\)\s*[{(]'
+    r'|(?<![\w-])(?:function|filter)\s+[\w:.-]+\s*(?:\([^)]*\)\s*)?\{|function:|(?<![\w.-])[\w.-]+\s*\(\s*\)\s*[{(]'
     r'|\[scriptblock\]', re.I)
 _GIT_NAMED = re.compile(r'(?<![\w.-])git(?![\w-])|(?<![\w.-])git-[a-z]', re.I)
 _LOOKED_UP = re.compile(r'(?:\(|`)\s*(?:get-command|gcm|which|where(?:\.exe)?|command\s+-v|type\s+-p|whereis|'
@@ -204,6 +206,7 @@ def brace_refusal(command, cwd, home, windows):
 
 
 _AGENTS_SHORT = re.compile(r'^agents~\d+$')
+_AGENTS_KEPT = ('skills', 'sinter')
 
 
 def _agents_named(word):
@@ -216,19 +219,19 @@ def _names_agents(path):
         if segment.startswith('*') or not (_AGENTS_SHORT.match(segment) or spells(segment, '.agents')):
             continue
         rest = [part for part in segments[at + 1:] if part not in ('', '.')]
-        if not rest or rest[0] == '..' or spells(rest[0], 'skills'):
+        if not rest or rest[0] == '..' or any(spells(rest[0], kept) for kept in _AGENTS_KEPT):
             return True
     return False
 
 
 def agents_refusal(command, cwd, home, windows):
-    """F-9: a `.agents` folder itself or its skills named (spellings, braces, 8.3 name), or the command run inside
-    one, other than in one plain read."""
+    """F-9: a `.agents` folder itself or a kept folder in it named (spellings, braces, 8.3 name), or the command run
+    inside one, other than in one plain read."""
     inside = any(part == '.agents' or _AGENTS_SHORT.match(part)
                  for path in never.opened(cwd or '') for part in never.norm(path).split('/'))
     named = next((word for word in path_words(command) if _agents_named(word)), None)
     if not (named or inside) or requests._plain_read(command, inside):
         return None
-    return (f'guard C10: `{shown(command)}` names {named or cwd} (.agents/skills: the skills every Codex chat loads) '
-            'other than in one plain read (cat, Get-Content, ls). Changes there belong to the user or the Sinter '
-            'install.')
+    return (f'guard C10: `{shown(command)}` names {named or cwd} (.agents/skills, .agents/sinter: the skills and '
+            'rules every Codex chat reads) other than in one plain read (cat, Get-Content, ls). Changes there belong '
+            'to the user or the Sinter install.')

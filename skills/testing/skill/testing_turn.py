@@ -1,11 +1,13 @@
 """Heavy test runs share this machine's test slots, per user: slot i = an OS lock on turn.lock (slot 0, the name old
 runners lock) or turn-<i>.lock, which the OS frees when its holder dies (never judged by age or pid). A run takes the
-slots it needs, all or none (slot count, need, reserve: testing_slots.py); beside another holder only while free
-memory holds every holder's reserve. turn.info / turn-<i>.info beside each says who holds it, its memory reserve, slots, record
-folder and units: for the waiting line, the memory check, a shared unit, and runs the holder starts itself (nested over
-any of its slots). A folder or filesystem that cannot lock: the run goes on unqueued. A run with a key waits in
-first-come order (testing_queue.py tickets): only the head tries the slots, and one that waits for its own project's
-run lets the next try (testing_aside.py); a wait that ends unserved leaves a reservation. `turn --wait`: testing_turn_wait.py."""
+slots it needs, all or none (slot count, need, reserve: testing_slots.py); beside another holder only while free memory
+holds every holder's reserve. turn.info / turn-<i>.info beside each says who holds it, its memory reserve, slots,
+record folder and units: for the waiting line, the memory check, a shared unit, and runs the holder starts itself
+(nested over any of its slots). A folder or filesystem that cannot lock: the run goes on unqueued. A run with a key
+waits in queue order (testing_queue.py: a project with a run under way after the others, then the longest wait
+against its own length): only the head tries the slots, and one
+that waits for its own project's run lets the next try (testing_aside.py); a wait that ends unserved leaves a
+reservation. `turn --wait`: testing_turn_wait.py."""
 from __future__ import annotations
 
 import dataclasses
@@ -30,9 +32,11 @@ from testing_slots import ALL, Need
 from testing_waits import record_wait
 
 WAIT_SECONDS = 1200         # longest wait for the turn or memory inside `run`; then PAUSED (exit 75)
-QUEUE_MINUTES = 30          # `run --queue` (a background job run) waits this long for the turn; plus the longest job
-                            # run, under sessions' BACKGROUND_BUSY_MINUTES, past which the session reads idle; not
-                            # counted: each heavy unit's memory wait (wait_for_memory, uncapped by --queue)
+QUEUE_MINUTES = 30          # `run --queue` (a background job run) waits this long for the turn, counted again from each
+                            # time another run took a slot: a queue that moves is no reason to give up a place
+QUEUE_LONGEST_MINUTES = 90  # that wait in all; plus the longest job run, under sessions' BACKGROUND_BUSY_MINUTES, past
+                            # which the session reads idle; not counted: each heavy unit's memory wait
+                            # (wait_for_memory, uncapped by --queue)
 MEMORY_POLL_SECONDS = 15    # between memory readings while a lone run waits for free memory
 MEMORY_WAIT_ENV = 'SINTER_TEST_MEMORY_WAIT_SECONDS'  # seconds a lone run waits for memory; unset: wait_limit(0)
 HARD_CALL_LIMIT_ENV = 'SINTER_TEST_HARD_CALL_LIMIT'  # 1: the caller kills a call at CALL_LIMIT_SECONDS; 0: it does not
@@ -43,7 +47,7 @@ ENV = 'SINTER_TEST_TURN'    # the holder's token, in its targets' environment: a
 UNLISTED = 'unlisted'       # the token of a holder that could not write turn.info
 RESERVED = re.compile(r'(.*), (place \d+ of \d+), reserved')  # what Turn.take returns when it left a reservation
 SLOT_LOCK = re.compile(r'turn-(\d+)\.lock')
-SHORT_SLOT = 99             # the short lane's slot (testing_short.py): never taken by a run of the normal slots
+SHORT_SLOTS = (99, 98)      # the small lanes (testing_short.py), never a normal slot; a longer run: the second only
 
 
 def folder(env: Mapping[str, str]) -> Path:
@@ -104,21 +108,36 @@ def wait_note(limit: float, expected: float, may_overlap: bool = False) -> str:
     return f'waited {limit:.0f} s'
 
 
+_spent_s = 0.0  # what this call did before the queue (the first look): a hard-limited call has that much less left
+
+
+def spend(seconds: float) -> None:
+    global _spent_s
+    _spent_s += seconds
+
+
 def wait_limit(expected: float, may_overlap: bool = False) -> float:
     """Seconds to wait when the run that follows should take at least `expected` (stretched when it may overlap
     another): the two fit one tool call when the caller hard-limits calls (HARD_CALL_LIMIT_ENV); else WAIT_SECONDS.
     Only this run's own estimate counts: never a waiting ticket's."""
     if not hard_limited():
         return float(WAIT_SECONDS)
-    return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - _stretched(expected, may_overlap)))
+    return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - _spent_s
+                        - _stretched(expected, may_overlap)))
 
 
 def _settle_in_time(need: Need, waited: float) -> Need:
-    """The need without its smaller share once a run that long, begun after `waited` s, would not end inside the
-    caller's one tool call (hard_limited); any other caller keeps it."""
+    """The need without its smaller share once it would not end inside a hard_limited caller's one tool call."""
     if need.settle is None or not hard_limited() or waited < wait_limit(need.settle.seconds, may_overlap=True):
         return need
     return dataclasses.replace(need, settle=None)
+
+
+def settled(need: Need) -> Need:
+    """The smaller share a need settles for, as the whole of what it asks."""
+    if need.settle is None:
+        return need
+    return dataclasses.replace(need, slots=need.settle.slots, reserve_bytes=need.settle.reserve_bytes, settle=None)
 
 
 def worktree_key(root: Path) -> str:
@@ -128,16 +147,17 @@ def worktree_key(root: Path) -> str:
 
 def take_for(turn: Turn, root: Path, expected: float, note: Callable[[str], None], key: str = '',
              need: Need = ALL, urgent: bool = False, limit: float | None = None) -> str | None:
-    """A run expected to take `expected` s takes the slots `need` asks for, in first-come order when keyed (`urgent`: a
-    run asked with --full goes before the waiting runs that are not). None: go ahead; else who holds them, the wait noted. A
-    run of every slot runs alone: its estimate is not stretched. `limit`: the wait (run --queue), else wait_limit."""
+    """A run expected to take `expected` s takes the slots `need` asks for, in queue order when keyed (`urgent`: a
+    run asked with --full goes before the waiting runs that are not). None: go ahead; else who holds them, the wait
+    noted. The estimate of a run of every slot is not stretched: it is the one for running alone. `limit`: the wait
+    (run --queue), else wait_limit."""
     turn.urgent = urgent
     slots = _slot_count(os.environ)
     may_overlap = need.slots is not None and min(need.slots, slots) < slots
     chosen = wait_limit(expected, may_overlap) if limit is None else limit
     holder = turn.take(os.environ, root, chosen, note, expected, key=key, need=need)
     if holder is not None:
-        waited = wait_note(chosen, expected, may_overlap) if limit is None else f'waited {chosen:.0f} s'
+        waited = wait_note(chosen, expected, may_overlap) if limit is None else f'waited {turn.waited_s:.0f} s'
         note(f'test turn {waited}')
     return holder
 
@@ -152,8 +172,8 @@ def paused_note(holder: str) -> str:
     """The PAUSED line. A reservation: its place and how to wait for it (the caller rules still say hold; it lapses)."""
     if found := RESERVED.fullmatch(holder):
         return (f'PAUSED: another test run holds the machine ({found[1]}): reserved ({found[2]}, lapses after '
-                f'{RESERVE_S} s); to wait for it: the same testing.py run with --queue, in the background (waits up '
-                f'to {QUEUE_MINUTES} min); foreground: testing.py turn --wait')
+                f'{RESERVE_S} s); to wait for it: the same testing.py run with --queue, in the background (waits '
+                f'{QUEUE_MINUTES} min, longer while the queue moves); foreground: testing.py turn --wait')
     return f'PAUSED: another test run holds the machine ({holder}): run this again when it ends'
 
 
@@ -295,10 +315,23 @@ def _same_folder(written: Any, own: str) -> bool:
         return written == own
 
 
+def running_projects(where: Path) -> set[str]:
+    """The projects whose runs hold a slot now, a small lane too."""
+    named = {slot: project for slot in slot_indices(where, 1)
+             if isinstance(project := _info(where, slot).get('project'), str) and project}
+    return {project for slot, project in named.items() if not _lock_free(where, slot)}
+
+
+def _last_taken_ns(where: Path, slots: int) -> int:
+    """When a run last took a normal slot (wall ns); 0: none says."""
+    found = (_info(where, slot).get('taken_s') for slot in range(slots))
+    return max((int(taken * SECOND_NS) for taken in found if isinstance(taken, (int, float))), default=0)
+
+
 def _shared_unit(info: Mapping[str, Any], record_folder: str, units: Collection[str]) -> str | None:
     """A unit the info's run runs too, in the same record folder; None: none."""
     listed = info.get('units') if isinstance(info.get('units'), list) else []
-    shared = sorted(set(units) & {unit for unit in listed if isinstance(unit, str)})
+    shared = testing_slots.shared_units(units, [unit for unit in listed if isinstance(unit, str)])
     return shared[0] if shared and _same_folder(info.get('record_folder'), record_folder) else None
 
 
@@ -324,8 +357,8 @@ def _holder(where: Path, project: Path | str, held: list[int] | None = None, slo
     infos = [_info(where, slot) for slot in sorted(held)]
     ending = [info for info in infos if isinstance(info.get('until'), str)]
     text = _holder_text(min(ending, key=_free_order) if ending else infos[0], project)
-    normal = [slot for slot in held if slot != SHORT_SLOT]  # the short lane is no normal slot
-    lane = ' (and the short lane)' if len(normal) < len(held) else ''
+    normal = [slot for slot in held if slot not in SHORT_SLOTS]  # a small lane is no normal slot
+    lane = ' (and a small lane)' if len(normal) < len(held) else ''
     return text if slots == 1 else f'{len(normal)} of {len(set(range(slots)) | set(normal))} slots held{lane}: {text}'
 
 
@@ -333,7 +366,8 @@ def held(env: Mapping[str, str]) -> int:
     """How many slots runs hold now, without keeping any (--plan). 0 where that cannot be told."""
     try:
         where = folder(env)
-        return sum(not _lock_free(where, slot) for slot in slot_indices(where, _slot_count(env)) if slot != SHORT_SLOT)
+        return sum(not _lock_free(where, slot) for slot in slot_indices(where, _slot_count(env))
+                   if slot not in SHORT_SLOTS)
     except RuntimeError:  # no home folder
         return 0
 
@@ -412,7 +446,8 @@ class Turn:
         self.waited_for: dict[str, float] = {}  # seconds this wait spent on each of those
         self.waited_s = 0.0
         self.records: Path | None = None  # the record folder: take() writes its wait there (testing_waits)
-        self.lane = ''                      # 'short': holds the short lane's slot (try_short)
+        self.lane = ''                      # holds a small lane's slot: 'short' run (try_short), 'small' (a longer one)
+        self.small: Need | None = None      # a queued run that may take a small lane too: its need there
         self.urgent = False                 # its ticket joins before the waiting tickets that are not (take_for)
         self.settled = ''                   # why it took need.settle's slots, not all it asked for; '': it did not
         self.queue_limit: float | None = None  # run --queue: seconds to wait for the turn in place of wait_limit
@@ -432,24 +467,36 @@ class Turn:
         return self._try_slots(where, project, expected, need, _slot_count(os.environ) if slots is None else slots,
                                keep=True)
 
-    def try_short(self, where: Path, project: Path | str, expected: float, need: Need) -> str | None:
-        """The short lane's one slot, never queued: None = held by us now; else who holds it, or why the other
-        holders refuse (their memory, a shared unit). Counted in overlap and memory like any slot. OSError: cannot lock."""
+    def try_short(self, where: Path, project: Path | str, expected: float, need: Need, longer: bool = False
+                  ) -> str | None:
+        """A small lane's slot, never queued: None = held by us now; else who holds them, or why the other
+        holders refuse (their memory, a shared unit). Counted like any slot. OSError: cannot lock. A machine of one
+        normal slot has one lane. `longer`: never the first lane, the one kept for short runs."""
         if self.descriptors:
             raise AssertionError('this run holds slots already: release them first')
         self.memory_gated = False  # only this try's refusal names the pause reason
-        descriptor = _open(where, SHORT_SLOT)
-        try:
-            _lock(descriptor)
-        except OSError as err:
-            os.close(descriptor)
-            if err.errno not in HELD_ERRNOS:
-                raise
-            self.refused = 'slots'
-            return f'short lane: {_holder_text(_info(where, SHORT_SLOT), project)}'
         slots = _slot_count(os.environ)
+        lanes = SHORT_SLOTS[int(longer):min(slots, len(SHORT_SLOTS))]
+        for mine in lanes:
+            try:
+                descriptor = _open(where, mine)
+            except OSError:
+                if mine == SHORT_SLOTS[0]:
+                    raise
+                continue  # cannot be made here: absent
+            try:
+                _lock(descriptor)
+                break
+            except OSError as err:
+                os.close(descriptor)
+                if err.errno not in HELD_ERRNOS:
+                    raise
+        else:
+            self.refused = 'slots'
+            ends_first = min((_info(where, slot) for slot in lanes), key=_free_order, default={})
+            return f'small lanes: {_holder_text(ends_first, project)}'
         others = _still_held(where, [slot for slot in slot_indices(where, slots)
-                                     if slot != SHORT_SLOT and not _lock_free(where, slot)])
+                                     if slot != mine and not _lock_free(where, slot)])
         try:
             refusal = self._refusal(where, project, need, slots, others)
         except BaseException:
@@ -458,7 +505,7 @@ class Turn:
         if refusal is not None:
             _free(descriptor)
             return refusal
-        self._keep(where, project, expected, need, slots, [(SHORT_SLOT, descriptor)])
+        self._keep(where, project, expected, need, slots, [(mine, descriptor)])
         self.overlap |= set(others)
         self.lane = 'short'
         return None
@@ -471,8 +518,7 @@ class Turn:
         refusal = self._try_need(where, project, expected, need, slots, keep)
         if refusal is None or need.settle is None:
             return refusal
-        less = dataclasses.replace(need, slots=need.settle.slots, reserve_bytes=need.settle.reserve_bytes, settle=None)
-        still = self._try_need(where, project, need.settle.seconds, less, slots, keep)
+        still = self._try_need(where, project, need.settle.seconds, settled(need), slots, keep)
         if still is None:
             self.settled = refusal
         return still
@@ -505,7 +551,7 @@ class Turn:
         self.memory_gated = False
         indices = slot_indices(where, slots)
         whole = need.slots is None
-        candidates = set(indices) - {SHORT_SLOT} if whole else set(range(slots))  # some slots: never a foreign one
+        candidates = set(indices) - set(SHORT_SLOTS) if whole else set(range(slots))  # some slots: never a foreign one
         kept: list[tuple[int, int]] = []
         others: list[int] = []
         openable = 0
@@ -543,7 +589,8 @@ class Turn:
     def _refusal(self, where: Path, project: Path | str, need: Need, slots: int, others: list[int]) -> str | None:
         """Enough slots free: whether the other holders let this run start beside them. An old-format holder (no
         slots list in its info: an old runner, or unreadable) holds every slot; a holder of the same record folder
-        running one of this run's units waits for it (one lock per unit there); else the memory check."""
+        running one of this run's units waits for it (testing_copies.turn_names: which names are shared); else the memory
+        check."""
         if not others:
             return None
         holder = _holder(where, project, others, slots)
@@ -578,10 +625,10 @@ class Turn:
         self.info = info
         self._write_infos()
 
-    def _write_infos(self) -> None:
+    def _write_infos(self, slots: list[tuple[int, int]] | None = None) -> None:
         if self.where is None:
             return
-        for slot, _ in self.descriptors:
+        for slot, _ in self.descriptors if slots is None else slots:
             try:
                 info_path(self.where, slot).write_text(json.dumps(self.info), encoding='utf-8')
             except OSError:
@@ -614,7 +661,8 @@ class Turn:
         before its first unit, or all reused). None held: []."""
         if self.where is None or not self.descriptors:
             return []
-        return [slot for slot in self._other_slots() if _since_ns(_info(self.where, slot)) >= since_ns]
+        return [slot for slot in self._other_slots() if _since_ns(info := _info(self.where, slot)) >= since_ns
+                and info.get('token') != self.token]  # a slot this run gave back names it until its next holder
 
     def unit_started(self, unit: str) -> None:
         """`unit` launches now: its overlap opens with the slots another run holds now. The first one writes this
@@ -658,26 +706,37 @@ class Turn:
 
     def poll(self, queue: Queue, key: str, now_ns: int, project: Path | str = '', expected: float = 0.0,
              need: Need = ALL, slots: int | None = None) -> str | None:
-        """One step of a wait in first-come order: join once, else touch the ticket; only the head tries the slots. A
+        """One step of a wait in queue order: join once, else touch the ticket; only the head tries the slots. A
         head by passing over an older ticket lets its slots go when that one no longer steps aside once they are held.
         None: held by us now, the ticket gone. Else who holds it, and this run's place. OSError: join or lock failed."""
         if self.ticket is None:
-            self._join(queue, key, expected, now_ns, need)
+            self._join(queue, key, expected, now_ns, need, project)
         else:
             queue.refresh(self.ticket)
         ticket, where = self.ticket, queue.tickets.parent
-        from testing_aside import steps_aside  # noqa: PLC0415  it imports this module: imported when called
+        # They import this module: imported when called.
+        from testing_aside import steps_aside  # noqa: PLC0415
+        from testing_give_back import somebody_waits  # noqa: PLC0415
         count_slots = _slot_count(os.environ) if slots is None else slots
+        if self.small is not None and self._try_small(where, project, expected, count_slots):
+            self.taken = ticket
+            self._leave(keep=False, now_ns=now_ns)
+            return None
         head, place, count = queue.order(ticket, steps_aside(where, ticket, count_slots))
         if head is not ticket:  # never touch a slot lock out of turn: a probe at the release instant could take it
             ahead = place - 1   # turn.info names the last holder only: it may be gone, the head next
             runs = 'run' if ahead == 1 else 'runs'
             self.refused = 'order'
             return f'{ahead} {runs} queued ahead, last holder {_holder(where, project)}, place {place} of {count}'
-        holder = self.try_take(where, project, expected, need, slots)
+        shared = need.settle is not None and somebody_waits(where, need, count_slots, ticket)
+        holder = self.try_take(where, project, need.settle.seconds if shared else expected,
+                               settled(need) if shared else need, slots)
+        if holder is None and shared:
+            self.settled = 'other runs wait'
         if holder is None and place > 1:
             mine = [slot for slot, _ in self.descriptors]
-            if queue.order(ticket, steps_aside(where, ticket, count_slots, mine, self.need.reserve_bytes))[0] is not ticket:
+            aside = steps_aside(where, ticket, count_slots, mine, self.need.reserve_bytes)
+            if queue.order(ticket, aside)[0] is not ticket:
                 self._let_go()
                 holder, self.refused = 'an older run goes first', 'order'
         if holder is None:
@@ -686,11 +745,35 @@ class Turn:
             return None
         return f'{holder}, place {place} of {count}'
 
+    def _try_small(self, where: Path, project: Path | str, expected: float, slots: int) -> bool:
+        """A long run that gains nothing from a normal slot's workers takes a small lane while every normal slot is
+        held by test runs: with one free it goes in the queue's order; never beside a `hold` (no units, its memory
+        unknown). It may take memory a run before it waits for."""
+        if any(_lock_free(where, slot) or not _info(where, slot).get('units') for slot in range(slots)):
+            return False
+        if self.try_short(where, project, expected, self.small, longer=True) is not None:
+            self.memory_gated = False  # the queue's own answer names the wait
+            return False
+        self.lane = 'small'
+        return True
+
+    def give_back(self, keep: int) -> None:
+        """Down to `keep` slots, the share need.settle asks for, while the run goes on: the others and their memory go
+        to the run that waits."""
+        going, self.descriptors = self.descriptors[keep:], self.descriptors[:keep]
+        self.need, self.settled = settled(self.need), 'gave a slot back to a waiting run'
+        self.info.update(slots=[slot for slot, _ in self.descriptors], reserve_bytes=self.need.reserve_bytes)
+        for name in ('until', 'until_epoch_s'):  # expected on every slot: too early now
+            self.info.pop(name, None)
+        for slots in (self.descriptors, going):  # a let-go slot's info is read until its next holder writes its own
+            self._write_infos(slots)
+        _free_all(going)
+
     def take(self, env: Mapping[str, str], project: Path | str, limit: float, say: Callable[[str], None],
              expected: float = 0.0, clock: Callable[[], float] = time.monotonic,
              sleep: Callable[[float], None] = time.sleep, key: str = '', need: Need = ALL) -> str | None:
         """None: go ahead (held, nested, or unqueued after a note). Else who still holds it after `limit` seconds;
-        with a key, in first-come order, and the ticket then kept as a reservation (', reserved'). No key: unqueued.
+        with a key, in queue order, and the ticket then kept as a reservation (', reserved'). No key: unqueued.
         Nested (started by a holder of any slot): no lock, no ticket. A wait of a second or more leaves a line in
         self.records, however it ends."""
         if self.descriptors:  # before joining: a second take would queue a ticket it can never use
@@ -720,10 +803,13 @@ class Turn:
             settle = need.settle
             if queue is not None:
                 try:  # ticket first, then the listing: no window between looking and joining
-                    self._join(queue, key, expected, started_ns, need)
+                    self._join(queue, key, expected, started_ns, need, project)
                 except OSError as err:  # order lost, the slot locks still hold; tickets it can read still go first
                     queue, readable = None, queue
                     unqueued = f'test turn queue unavailable ({err}): running unqueued'
+            # hold --wait-seconds as long as --queue's wait is one too
+            queued = limit >= QUEUE_MINUTES * 60 and queue is not None and not hard_limited()
+            longest = max(limit, QUEUE_LONGEST_MINUTES * 60.0) if queued else limit
             started, told = clock(), False
             while True:
                 need = _settle_in_time(need, clock() - started)
@@ -739,11 +825,11 @@ class Turn:
                 if unqueued:  # said after the first try; a lock error in it skips this: its note is the only one
                     say(unqueued)
                     unqueued = ''
-                waited = clock() - started
+                self.waited_s = waited = clock() - started
                 if holder is None:
-                    self.waited_s = waited
                     return None
-                left = limit - waited
+                moved = max(_last_taken_ns(where, slots) - started_ns, 0) / SECOND_NS if longest > limit else 0.0
+                left = min(limit + moved, longest) - waited
                 if left <= 0:
                     if queue is None:
                         return holder
@@ -753,7 +839,9 @@ class Turn:
                     return f'{holder}, reserved'
                 if not told:
                     deadline = datetime.now() + timedelta(seconds=left)
-                    say(f'waiting for another test run ({holder}), up to {limit:.0f} s (until {deadline:%H:%M:%S})')
+                    more = f', longer while the queue moves, {longest:.0f} s at most' if longest > limit else ''
+                    say(f'waiting for another test run ({holder}), up to {limit:.0f} s (until {deadline:%H:%M:%S})'
+                        + more)
                     told = True
                 self.nap(min(POLL_SECONDS, left), sleep)
         except (OSError, RuntimeError) as err:  # RuntimeError: no home folder
@@ -767,8 +855,9 @@ class Turn:
         _free_all(held)
         self.token, self.settled, self.info, self.overlap = None, '', {}, set()
 
-    def _join(self, queue: Queue, key: str, expected: float, now_ns: int, need: Need = ALL) -> None:
-        self.ticket, self.queue = queue.join(key, expected, need, self.urgent), queue
+    def _join(self, queue: Queue, key: str, expected: float, now_ns: int, need: Need = ALL,
+              project: Path | str = '') -> None:
+        self.ticket, self.queue = queue.join(key, expected, need, self.urgent, str(project)), queue
         with suppress(OSError):  # best effort: an error here must not pass for a failed join
             queue.clean(now_ns)  # litter of runs long gone
 

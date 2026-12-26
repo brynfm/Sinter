@@ -497,6 +497,31 @@ def test_unparseable_spaces_refused(tmp_path):
     assert result.changes == []
 
 
+def test_a_name_that_is_a_roles_too_stays_in_spaces_and_rule_files(tmp_path):
+    """There it means the role: rewritten or moved, the role's holder falls out of its space and its lines route
+    elsewhere. Each place says so in one line for the name; as the merged chat's own name it stands once."""
+    folder = board(tmp_path, GAME, AUDIO, VISUAL)
+    rules = '- Mixing -> SFX\n  SFX designs the mix.\n- Lights -> VFX\n'
+    path = put(folder / 'CLAUDE.md', rules)
+
+    def named_like_a_role(new, space=None):
+        return merge_files.plan_files(folder, tmp_path / 'config', 'guns', [SFX, VFX], new, space, ['sfx'])
+    result = named_like_a_role('effects')
+    assert result.refusals == []
+    assert changed(result)[path] == rules.replace('VFX', 'effects')
+    game, audio, visual = spaces_after(result, tmp_path)
+    assert (game.sessions, game.former) == (('effects', 'ships'), ('guns', 'sound', 'VFX'))
+    assert (audio, visual.sessions) == (AUDIO, ('lights',))
+    assert result.kept == ["SFX stays, it is a role's name: CLAUDE.md:1, CLAUDE.md:2, space Audio, "
+                           'not a former name of space Game']
+    assert not any('SFX' in line or 'CLAUDE.md:1' in line for line in result.mentions)
+    taken = named_like_a_role('SFX')
+    assert [space.sessions for space in spaces_after(taken, tmp_path)] == [('ships',), ('SFX',), ('lights',)]
+    assert taken.kept == ["SFX stays, it is a role's name: space Audio"]
+    assert named_like_a_role('SFX', space='Game').refusals == [
+        "SFX is a role's name and stays in space Audio: choose that space, or another name for the merged chat"]
+
+
 # -- mentions after a merge -----------------------------------------------------------------------
 
 def test_scan_mentions(tmp_path):

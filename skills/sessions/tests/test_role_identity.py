@@ -839,7 +839,8 @@ def test_role_identitys_kernel_readers_feed_the_one_sandbox_rule(tmp_path, monke
 @pytest.mark.parametrize('case, asks', [
     ('harness in walk', False), ('walk unreadable', False), ('session id empty', False), ('pi session id', False),
     ('pi mark', False), ('pi coding agent', False), ('ai agent pi', False), ('antigravity key', False),
-    ('console none', False), ('wrong code', True), ('timeout', True)])
+    ('Herdr pane', False), ('Herdr pane, its variable dropped', False), ('console none', False), ('wrong code', True),
+    ('timeout', True)])
 def test_owner_at_console_false(case, asks):
     env, walk, answer = {'PATH': '/usr/bin'}, chain(*CLEAN_WALK), (lambda code: code)
     if case == 'harness in walk':
@@ -858,6 +859,10 @@ def test_owner_at_console_false(case, asks):
         env['AI_AGENT'] = 'pi'
     elif case == 'antigravity key':
         env['ANTIGRAVITY_EDITOR_APP_ROOT'] = 'x'
+    elif case == 'Herdr pane':
+        env['HERDR_ENV'] = '1'
+    elif case == 'Herdr pane, its variable dropped':
+        walk = chain('python.exe', 'pwsh.exe', 'herdr.exe')
     elif case == 'wrong code':
         answer = _other
     elif case == 'timeout':
@@ -909,6 +914,21 @@ def test_tty_console_reads_under_the_deadline(chunks, expected):
     began = time.monotonic()
     assert RawTty(chunks).ask('Type ABCD to go:', 0.3) == expected
     assert time.monotonic() - began < 2
+
+
+def test_a_name_from_the_project_never_rewrites_what_the_code_is_typed_for():
+    console = RawTty(['ABCD\n'])
+    console.show(['move coordinator\x1b[2A\x1b[2Kmove docs', 'one\r\ntwo\u202e'])
+    console.ask('Type ABCD to move \x1b[1Ax:', 0.3)
+    shown = ''.join(console.tty.written)
+    assert shown.startswith('move coordinator[2A[2Kmove docs\none  two\nType ABCD to move [1Ax: ')
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='the console of Windows')
+def test_the_windows_consoles_question_is_one_plain_line_too():
+    console = identity._WindowsConsole(RawTtyFile())
+    assert console.ask('Type ABCD to move \x1b[1Ax\n:', 0) is None
+    assert ''.join(console.output.written).startswith('Type ABCD to move [1Ax : ')
 
 
 def _conftest(request):
@@ -972,15 +992,10 @@ def test_project_db_from_worktree_of_a_non_ascii_main_tree(tmp_path, privacy_git
 
 
 def test_project_db_raises_when_git_output_is_not_utf8(tmp_path, monkeypatch):
-    """F-I1: output that is not UTF-8 is no path: ProjectUnknown (a fence refuses), never a guessed folder. The fake
-    decodes as subprocess would: the asked encoding, else the locale's."""
-    import locale
-
+    """F-I1: output that is not UTF-8 is no path: ProjectUnknown (a fence refuses), never a guessed folder. Latin-1
+    here: never valid UTF-8."""
     def run(command, **kwargs):
-        codec = kwargs.get('encoding') or locale.getpreferredencoding(False)
-        out = b'C:/J\xf8rg/main/.git\n'  # Latin-1: never valid UTF-8
-        return subprocess.CompletedProcess(command, 0, out.decode(codec) if kwargs.get('text') or
-                                           kwargs.get('encoding') else out, '')
+        return subprocess.CompletedProcess(command, 0, b'C:/J\xf8rg/main/.git\n', b'')
     monkeypatch.setattr(identity.subprocess, 'run', run)
     with pytest.raises(identity.ProjectUnknown):
         identity.project_db(tmp_path)
@@ -1003,8 +1018,8 @@ def test_project_db_raises_when_git_cannot_tell(tmp_path, monkeypatch, case):
         if case == 'missing':
             raise FileNotFoundError('git')
         if case == 'refuses the repo':
-            return subprocess.CompletedProcess(command, 128, '', "fatal: detected dubious ownership in repository\n")
-        return subprocess.CompletedProcess(command, 0, '\n', '')
+            return subprocess.CompletedProcess(command, 128, b'', b"fatal: detected dubious ownership in repository\n")
+        return subprocess.CompletedProcess(command, 0, b'\n', b'')
     monkeypatch.setattr(identity.subprocess, 'run', run)
     with pytest.raises(identity.ProjectUnknown):
         identity.project_db(tmp_path, timeout_s=0.1)
@@ -1015,8 +1030,8 @@ def test_project_db_none_only_when_git_says_not_a_repo(tmp_path, monkeypatch):
 
     def run(command, **kwargs):
         seen.append(kwargs.get('env') or {})
-        return subprocess.CompletedProcess(command, 128, '', 'fatal: not a git repository (or any of the parent '
-                                                             'directories): .git\n')
+        return subprocess.CompletedProcess(command, 128, b'', b'fatal: not a git repository (or any of the parent '
+                                                              b'directories): .git\n')
     monkeypatch.setattr(identity.subprocess, 'run', run)
     assert identity.project_db(tmp_path) is None
     assert seen[0].get('LC_ALL') == 'C'  # git's own words, never a translation the check misses

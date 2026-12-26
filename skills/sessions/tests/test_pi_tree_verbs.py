@@ -232,6 +232,36 @@ def test_done_not_ahead_is_no_fact(board, tmp_path, capsys):
     assert pi_tree.TIP_NONE.format(role=ROLE, target='main') in out
 
 
+@pytest.mark.parametrize('state, why', [
+    ('main tree on an older commit', None), ('main tree on the tip itself', pi_tree.NO_BRANCH),
+    ('landing record broken', pi_tree.NO_RECORD)])
+def test_done_never_says_nothing_to_land_of_a_branch_it_cannot_judge(board, tmp_path, capsys, state, why):
+    folder, tree = board
+    tip = committed(tree, 'b.txt', 'B')
+    started(tmp_path, capsys)
+    if why == pi_tree.NO_RECORD:
+        landed(folder, [])
+        land_branch.branch_record_path(land_state.common_dir(folder), ROLE).write_text('{broken', encoding='utf-8')
+    else:
+        git_ok(folder, 'checkout', '-q', '--detach', tip if why else 'HEAD')
+    code, out = done(tmp_path, capsys)
+    said = (pi_tree.TIP_UNREAD.format(role=ROLE, why=why) if why
+            else pi_tree.TIP_RECORDED.format(role=ROLE, short=tip[:12], id=1))
+    assert code == 0 and said in out and 'nothing to land' not in out
+    assert facts(folder) == ([] if why else [('committed', tip)])
+
+
+def test_done_on_a_main_tree_at_an_older_commit_records_no_landed_work_as_new(board, tmp_path, capsys):
+    folder, tree = board
+    older = git_ok(folder, 'rev-parse', 'HEAD')
+    git_ok(folder, 'merge', '-q', '--ff-only', committed(tree, 'b.txt', 'B'))
+    git_ok(folder, 'checkout', '-q', '--detach', older)
+    started(tmp_path, capsys)
+    code, out = done(tmp_path, capsys)
+    assert code == 0 and facts(folder) == []
+    assert pi_tree.TIP_UNREAD.format(role=ROLE, why=pi_tree.NO_BRANCH) in out
+
+
 def test_done_same_tip_on_two_jobs_and_on_a_reopened_one(board, tmp_path, capsys):
     folder, tree = board
     tip = committed(tree, 'b.txt', 'B')

@@ -9,9 +9,10 @@ import dataclasses
 import json
 from collections.abc import Iterable
 
+import sessions_role_standby as standby
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import MERGE_MOVED, QUEUE_DONE_MAX
-from sessions_coordination import _coordinator_from
+from sessions_seat import record_in
 from sessions_merge import ASKS_KEPT, DISSOLVED, RENUMBERED
 from sessions_merge_files import UNNAMED  # a history note's name for a source with none (T8 review m8)
 
@@ -91,6 +92,7 @@ def fold_source(conn: store.Connection, gone: int, target: int, stamp: str, new_
         asks: dict[int, int] = {}  # this fold's pairs alone reach `_merge` (T8 review m6)
         lines = _jobs(fold) + _waits(fold, carry_wait) + _stuck(fold) + _asks(fold, record, asks) + _starts(fold)
         lines += _flags_and_leads(fold)
+        lines += standby.end_memberships(conn, gone, party_ids, target, stamp, fold.source, new_name)  # else they move
         conn.execute('DELETE FROM former_ids WHERE session = ?', (gone,))  # in the record; never the target's (T1-M2)
         store._merge(conn, gone, target, stamp, asks, set_aside_all=True)
         conn.execute('UPDATE OR IGNORE ask_log SET session = ? WHERE session = ?', (target, gone))  # R19
@@ -287,7 +289,7 @@ def _starts(fold: _Fold) -> list[str]:
     queue ids joined, the newest QUEUE_DONE_MAX kept."""
     conn, gone, target = fold.conn, fold.gone, fold.target
     lines: list[str] = []
-    coordinator = _coordinator_from(store.read_coordinator(conn))
+    coordinator = record_in(conn, store.read_coordinator(conn))
     day = coordinator.day if coordinator is not None else None
     if day is not None and day.open:
         starts = conn.execute('SELECT day, task, at FROM starts WHERE session = ? AND day = ? ORDER BY position',

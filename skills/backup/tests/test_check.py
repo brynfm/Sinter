@@ -1,6 +1,7 @@
 """backup.py check (spec docs/2026-10-21-backup-role-design.md D5): the project's record block against what exists.
 A report, never a gate: exit 0, a counted first line, one line per finding."""
 import os
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -144,3 +145,27 @@ def test_report_first_line_and_exit_zero(tmp_path, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == 'backup check: 1 finding'
     assert out[1].startswith('no docs/backup.md')
+
+
+def test_reading_the_stash_starts_no_signature_check(tmp_path):
+    """Fault: `check` runs the program the project's config names for signatures."""
+    project, mark, program = tmp_path / 'project', tmp_path / 'started', tmp_path / 'gpg.sh'
+
+    def asked(*args, given=None):
+        return subprocess.run(['git', *args], cwd=project, input=given, capture_output=True, check=True).stdout.strip()
+
+    program.write_text(f'#!/bin/sh\necho x >> {mark.as_posix()}\n', newline='\n')
+    program.chmod(0o755)
+    project.mkdir()
+    asked('init', '-q')
+    who = b't <t@example.invalid> 1700000000 +0000'
+    signed = asked('hash-object', '-t', 'commit', '-w', '--stdin', given=b'tree %b\nauthor %b\ncommitter %b\n'
+                   b'gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nkept\n'
+                   % (asked('write-tree'), who, who)).decode()
+    asked('update-ref', '--create-reflog', '-m', 'kept', 'refs/stash', signed)
+    asked('config', 'gpg.program', program.as_posix())
+    asked('config', 'log.showSignature', 'true')
+    asked('stash', 'list')
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    assert backup.git_runner(project)(['stash', 'list']) == (0, 'stash@{0}: kept\n') and not mark.exists()

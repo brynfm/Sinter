@@ -114,6 +114,7 @@ def test_tick_own_part(monkeypatch, tmp_path, capsys):
     feed(monkeypatch, first, second, burst, burst)
     monkeypatch.setattr(sessions_own_load, 'sleep', no_sleep)
     tick = importlib.import_module('sessions_tick')
+    monkeypatch.setattr(tick, '_seat', lambda *_: (True, False, None))  # the coordinator's tick: no other has the part (j964)
 
     def own_part(at):
         monkeypatch.setattr(sessions_own_load, 'clock', lambda: at)  # the part's time, never the tick's start

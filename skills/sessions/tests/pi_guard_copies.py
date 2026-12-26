@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / 'mods' / 'guard' / 'hooks'
 COPY = ROOT / 'skills' / 'sessions' / 'skill' / 'pi' / 'sinter-session' / 'guard'
-ROOTS = ('broadpytest.ts', 'command.ts', 'crash.ts')  # broadpytest.ts, crash.ts: index.ts imports them; command.ts does not
+ROOTS = ('broadpytest.ts', 'command.ts', 'crash.ts', 'toolfiles.ts')  # what index.ts itself imports
 # `import|export [type] {..}|* as x|x[, {..}] from 'x'`, `import 'x'`: the module named, at a line's start.
 IMPORT = re.compile(r"""^\s*(?:import|export)\s+(?:type\s+)?(?:(?:\{[^}]*\}|\*(?:\s+as\s+\w+)?|\w+(?:\s*,\s*"""
                     r"""(?:\{[^}]*\}|\*\s+as\s+\w+))?)\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE)

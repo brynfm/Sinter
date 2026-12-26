@@ -1,0 +1,37 @@
+{
+  "harness": "antigravity",
+  "system": "macos",
+  "python": "python3",
+  "skills": [
+    "knowledge",
+    "catch-up",
+    "backup",
+    "testing",
+    "stacks",
+    "project-analysis",
+    "project-design",
+    "production-change",
+    "project-report",
+    "project-tracker",
+    "security-test",
+    "toolbox",
+    "website"
+  ],
+  "third_party": [
+    "mattpocock",
+    "cloudflare",
+    "humanizer"
+  ],
+  "rules": [
+    "profile",
+    "python",
+    "writing",
+    "values",
+    "budget",
+    "attribution",
+    "languages",
+    "heavy-work",
+    "testing",
+    "working-with-the-user"
+  ]
+}

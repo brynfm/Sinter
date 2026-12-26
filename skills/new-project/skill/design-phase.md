@@ -6,8 +6,7 @@ Do not invoke the brainstorming skill: its gate ends in a plan and its spec path
 
 Place: the survey settled the code name; step 1 made the scaffold and copied any brought document; the knowledge core ran; then this phase.
 
-Use `shared-guide.md` only for an explicitly approved pair. Here "project guide" means AGENTS.md
-for that pair and CLAUDE.md otherwise. Keep managed sections in CLAUDE.md. Verify the choice on resume.
+Here "project guide" means the file `sessions.py instructions` names: AGENTS.md in a new project.
 
 ## Inputs
 
@@ -113,14 +112,12 @@ In step 2, read only permitted sources as directed in SKILL.md.
 
 ## Confidential
 
-If a pair needs confidential or local-only material, stop for owner review before writing paths or content.
-The Claude import file has no confidential-paths line.
-For the ordinary layout, when step 1's source is gitignored, or the user calls the idea confidential:
-- `design.md` (and the companion, and `design.html` once rendered) are gitignored beside the source by default, before any commit; their paths recorded in CLAUDE.md's confidential-paths line.
+When step 1's source is gitignored, or the user calls the idea confidential:
+- `design.md` (and the companion, and `design.html` once rendered) are gitignored beside the source by default, before any commit; their paths recorded in the project guide's confidential-paths line.
 - Starter prompts (step 6), the coordinator's project part and every note cite section names and paths, never the document's content.
 - Backup (step 7) names the local-only files, including `design.html` if rendered. Git does not hold them.
 - Tracked only on the user's yes (its `.gitignore` line removed, then committed). Setup reads them locally.
-- CLAUDE.md and README lines drawn from the document are shown to the user before their commit.
+- Project guide and README lines drawn from the document are shown to the user before their commit.
 - For an ignored design, label the path in the v1 note as local-only and absent from a fresh clone. Never include content.
 - Confidential data the product reads or keeps: the private-data skill, named at step 3.
 
@@ -131,7 +128,7 @@ For the ordinary layout, when step 1's source is gitignored, or the user calls t
    Review brief: "Review the project design document `<path>` (a companion: it and the source sections it cites). Report, never rewrite. Find: contradictions across sections; sections setup reads (Who builds it, Features by area, Look and feel, Scope: first build, How) vague, open or unasked; anything the first build needs that is missing; detail the user never gave. Each finding: section, the problem, why it matters for the first build, one question for the user. Ranked by build impact."
 3. Playback on one screen: each heading with one line. Wait for the user's yes. Then the status line reads `Status: v1 agreed <date>`.
 4. `knowledge.py decide`: one note, decision = the document at v1 at its path. Answers given inside the phase live in the document, not in notes. Later changes: a note each. Chat: no note (no knowledge store); the status line records the yes.
-5. Project guide (AGENTS.md for a pair, otherwise CLAUDE.md) "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says:
+5. Project guide: "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says:
    - One id: `Licence: <SPDX id> (LICENSE)`; Apache-2.0, GPL, AGPL, MPL, CC BY and CC BY-SA add `Copyright <year> <holder>.`; MIT, PolyForm-Noncommercial-1.0.0 and CC0-1.0 add nothing (the file carries it, or none applies).
    - Code and assets: `Code: <id>. Assets: <id>.` (texts in `LICENSES/`), plus the copyright line when either id takes one; assets none: `Assets: all rights reserved.`
    - none: `All rights reserved.` (any visibility: no probing).
@@ -147,7 +144,7 @@ For the ordinary layout, when step 1's source is gitignored, or the user calls t
    - `code: <id>; assets: <id or none>`: REUSE layout: `LICENSES/<id>.txt` per id, verbatim shell copies (MIT placeholder kept), no root `LICENSE`. Per-file marking: SPDX headers in files that take comments (step 8's skeleton, kept by the project guide rule) and a `<file>.license` sidecar for each licensed asset that cannot (images, audio, binaries), written when the asset is added; both hold the two SPDX lines (Setup reads the document, step 8's licence). Assets none: no sidecar, the README says so; on a public repo recommend keeping the assets out of it.
    - No shipped text for the id. No holder named (no `holder:` in the line, or the one-page placeholder left unfilled). A Licence line holding a gap (a companion whose source is silent). Each: no licence file; one Open questions line naming what is missing; the user decides.
    - none (all rights reserved): no licence file.
-7. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, `CLAUDE.md`, `AGENTS.md` (approved pair only), README.md, `.gitignore`, `.gitattributes`, `LICENSE`, `LICENSES/` (when written). For a pair, show both guides first. Stage each reviewed path explicitly before the commit. In all other layouts leave AGENTS.md alone. Give the user a markdown link to the document.
+7. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, the project guide (and the one-line `CLAUDE.md` where written), README.md, `.gitignore`, `.gitattributes`, `LICENSE`, `LICENSES/` (when written). Stage each reviewed path explicitly before the commit. Give the user a markdown link to the document.
 
 ## Resume
 
@@ -156,7 +153,7 @@ For the ordinary layout, when step 1's source is gitignored, or the user calls t
 - A staged roster or declines alone leave the project part unfilled. Preserve both on resume. Use the saved timing for each role.
 - A resume in a new session: `sessions.py register --note "<what it handles>" --coordinator` first (it takes over when the old holder is not running).
 - `Status: draft (...)`: read `<depth>` and `<k>` from the line, re-read this file and the document, say the size left (Size and pace), and continue at the first open section (Depth). Do not re-ask what the document answers.
-- `Status: v1 agreed`: End of phase items 4-7 first (the v1 note, project guide and README lines, licence files, the commit including both paths for a pair), each checked and finished where missing; then setup from step 3 (an adopt: Apply, whose one diff holds items 5-6). Each step checks its own output first and skips what is done.
+- `Status: v1 agreed`: End of phase items 4-7 first (the v1 note, project guide and README lines, licence files, the commit), each checked and finished where missing; then setup from step 3 (an adopt: Apply, whose one diff holds items 5-6). Each step checks its own output first and skips what is done.
 - Done steps are checked, not redone: never overwrite an existing `docs/design/design.md`, nor any other file that exists.
 
 ## Setup reads the document
@@ -187,7 +184,7 @@ Skip dependency checks for local solo owner use. For delivery or hosting (even p
 dependencies' licences from package manager's metadata (unknown stays unknown, never guessed). Check against Licence
 using the stacks skill's licences piece and traps. Flag GPL or AGPL in a permissive, source-available or closed product
 and AGPL in a hosted service. Log conflicts in Open questions for the user to decide.
-Choose language by runtime (Sinter `rules/languages.md`). Check code name is not a well-known package name in the stack's registry.
+Choose language by runtime (stacks skill, `choose.md`, Languages). Check code name is not a well-known package name in the stack's registry.
 
 Step 8's licence, from the Licence line:
 - The manifest's licence field carries the SPDX id; code and assets: the code id, or `<code id> AND <assets id>` (such as `MIT AND CC-BY-4.0`) when the package ships the assets.
@@ -196,6 +193,6 @@ Step 8's licence, from the Licence line:
   - Cargo.toml `license`; none: no field, `publish = false`.
   - Gradle: use the existing publication's licence metadata if configured and the licence is settled. With no publication, keep the licence files alone. Never add publishing just to carry a licence or invent a build field.
   - No manifest: nothing.
-- Licensed: files that take comments open with `SPDX-License-Identifier: <id>` (the file's own licence id: code or assets) and `SPDX-FileCopyrightText: <year> <holder>`; a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar with the same two lines. Keep this rule under AGENTS.md Architecture rules for a pair, otherwise CLAUDE.md Architecture rules.
+- Licensed: files that take comments open with `SPDX-License-Identifier: <id>` (the file's own licence id: code or assets) and `SPDX-FileCopyrightText: <year> <holder>`; a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar with the same two lines. Keep this rule under the project guide's Architecture rules.
 
-The setup session writes the document until step 10 (picks from steps 3 and 4 written back, committed again); then the project manager.
+The setup session writes the document until step 10 (picks from steps 3 and 4 written back, committed again); then the project manager, or the building session while that role is only planned.

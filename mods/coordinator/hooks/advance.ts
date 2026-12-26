@@ -104,7 +104,7 @@ export const firstJobId = (body: string): number | null => {
 // Who sent a Done (spec D3 step 2): the wrapper's from-name and from, its addresses (from-name first); else the owner
 // of the first job the body names (the board's jobs). Null: unknown, the Done is delivered.
 export type DoneSender = { addresses: string[] } | { sessionId: string; name: string }
-type JobOwner = { id: number; owner: { id: string; name: string } }
+export type JobOwner = { id: number; owner: { id: string; name: string } }
 export const senderOf = (delivery: Delivery, jobs: readonly JobOwner[]): DoneSender | null => {
   const addresses = [delivery.fromName, delivery.from].filter((a): a is string => a !== null)
   if (addresses.length > 0) return { addresses }

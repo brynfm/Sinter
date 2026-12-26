@@ -3,9 +3,15 @@
 // call past its timeout moves to the background and keeps running, so nothing ever ends such a search. Acts in every
 // project: the cost is the machine's. Pure. What it cannot read (a variable, a script's own walk) it lets through.
 // Blind spots (j439): a command built at run time (`iex $text`, `& $name`, `bash -c "$cmd"`), an alias or function
-// set in a profile (`function ff { gci -r C:/ }`), PowerShell splatting (`gci @options`): read as no search.
+// set in a profile (`function ff { gci -r C:/ }`), PowerShell splatting (`gci @options`): read as no search. A link to
+// a drive or home, a cd to a share or a device path: not followed (no disk here).
 
 import { cmdName, colonOf, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE, type Command } from './shell.ts'
+
+// A drive typed as its administrative share (`//localhost/C$/x`) or a device path (`//?/C:/x`)
+const SHARE_DRIVE = /^\/\/[^/]+\/([a-zA-Z])\$(?=\/|$)/
+const DEVICE_DRIVE = /^\/\/[?.]\/(?=[a-zA-Z]:)/
+const HOMES_LINK = /^([a-z]:)\/documents and settings(?=\/|$)/ // on every Windows, to Users
 
 const MAX_DEPTH = 3 // `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
 
@@ -14,7 +20,11 @@ const MAX_DEPTH = 3 // `find / -maxdepth 2`: a bounded look at the top of a driv
 export const drivePath = (path: string, dir: string | null, home?: string, shell?: Command['shell']): boolean => {
   if (path === '') return false
   // Cut from the first segment holding a wildcard: `C:\*.sln`, `C:\Users\*\x` search from `C:/`, `C:/Users/` (D-F9).
-  const text = path.replace(/\\/g, '/').replace(/\/[^/]*[*?].*$/, '/')
+  const text = path
+    .replace(/\\/g, '/')
+    .replace(DEVICE_DRIVE, '')
+    .replace(SHARE_DRIVE, '$1:')
+    .replace(/\/[^/]*[*?].*$/, '/')
   if (VARIABLE.test(text.replace(/\/+$/, ''))) return true
   if (/^\/+$/.test(text) || (shell !== 'powershell' && /^\/mnt\/[a-zA-Z]\/*$/.test(text))) return true
   const posix = dir?.startsWith('/') ?? false
@@ -28,7 +38,7 @@ export const drivePath = (path: string, dir: string | null, home?: string, shell
   if (full === null) return false
   const same = (value: string) => {
     const clean = value.replace(/\\/g, '/').replace(/\/+$/, '')
-    return posix ? clean : clean.toLowerCase()
+    return posix ? clean : clean.toLowerCase().replace(HOMES_LINK, '$1/users')
   }
   const target = same(full)
   if (target === '' || /^[a-z]:$/.test(target)) return true

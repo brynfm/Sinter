@@ -119,13 +119,28 @@ def test_cleared_work_goes_until_its_grant_is_spent_then_the_batch_is_used_up(tm
     assert data['status']['doing'] == 'attachments task 7'
 
 
+@pytest.mark.parametrize('waited', [False, True])
+def test_a_grant_a_day_roll_carried_is_not_filled_up_again(tmp_path, capsys, waited):
+    """Fault: the first start of the new day, granted or waited for, drops what the grant paid for the day before."""
+    paced(tmp_path, grants={SID_A: {**GRANT, 'granted': '2026-10-05T13:00:00Z'}})
+    spent = [{'day': '2026-10-05T09:00:00Z', 'task': f'attachments task {n}', 'at': '2026-10-05T14:00:00Z', 'by': 'grant',
+              'grant': stamp} for n, stamp in ((3, '2026-10-05T10:00:00Z'), (5, '2026-10-05T13:00:00Z'))]
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')], starts=spent)
+    put_file(tmp_path, SID_B, 'Craft.', **({'waiting': wait_on(SID_A, 'guns', job='fit the craft guns')} if waited else {}))
+    if waited:
+        assert go(tmp_path, entry='j1') == 0
+    assert [go(tmp_path, f'attachments task {n}') for n in (6, 7, 8)] == [0, 0, 3]
+    assert [start['task'] for start in read_file(tmp_path)['starts']] == [
+        'attachments task 5', *(['fit the craft guns'] if waited else []), 'attachments task 6', 'attachments task 7']
+
+
 def test_cleared_work_goes_on_after_the_coordinator_closes_then_go_says_to_tell_the_user(tmp_path, capsys):
     paced(tmp_path, grants={SID_A: {**GRANT, 'count': 1}})
     gone = {102: State.GONE}
     assert go(tmp_path, 'attachments task 5', states=gone) == 0
     assert go(tmp_path, 'attachments task 6', states=gone) == 3
-    assert capsys.readouterr().out.splitlines()[-1] == ('The coordinator is not running: tell Robin in one line and '
-                                                        'stop.')
+    stopped, why = capsys.readouterr().out.splitlines()[-2:]
+    assert stopped == 'The coordinator is not running: tell Robin in one line and stop.' and 'its chat is closed' in why
 
 
 def test_with_no_day_open_or_the_day_closed_work_waits(tmp_path, capsys):
@@ -329,11 +344,24 @@ def test_go_task_cannot_spend_a_grant_after_clearance_is_lost(tmp_path, current,
 
 
 def test_go_task_preserves_words_and_resolves_a_leading_handle(tmp_path):
-    named_grant(tmp_path, 'j1, j2', count=2)
+    named_grant(tmp_path, 'j1, j2', count=3)
     assert go(tmp_path, task='Check the notes about j99') == 0
     assert go(tmp_path, task='j2: first step') == 0
     assert [s['task'] for s in read_file(tmp_path)['starts']] == ['Check the notes about j99', 'Paint it']
     assert [job['id'] for job in jobs_of(tmp_path) if job['current']] == [2]
+
+
+def test_go_for_a_task_the_grant_does_not_name_leaves_each_named_job_its_start(tmp_path, capsys):
+    named_grant(tmp_path, 'j1, j2', count=3)
+    assert go(tmp_path, task='Check the notes') == 0
+    capsys.readouterr()
+    assert go(tmp_path, task='Deploy the shop') == sessions.STOP
+    assert capsys.readouterr().out.startswith('Not cleared: what is left of your grant is for j1, j2, and this names none.')
+    assert go(tmp_path, entry='j1') == 0
+    capsys.readouterr()
+    assert go(tmp_path, task='Deploy the shop') == sessions.STOP
+    assert 'for j2, and this' in capsys.readouterr().out
+    assert go(tmp_path, entry='j2') == 0
 
 
 def test_go_for_a_job_under_a_grant_naming_no_jobs_goes(tmp_path, capsys):
@@ -643,11 +671,11 @@ def test_a_workspace_session_in_no_space_or_a_space_without_folders_hears_none_n
 
 def test_a_space_name_holding_a_quote_mark_is_quoted_to_paste_whole(tmp_path, capsys):  # j226 review M2
     crew(tmp_path)
-    for name in ('Say "hi"', "Bob's game", 'Both \'"'):
+    for name in ('Say "hi"', "Bob's game", 'R&D;$(id)'):
         workspace(tmp_path, sessions.Space(name, 'the play.', ('guns',)))
         assert go(tmp_path, 'attachments task 5') == 0
     assert capsys.readouterr().out == ''.join(f'Go (no coordinator here).\n{NONE_NAMED.format(shown)}\n'
-                                              for shown in ('\'Say "hi"\'', '"Bob\'s game"', '<space>'))
+                                              for shown in ('<space>', '"Bob\'s game"', "'R&D;$(id)'"))
 
 
 def test_the_workspace_coordinator_hears_no_repository_line(tmp_path, capsys):  # j225 review M1: noise per task
@@ -1062,7 +1090,8 @@ def test_failed_stuck_clear_still_goes(tmp_path, capsys, monkeypatch):
 
 PAID = 'Pi paid spend at 91% of anthropic\'s cap: stop.'
 PAID_DAY = sessions_coordination.Day('2026-10-06T09:00:00Z', '', False, 3, None)
-PAID_COORDINATOR = sessions_coordination.Coordinator(SID_C, 102, START + 102, '2026-10-06T08:00:00Z', {}, PAID_DAY)
+PAID_COORDINATOR = sessions_coordination.Coordinator(holder=SID_C, pid=102, proc_start=START + 102, since='2026-10-06T08:00:00Z',
+                                                      data={}, day=PAID_DAY)
 
 
 def paid_start(task):

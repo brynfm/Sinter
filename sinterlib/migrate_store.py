@@ -24,6 +24,7 @@ from typing import Callable, Iterable, Iterator
 
 from sinterlib import config
 from sinterlib.old_names import MIGRATED_MARK
+from sinterlib.store_scan import foreign_journal
 
 SQLITE_HEADER = b'SQLite format 3\x00'
 SQLITE_SIDECARS = ('-wal', '-shm', '.lock')  # name endings: never hashed, never listed (rev 4.2 I-3)
@@ -140,6 +141,8 @@ def _scratch_connection(path: Path) -> Iterator[sqlite3.Connection]:
             beside = path.with_name(path.name + sidecar)
             if beside.is_file():
                 shutil.copyfile(beside, copy.with_name(copy.name + sidecar))
+        if foreign_journal(copy) is not None:  # the copy, which is the one played back: the source's may change
+            raise SqliteCopyError(f'{path}-journal was not written by Sinter: move it aside, then run migrate again')
         connection = sqlite3.connect(copy)
         try:
             yield connection

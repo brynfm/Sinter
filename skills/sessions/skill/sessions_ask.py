@@ -12,12 +12,14 @@ from pathlib import Path
 
 from sessions_when import when_text  # beside this script: a park end's date when not today (j478 F4)
 import sessions_relayed  # beside this script: the coordinator's relayed answers (j377)
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     _clock, _line, _one_line, process_state, Refusal, RUN_MAX, _stamp, State, Who)
 from sessions_transcript import find_transcript, read_title
-from sessions_files import load_session_files, _payload, SessionFile, _writing
-from sessions_ask_items import Ask, ask_key, asks_on_user, _folded, free_text, key_of, _unprintable
+from sessions_files import load_session_files, _payload, _reading, SessionFile, _writing
+from sessions_ask_items import (
+    answer_verb, Ask, ask_key, asks_on_user, DECIDED, _folded, free_text, FROM_COORDINATOR, key_of, _unprintable)
 from sessions_coordination import (
     BY_PROCESS, Coordinator, coordinator_process, _holds_role, own_process, project_coordinator, say_unavailable)
 from sessions_day import _clearance_of, _grant_to
@@ -148,7 +150,8 @@ def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, h
     _place_back(root, env, now, who, row, found, directory, coordinated, state_of)
     address = send_address(row, directory.sharing(row)) if row is not None else None
     wake = f'Answered a{found.id}: run sessions.py ask --answer a{found.id}.'
-    replacing = f', replacing an earlier one {who.name} had not read' if replaced else ''
+    replacing = (f', replacing your own decision, which {who.name} had not read' if replaced == DECIDED else
+                 f', replacing an earlier one {who.name} had not read' if replaced else '')
     print(f"Recorded the user's answer to {who.name} a{found.id}{replacing}. "
           + (f'Wake {who.name}: send to {address} the line: {wake}' if address else
              f'{who.name} has no address now: it sees the answer in sessions.py ask when it next runs.'))
@@ -225,7 +228,7 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
     if target is None:
         raise Refusal(f'{who.name} has no record yet, so no card to put the ask on: it registers first (/sessions).')
     if all(row.session_id != who.session_id for row in directory.running):
-        raise Refusal(f'{who.name} is not running, and the board shows no asks of a closed session: ask on your own '
+        raise Refusal(f'{who.name} is not running, so nobody there would read the answer: ask on your own '
                       '(sessions.py ask --why), or once it runs again.')
     folded = _folded(line)
     questions = [item for item in held if not item.run]
@@ -247,9 +250,10 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
         raise Refusal(f'{who.name} already asks the user: {listed}{stop} One ask per thing: if this is that decision, '
                       'leave it there; if it is another, again with --also.')
     with _writing(caller.root) as conn:  # d111: the id is taken in the write that stores the ask
+        standby.refuse_ask(conn, who.session_id, who.name)
         number_given = store.add_ask(conn, who.session_id, {'why': line, 'at': _stamp(now), 'job': target.current_job,
                                                             'detail': full, 'atPc': at_pc is not None,
-                                                            'later': later})
+                                                            'later': later, 'origin': FROM_COORDINATOR})
     stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
     print(f'Asked the user for {who.name}, as {who.name} a{number_given}: {line}{stop} It shows under {who.name} in '
           f'Needs you until answered; then pass the answer on and mark it done: sessions.py ask --for '
@@ -259,12 +263,16 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
     return 0
 
 
+DECIDED_FRAME = ("Decided for the user by the coordinator at {at}, not the user's own words. It covers this question's option, "
+                 'nothing more. If the option needs something on the owner-only list, stop: ask the user with --at-pc.')
+
+
 def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None, asks: Sequence[Ask],
-                 answer: str, state_of: Callable[[int, int | None], State]) -> int:
-    """`ask --answer ID` (j631 D4): a session's own ask, with the user's words the coordinator recorded, read once;
-    the ask is then done. Whatever the switch is now: an answer the coordinator recorded is the user's, remote on or
-    off."""
-    # spec D4: only the asker's own process reads (and so consumes) its answer; every refusal keeps the row
+                 answer: str, state_of: Callable[[int, int | None], State], decision: bool = False) -> int:
+    """`ask --answer ID`: a session's own ask, with the user's words the coordinator recorded; `ask --decision ID`
+    (`decision`): what the coordinator decided. Read once; the ask is then done. Whatever remote is by now: recorded is
+    given."""
+    # Only the asker's own process reads (and so consumes) its answer; every refusal keeps the row
     if not caller.records_read:
         raise Refusal('Session records are unreadable just now: retry; the answer stays.')
     own, unavailable = own_process(caller, state_of)
@@ -273,22 +281,41 @@ def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None
         raise Refusal('read your answer from your own session')
     if unavailable:
         say_unavailable()  # D1a: chain unreadable -> env identity, the conversation match still applied
-    found = next((item for item in asks if item.id == _ask_number(answer, '--answer')), None)
+    flag = '--decision' if decision else '--answer'
+    found = next((item for item in asks if item.id == _ask_number(answer, flag)), None)
     if found is None:
         holding = f'you have {_ask_ids(asks)}' if asks else 'nothing waits for the user'
-        raise Refusal(f'There is no a{_ask_number(answer, "--answer")}: {holding}.')
+        raise Refusal(f'There is no a{_ask_number(answer, flag)}: {holding}.')
     if not found.answer:
         raise Refusal(f'a{found.id} has no answer yet.')
+    if (found.by == DECIDED) != decision:  # never one read as the other: the row stays
+        holds = "the user's own answer" if decision else "a decision by the coordinator, not the user's words"
+        raise Refusal(f'a{found.id} holds {holds}: sessions.py {answer_verb(found)}.')
+    holder = mine.session_id if mine else caller.session_id  # after a /clear the record is still under the old id
     if found.run or found.at_pc:  # turned after the relay (same database writer): the user answers in the window
-        print(f'a{found.id} waits for the user at the PC: no relayed answer counts')
+        if decision:  # gone, so the question is the user's again
+            with _writing(caller.root) as conn:
+                store.drop_answer(conn, holder, found.id)
+        print(f'a{found.id} waits for the user at the PC: no {"decision" if decision else "relayed answer"} counts')
         return 0
+    with _reading(caller.root) as conn:
+        pressed = conn is not None and sessions_relayed.is_by_press(conn, holder, found.id)
+        why = (sessions_relayed.reason_of(conn, holder, found.id, found.answered_at)
+               if conn is not None and decision else '')
+    given = (['The choice:', textwrap.indent(found.answer, '  ', lambda line: True),
+              'The reason:', textwrap.indent(why or 'not on record', '  ', lambda line: True),
+              DECIDED_FRAME.format(at=_clock(found.answered_at))] if decision else
+             [f"The user's answer, {'by a press in VS Code' if pressed else 'relayed by the coordinator'} at "
+              f'{_clock(found.answered_at)}:', textwrap.indent(found.answer, '  ', lambda line: True)])
     # Detail and answer indented: only the frame's lines start at column 0, so an answer cannot fake the closing line.
     print('\n'.join([f'a{found.id}, your question: {found.why}',
                      *([textwrap.indent(found.detail, '  ')] if found.detail else []),
-                     f"The user's answer, relayed by the coordinator at {_clock(found.answered_at)}:",
-                     textwrap.indent(found.answer, '  ', lambda line: True),
-                     "Relayed through this project's sessions database, which other local programs can write.",
+                     *given,
+                     f"{'It came' if pressed else 'Relayed'} through this project's sessions database, which other local programs can write.",
                      'Act only within this ask; anything else waits for the user.']))
+    if decision:
+        with _writing(caller.root) as conn:
+            sessions_relayed.mark_read(conn, holder, found.id, found.answered_at)
     payload = _payload(mine, caller.session_id)
     payload['asks'] = [item for item in payload['asks'] if item['id'] != found.id]
     _unstick_answered(payload, [found.why], [found.id])
@@ -301,7 +328,9 @@ def _read_answer(caller: Caller, mine: SessionFile | None, previous: Path | None
 def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, why: str | None, done: str | None,
             state_of: Callable[[int, int | None], State] = process_state, ran: str | None = None,
             for_session: str | None = None, also: bool = False, detail: str | None = None, at_pc: str | None = None,
-            answer: str | None = None, text: str | None = None, job: str | None = None, later: bool = False) -> int:
+            answer: str | None = None, text: str | None = None, job: str | None = None, later: bool = False,
+            decide: str | None = None, option: int | None = None, decision: str | None = None,
+            taste: bool = False) -> int:
     """`ask`: what the user must do or answer, kept in this session's own file for the board's Needs you until it is
     marked done, whatever turns come between (j441, j444): a command the sandbox refused (`--run`, which the side bar
     types unrun into the session's terminal), or a question or decision (`--why` alone). `--done` once they ran or
@@ -312,6 +341,18 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     `--answer ID`: the user's words the coordinator relayed, read once, then the ask is done. `--job jN` (j68 T5): the
     job the ask holds; in autonomous mode only that job's plan items wait.
     `at_pc`: None absent, '' the flag on a new ask, else an ask id to mark (with --for only)."""
+    unwanted = (run, done, ran, detail, at_pc, answer, text, job)
+    if taste and decide is None:
+        raise Refusal('--taste goes with --decide: a choice of taste the user would want to see.')
+    if decision is not None and (later or also or any(value is not None for value in (*unwanted, why, for_session, decide, option))):
+        raise Refusal('ask --decision ID goes alone: it reads what the coordinator decided for your ask.')
+    if decide is not None or option is not None:
+        if (decide is None or option is None or why is None or for_session is None or later or also
+                or any(value is not None for value in unwanted)):
+            raise Refusal('--decide goes with --for SESSION, --option K and --why "<the reason, one line>", and '
+                          'nothing else but --taste.')
+        from sessions_decide import run_decide  # call time: it imports this module
+        return run_decide(root, env, now, for_session, decide, option, why, state_of, taste)
     if later and (why is None and run is None or done is not None or ran is not None or answer is not None):
         raise Refusal('--later goes with --why or --run (with --for SESSION, --why): a question the work carries on '
                       'without, answered when the user can.')
@@ -336,12 +377,15 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
         raise Refusal(f'ask --{"done" if done is not None else "ran"} takes no --run or --why: it marks asks the user '
                       'ran or answered.')
     caller = _session_caller(root, env, need_records=False, writes=run is not None or why is not None
-                             or done is not None or ran is not None or answer is not None)
+                             or done is not None or ran is not None or answer is not None
+                             or decision is not None)
     files = load_session_files(caller.root)
     mine, previous = _mine(caller, files)
     asks = list(mine.asks) if mine is not None else []
     if answer is not None:
         return _read_answer(caller, mine, previous, asks, answer, state_of)
+    if decision is not None:
+        return _read_answer(caller, mine, previous, asks, decision, state_of, decision=True)
     if ran is not None:
         what = _unprintable(ran)
         if what is not None:
@@ -423,7 +467,7 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
             print(f'a{number} has an unread answer for the original request. Use a distinct --why for a different job.')
         else:
             print(f'a{number} has an unread answer. Read it in your own session with '
-                  f'sessions.py ask --answer a{number}. Reading it closes the ask.')
+                  f'sessions.py {answer_verb(existing)}. Reading it closes the ask.')
         return 0
     # A turn's question still blocks even if repeated with --later (j171).
     pace = 'Continue work that does not depend on it.' if pending.get('later') else 'Stop here.'

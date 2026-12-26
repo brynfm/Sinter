@@ -10,6 +10,8 @@
     python sinter.py install --apply --unproven   a commit the canary machine has not installed cleanly
                                                 (only on the user's yes)
     python sinter.py install --harness antigravity ...   Sinter as a Google Antigravity plugin (~/.gemini)
+    python sinter.py install --harness codex    Sinter for OpenAI Codex (~/.codex, ~/.agents, its own ~/.sinter)
+    python sinter.py install --main TOOL        your main tool here: claude, antigravity or codex
     python sinter.py status [--brief]           how this machine differs from Sinter
     python sinter.py adopt ID                   keep this machine's edit: copy it into Sinter
     python sinter.py keep-local PATH            this machine's own: status stops listing it
@@ -74,15 +76,19 @@ HERE = Path(__file__).resolve().parent
 # j462: commands that read or write the Claude config folder refuse a relative CLAUDE_CONFIG_DIR; packaging ones never
 CONFIG_COMMANDS = ('install', 'status', 'adopt', 'clear-allow', 'keep-local', 'uninstall', 'rollback', 'copy-plugins',
                    'packs', 'restore-stores', 'profile')
+UPDATE_ALL = 'update takes no --harness: it updates every tool Sinter is installed for here. Nothing was written.'
 sys.path.insert(0, str(HERE))
 
 from sinterlib import account_window  # noqa: E402
 from sinterlib import admin_kit  # noqa: E402
 from sinterlib import antigravity  # noqa: E402
+from sinterlib import antigravity_install  # noqa: E402
 from sinterlib import chat_pack  # noqa: E402
 from sinterlib import codex_install  # noqa: E402
+from sinterlib import codex_status  # noqa: E402
 from sinterlib import codex_uninstall  # noqa: E402
 from sinterlib import apply as applying  # noqa: E402
+from sinterlib import cache_place  # noqa: E402
 from sinterlib import clear_allow  # noqa: E402
 from sinterlib import config  # noqa: E402
 from sinterlib import contribute  # noqa: E402
@@ -90,11 +96,10 @@ from sinterlib import core_pieces  # noqa: E402
 from sinterlib import devmachine  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
-from sinterlib import full_pass  # noqa: E402
 from sinterlib import guide  # noqa: E402
 from sinterlib import install_doc  # noqa: E402
-from sinterlib import level_note  # noqa: E402
-from sinterlib import machine_tokens  # noqa: E402
+from sinterlib import install_steps  # noqa: E402
+from sinterlib import main_tool  # noqa: E402
 from sinterlib import migrate_install  # noqa: E402
 from sinterlib import migrate_plan  # noqa: E402
 from sinterlib import notice  # noqa: E402
@@ -104,16 +109,21 @@ from sinterlib import outside_moved  # noqa: E402
 from sinterlib import outside_settle  # noqa: E402
 from sinterlib import pack as packing  # noqa: E402
 from sinterlib import packs  # noqa: E402
+from sinterlib import pi_install  # noqa: E402
 from sinterlib import pi_session  # noqa: E402
+from sinterlib import pi_uninstall  # noqa: E402
 from sinterlib import plan as planning  # noqa: E402
 from sinterlib import plugin_copies  # noqa: E402
 from sinterlib import profile_tier  # noqa: E402
-from sinterlib import proven  # noqa: E402
 from sinterlib import publish as publishing  # noqa: E402
 from sinterlib import publish_repo  # noqa: E402
 from sinterlib import rollback as rolling  # noqa: E402
+from sinterlib import roots  # noqa: E402
+from sinterlib import store_handover  # noqa: E402
+from sinterlib import store_move  # noqa: E402
 from sinterlib import store_restore  # noqa: E402
 from sinterlib import status as statusing  # noqa: E402
+from sinterlib import tool_list  # noqa: E402
 from sinterlib import uninstall as uninstalling  # noqa: E402
 from sinterlib import update as updating  # noqa: E402
 from sinterlib import update_check  # noqa: E402
@@ -132,6 +142,15 @@ def run_python(command: str) -> bool:
         return False
 
 
+def _listed_harness(machine_file) -> str | None:
+    """The list file's "harness" value; None when absent or unreadable (config.load reports a bad list)."""
+    try:
+        data = json.loads(Path(machine_file).read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return None
+    return data.get('harness') if isinstance(data, dict) else None
+
+
 def _context(sinter_dir: Path, env, record, machine, machine_file=None, root=None, harness=None, harness_given=False,
              contribute_flag=None):
     """The machine's context through the one list seam (config.machine_source); a list other than the recorded one,
@@ -139,11 +158,16 @@ def _context(sinter_dir: Path, env, record, machine, machine_file=None, root=Non
     was passed; without it, a refusal from an Antigravity record names --harness claude."""
     if machine and machine_file is not None:
         raise config.Refusal('--machine and --machine-file each name a machine list: pass one.')
+    if machine_file is not None and not harness_given:  # before the recorded name: Claude is always installed first
+        listed = _listed_harness(machine_file)
+        if listed in (config.CODEX, config.PI) and (harness is None or harness.name != listed):
+            raise config.Refusal(f'The machine list {config.posix(Path(machine_file))} says "harness": "{listed}": pass '
+                                 f'--harness {listed}. Nothing was written.')
     named = config.LOCAL if machine_file is not None else machine
     recorded = config.list_name(sinter_dir, record.machine) if record.machine else ''  # an old name: its kind (j104)
     if named and recorded and config.list_name(sinter_dir, named) != recorded:
-        other = (' That is the Antigravity install; for Claude Code, add --harness claude.'
-                 if record.harness == config.ANTIGRAVITY and not harness_given else '')
+        other = (f' That is the {main_tool.NAMES[record.harness]} install; for Claude Code, add --harness claude.'
+                 if record.harness in (config.ANTIGRAVITY, config.CODEX) and not harness_given else '')
         raise config.Refusal(f'This machine is recorded as "{recorded}"; pass that name, or none.{other}')
     name = named or record.machine
     if not name:
@@ -166,25 +190,36 @@ def _canary(sinter_dir: Path, env, choice) -> bool:
 
 
 def _install_flags(args, context) -> str:
-    """The flags `Write it:` repeats: the list (a local one already recorded needs none), a new --root, a new
-    --contribute, the harness."""
-    if args.machine_file is not None:
-        flags = [f'--machine-file "{config.posix(Path(args.machine_file).absolute())}"']
-    else:
-        flags = [] if context.machine_name == config.LOCAL else [f'--machine {context.machine_name}']
-    if args.root is not None:
-        flags.append(f'--root "{context.values["root"]}"')
-    if args.contribute is not None:
-        flags.append(f'--contribute {args.contribute}')
+    """The flags `Write it:` repeats."""
+    flags = install_steps.flags(args, context)
     if args.sandbox:
         flags.append('--sandbox')
     if args.skip_editor_extensions:
         flags.append('--skip-editor-extensions')
     if args.harness:
         flags.append(f'--harness {args.harness}')
-    elif context.harness == config.ANTIGRAVITY:  # a record or the list chose it: bare, it would pick Claude beside one
-        flags.append(f'--harness {config.ANTIGRAVITY}')
     return ' '.join(flags)
+
+
+def _addressed(env, choice, command: str, lines: list) -> list:
+    return main_tool.addressed(env, choice.name, lines) if choice and command in CONFIG_COMMANDS else lines
+
+
+def _with_main_tool(env, lines: list, gone: str, applied: bool) -> tuple[list, bool]:
+    """(an uninstall's lines and which tool is the main one without `gone`, whether that note is still there although
+    everything else went); the closing line stays last (Claude's apply closes with a list)."""
+    try:
+        root = roots.install_root(env)[0] if gone == config.CODEX else config.config_dir(env)
+    except config.Refusal:  # several account folders: each keeps its value
+        return lines, False
+    try:
+        said, failed = main_tool.at_uninstall(env, root, gone, applied), False
+    except OSError as error:
+        if not applied:
+            raise
+        said = [main_tool.FILE_LEFT.format(error=error, path=config.posix(main_tool.file(root)))]
+        failed = True
+    return (lines + said if applied and gone == config.CLAUDE else lines[:-1] + said + lines[-1:]), failed
 
 
 def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
@@ -199,6 +234,8 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     install.add_argument('--root', metavar='FOLDER', help='your projects folder ({root}); with --apply, recorded')
     install.add_argument('--contribute', choices=contribute.ANSWERS,
                          help='contribute back to Sinter (off until answered); with --apply, recorded')
+    install.add_argument('--main', choices=tuple(main_tool.NAMES), help='your main tool on this machine: it must be installed '
+                         'here already or by this install; with --apply, recorded')
     install.add_argument('--apply', action='store_true')
     install.add_argument('--discard', action='append', default=[], metavar='ID')
     install.add_argument('--skip-editor-extensions', action='store_true',
@@ -231,8 +268,8 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     profile.add_argument('--apply', action='store_true', help='with --tier: the install that follows writes')
     for harnessed in (install, status, adopt, keep, uninstall, profile):
         harnessed.add_argument('--harness', choices=config.HARNESSES,
-                               help="claude (default), antigravity or codex (only when named); else the install "
-                                    "recorded here, else the list's")
+                               help='claude, antigravity, codex or pi (pi only when named); else your main tool for '
+                                    'install, status and uninstall, and the first one installed here for the others')
     rollback = sub.add_parser('rollback', help='undo the last install from its backup (a second rollback redoes it); '
                               'plan first')
     rollback.add_argument('--apply', action='store_true', help='do it, after a backup of what it changes')
@@ -328,14 +365,17 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     return parser
 
 
-def _codex_command(argv) -> str | None:
-    """F-8: the command `--harness codex` names when that command is not built for Codex (its parser may have no
-    --harness, so argparse would answer with usage); else None. The command = the first word not an option."""
+def _gated_command(argv) -> str | None:
+    """F-8: the refusal when `--harness codex` or `--harness pi` names a command not built for it (its parser may have
+    no --harness, so argparse would answer with usage); else None. The command = the first word not an option."""
     words = list(sys.argv[1:] if argv is None else argv)
-    named = '--harness=codex' in words or any(word == '--harness' and following == config.CODEX
-                                               for word, following in zip(words, words[1:]))
     command = next((word for word in words if not word.startswith('-')), None)
-    return command if named and command is not None and command not in config.traits(config.CODEX).commands else None
+    for harness, refusal in config.NOT_BUILT.items():
+        named = f'--harness={harness}' in words or any(word == '--harness' and following == harness
+                                                       for word, following in zip(words, words[1:]))
+        if named and command is not None and command not in config.traits(harness).commands:
+            return UPDATE_ALL if command == 'update' else refusal.format(what=command)
+    return None
 
 
 def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=None, planned_level='') -> int:
@@ -344,8 +384,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
     python_ok = run_python if python_ok is None else python_ok
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    if (command := _codex_command(argv)) is not None:  # before parsing, any record or state is read (review I1)
-        print(config.NOT_FOR_CODEX.format(what=command))
+    if (refusal := _gated_command(argv)) is not None:  # before parsing, any record or state is read (review I1)
+        print(refusal)
         return 1
     parser = build_parser(sinter_dir=sinter_dir)
     args = parser.parse_args(argv)
@@ -432,7 +472,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             print(message)
         return code
 
-    if args.command == 'status' and args.brief:
+    if args.command == 'status' and args.brief and config.CODEX != (args.harness or main_tool.bare(env)):
         line = notice.brief_line(sinter_dir, env)
         if line:
             print(line)
@@ -441,23 +481,28 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
     failed = False  # install --apply whose self-check says Check: FAIL (D1): its lines print, exit 1
     made, more = None, []  # install --apply: its backup folder; cause lines of its steps past the files (M2, M3)
     old_line = False  # status, uninstall's plan on an old install: its lines first (OLD_INSTALL_LINE, half runs)
+    choice = None
     try:
-        choice = config.select_harness(getattr(args, 'harness', None), env)
+        choice = config.select_harness(getattr(args, 'harness', None), env, args.command, getattr(args, 'main', None))
+        if choice.name in config.NOT_BUILT and args.command in CONFIG_COMMANDS \
+                and args.command not in config.traits(choice.name).commands:
+            raise config.Refusal(config.NOT_BUILT[choice.name].format(what=args.command))
         if args.command in CONFIG_COMMANDS and getattr(args, 'harness', None) != config.ANTIGRAVITY:
             # j462: Claude Code uses it as written; a relative one also hides Claude's record from select_harness
             config.require_absolute_config(env)
+        main_tool.refuse_unclear(sinter_dir, env, choice.name, choice.fixed, args.command, getattr(args, 'main', None),
+                                 bool(getattr(args, 'machine', None) or getattr(args, 'machine_file', None)))
         old = old_install.find(env, choice.name)  # I-6, rev 4.2 I-1: not migrated, or a migrate stopped half way
         if old is not None and old_install.refuses(args.command, getattr(args, 'apply', False)):
             raise config.Refusal(old.refusal(args.command))
         old_line = old is not None and args.command in ('status', 'uninstall')  # status reads translated (load_record)
-        if args.command == 'install' and not args.harness and choice.name == config.ANTIGRAVITY:
-            # j264 item 2: a record alone never sends a bare install to ~/.gemini: a plan says so, an apply refuses
-            if args.apply:
-                raise config.Refusal(config.ONLY_ANTIGRAVITY_APPLY)
-            choice = dataclasses.replace(choice, note='\n'.join(filter(None, (config.ONLY_ANTIGRAVITY, choice.note))))
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback', 'restore-stores') and \
                 choice.name == config.ANTIGRAVITY:
-            raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
+            raise config.Refusal(config.UNINSTALL_ANTIGRAVITY if args.command == 'uninstall' else
+                                 config.NOT_FOR_ANTIGRAVITY.format(what=args.command))
+        if not getattr(args, 'harness', None):  # at once: these commands print and end in several places
+            for line in main_tool.acts_on_lines(env, choice.name, args.command):
+                print(line)
         # final M5: rollback reads the record as bytes alone: a damaged one is what it may put back
         record = None if args.command in ('rollback', 'restore-stores') else planning.load_record(
             config.harness_dirs(env, choice.name)[1])
@@ -472,62 +517,66 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 raise config.Refusal('--uncommitted goes with --apply.')
             if args.unproven and not args.apply:
                 raise config.Refusal('--unproven goes with --apply.')
-            dirty = packing.install_dirty(sinter_dir)
+            dirty, own_writes = packing.install_dirty(sinter_dir), {}
             if dirty and args.apply and not args.uncommitted:
                 raise config.Refusal(f'Shipped files have uncommitted changes, and install copies the folder as it is: '
                                      f'commit them first, or pass --uncommitted to send them anyway '
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
+            listed, moving = [], None
+            if choice.name == config.CODEX:
+                moving, env = store_handover.for_codex(env, now)
+            if choice.name in (config.ANTIGRAVITY, config.CODEX):
+                record, listed = tool_list.settle(Path(sinter_dir), choice.name, record,
+                                                  config.harness_dirs(env, choice.name)[1], args.machine,
+                                                  args.machine_file)
+            if choice.name == config.PI:
+                record = pi_install.settle(record, args.machine, args.machine_file)
             context = _context(sinter_dir, env, record, args.machine, args.machine_file, args.root, choice,
                                bool(args.harness), args.contribute)
             context = dataclasses.replace(context, version=applying.sinter_version(sinter_dir))
             if planned_level:
                 context = config.with_level(context, planned_level)
             if context.harness == config.CODEX:  # I3: the whole Codex branch; no Claude or Antigravity step below runs
-                return codex_install.run(context, record, args, env, now, cwd=Path.cwd())
-            renamed = config.renamed_refusal(context, record)
-            if renamed:  # before any plan or write: a projects folder or profile never changes quietly
-                raise config.Refusal(renamed)
-            stopped = applying.stopped_rollback(context.data)  # final M1: else half-reverted files plan as edited
-            if stopped:
-                raise config.Refusal(f'A rollback stopped part way ({stopped}): finish it first with sinter.py rollback '
-                                     f'--apply. Nothing was written.')
-            canary = config.is_canary(context)
-            gated, proved = proven.gate(sinter_dir, canary)  # D4: other machines install what the canary proved
-            if args.apply and not proved and not args.unproven:
-                raise config.Refusal(proven.refusal(gated))
-            claude = context.harness == config.CLAUDE
-            full = claude and not config.files_only(context)  # files-only (j131): no extensions, packs, marketplace
+                return codex_install.run(context, record, args, env, now, cwd=Path.cwd(), listed=listed,
+                                         moving=moving)
+            if context.harness == config.PI:  # the whole Pi branch, as Codex's
+                return pi_install.run(context, record, args, env, now)
+            if context.harness == config.ANTIGRAVITY:  # the whole Antigravity branch
+                return antigravity_install.run(context, record, args, env, now, choice, python_ok, dirty, listed)
+            moving = store_handover.before_arrival(sinter_dir, env, now, args.main)
+            gated = install_steps.gates(context, record, args)
+            full = not config.files_only(context)  # else no extensions, packs, marketplace
             if args.skip_editor_extensions and not full:
-                raise config.Refusal('--skip-editor-extensions requires a full Claude Code installation.')
-            for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
-                if given and not claude:
-                    raise config.Refusal(config.CLAUDE_ONLY.format(what=flag))
+                raise config.Refusal(extensions.SKIP_NEEDS_FULL)
             if args.sandbox:
                 machine, added = config.with_sandbox_rule(context.machine, 'install --sandbox')
                 context = dataclasses.replace(context, machine=machine, sandbox=context.sandbox or added)
+            root = config.config_dir(env)
+            chosen, main_line = main_tool.at_install(env, root, context.harness, args.main, args.harness,
+                                                     main_tool.recorded(env), _install_flags(args, context))
+            applying.take_over_lists(context, record)
             items = planning.build(context, record)
-            declined = core_pieces.declined(context)  # R14: warned once, recorded by the apply; never refuses
-            warned = core_pieces.warning(declined or [], record.declined_pieces)
-            if args.apply and declined is not None:
-                record.declined_pieces = declined
+            notes = install_steps.notes(context, record, args.apply)
             vscode = extensions.plan(context) if full and not args.skip_editor_extensions else None
-            asked = [] if context.contribute else [contribute.QUESTION]  # j376: asked until answered
-            asked = level_note.upgrade_lines(context, record) + asked
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
                 lines, made = applying.run(context, record, items, args.discard, now, args.sandbox)
-                lines += warned + asked  # before the extensions' closing lines (remote look line, then Check last)
+                if problem := cache_place.make(context):  # the files are written: a cause, not an end
+                    more.append(problem)
+                if chosen and (problem := main_tool.save(root, chosen)):
+                    more.append(problem)
+                moved, causes = store_handover.arrive(sinter_dir, env, moving, now)
+                lines += moved
+                more += causes
+                lines += [main_line] + notes  # before the extensions' closing lines (remote look line, then Check last)
                 if args.sandbox:  # a repo-side list, after the apply (a refused one writes nothing); a local one: run()
                     try:
-                        applying.record_sandbox_rule(context, record)
+                        own_writes = packing.own_write(sinter_dir,
+                                                       lambda: applying.record_sandbox_rule(context, record))
                     except (config.Refusal, OSError) as error:  # final M4: files written: a cause, Check line last
                         reason = str(error).replace(' Nothing was written.', '').rstrip('.')
                         more.append(f'The machine list does not name rules/sandbox.md: {reason}. CLAUDE.md has it now; '
                                     f'run install --sandbox --apply again to record it.')
-                if not claude:  # read-only check of the written plugin; never refuses; non-zero exit: a cause (M2)
-                    validated = antigravity.validate(context.claude)
-                    lines += validated
-                    more += statusing.validate_causes(validated)
                 if full:
                     lines += packs.reminder(sinter_dir, now)  # before the extensions' closing lines
                 if not args.skip_editor_extensions:
@@ -537,61 +586,61 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                         more.append(statusing.EXTENSIONS_FAILED)
             else:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
+                lines += store_handover.arrival_plan(env, moving, _install_flags(args, context), lines)
+                lines += [main_line, *main_tool.save_lines(root, lines, args.main, _install_flags(args, context))]
                 if full:
                     lines += packs.reminder(sinter_dir, now)
                 lines += devmachine.plan_lines(context, sinter_dir)  # an offer only; Windows only
+            unused = config.own_list_unused(context)
+            if unused:
+                lines.append(unused)
             if args.skip_editor_extensions:
                 lines.append('Editor extensions left unchanged for this install. This run cannot advance good.')
-            if not claude:  # review I1: the Claude tree's prefix copy, read only; before an apply's Check lines
-                lines += antigravity.approval_lines(context, items) + antigravity.claude_copy_lines(context, items)
-            else:  # final review I1: the plugin's hook pins the database schema; read only
-                lines += antigravity.plugin_hook_lines(context, items)
-            if claude:  # Pi plan R2: the session extension; a plan writes nothing; T9-e: files-only removes it
-                pi_lines, pi_failed = pi_session.install_lines(context, items, args.apply)
-                lines += pi_lines
-                if pi_failed and statusing.EXTENSIONS_FAILED not in more:  # T9-M2: a cause, as a VS Code step's
-                    more.append(statusing.EXTENSIONS_FAILED)
+            lines += antigravity.plugin_hook_lines(context, items)  # its hook pins the database schema; read only
+            # Pi plan R2: the session extension; a plan writes nothing; T9-e: files-only removes it
+            pi_lines, pi_failed = pi_session.install_lines(context, items, args.apply)
+            lines += pi_lines
+            if pi_failed and statusing.EXTENSIONS_FAILED not in more:  # T9-M2: a cause, as a VS Code step's
+                more.append(statusing.EXTENSIONS_FAILED)
             policy = config.marketplace_policy(context) if full else None
             if policy:
                 lines.insert(0, policy)
             if context.sandbox:
                 lines.insert(0, f'Sandboxed Bash ({context.sandbox}): CLAUDE.md takes rules/sandbox.md.')
-            if context.profile_added:
-                lines.insert(0, 'The machine list names no profile rule: CLAUDE.md takes the rendered # Profile first.')
-            if dirty and not args.apply:
-                lines.insert(0, f'Uncommitted shipped files: {packing.shown_paths(dirty)}. --apply refuses until they are committed.')
-            if gated and not args.apply:
-                lines[:0] = gated
-            worktree = config.worktree_text(sinter_dir, applying=False)
-            if worktree:  # an apply refused before this point
-                lines.insert(0, worktree)
-            note = machine_tokens.tokens_note(context)
-            if note:  # after RENAMED, as status shows them
-                lines.insert(0, note)
-            if context.renamed_from:
-                lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
+            unread = config.managed_unread_line()
+            if unread:
+                lines.insert(0, unread)
+            lines[:0] = install_steps.heading(context, dirty, gated, args.apply)
             if not args.apply:
-                lines += warned + asked  # after the plan's own lines: its first line stays the machine's
+                lines += notes  # after the plan's own lines: its first line stays the machine's
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
                 checked = migrate_install.check_lines(env, applying.for_check(context),
                                                       python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL
                 if not failed and not args.skip_editor_extensions:  # a partial canary update never proves a full kit
-                    checked[:0] = proven.prove(sinter_dir, canary, context.harness, dirty,
-                                               statusing.EXTENSIONS_FAILED in more, context.version) + full_pass.lines(
-                        sinter_dir, env, canary, context.harness, dirty,
-                        statusing.EXTENSIONS_FAILED in more)  # a warning only: never refuses
+                    checked[:0] = install_steps.proof(context, env, dirty, more, own_writes)
                 lines += checked
         elif args.command == 'status':
-            if not record.machine:
-                lines = [f'Sinter is not installed here: sinter.py install '
-                         f'{"--harness antigravity " if choice.name == config.ANTIGRAVITY else ""}--machine NAME.']
+            if choice.name == config.CODEX:
+                lines, failed = codex_status.run(Path(sinter_dir), env, record, Path.cwd(), args.brief)
+                if args.brief:
+                    print(*lines, sep='\n', end='\n' if lines else '')
+                    return 0
+            elif not record.machine and not choice.fixed:
+                lines = [main_tool.NOWHERE]
+            elif not record.machine:
+                lines = ['Sinter is not installed here: sinter.py install '
+                         + ('--harness antigravity.' if choice.name == config.ANTIGRAVITY else '--machine NAME.')]
             else:
+                if choice.name == config.ANTIGRAVITY:  # as the next install reads it
+                    record, _ = tool_list.settle(Path(sinter_dir), choice.name, record,
+                                                 config.harness_dirs(env, choice.name)[1], None, None)
                 context = config.load(sinter_dir, env, record.machine, record, harness=choice)
                 if old_line and context.harness == config.ANTIGRAVITY:  # an old install's plugin: its old name
                     context = dataclasses.replace(context, claude=old_install.plugin_root(context.claude, context.data))
                 if context.harness == config.ANTIGRAVITY:  # plugin.json holds the commit
                     context = applying.for_status(context, record)
+                applying.take_over_lists(context, record)
                 lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
                     context, record, planning.build(context, record), python_ok(context.values['python'])),
                     statusing.hints(context))
@@ -599,22 +648,45 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                     own = extensions.missing_own_line(Path(context.values['home']))  # j387 5b
                     lines += [own] if own else []
                     lines += extensions.other_files_lines(context.sinter, Path(context.values['home']))
+            at = 0 if choice.name == config.CODEX else len(lines)  # Codex's last line is its Check
+            lines[at:at] = main_tool.status_lines(env) + store_move.status_lines(env)
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
-            if choice.name == config.CODEX:  # its own path: no Pi side, no settings.json (Claude only)
+            if choice.name == config.PI:  # its own path: never Claude's on Pi's agent folder
+                lines = pi_uninstall.main(claude_dir, env, record, args.apply, now)
+                failed = args.apply and lines[-1].startswith(pi_uninstall.STOPPED)
+            elif choice.name == config.CODEX:  # its own path: no Pi side, no settings.json (Claude only)
+                if not args.harness:
+                    store_handover.refuse_unfinished(env)
+                hooks = store_handover.launcher_goes(env)  # before the launcher goes
                 lines = codex_uninstall.main(claude_dir, data, record, args.apply, now)
+                lines[-1:-1] = hooks  # before the closing line, a stop's too: its rerun may find no launcher
                 failed = args.apply and lines[-1].startswith(codex_uninstall.STOPPED)
+                if not failed:
+                    lines, failed = _with_main_tool(env, lines, config.CODEX, args.apply)
             elif old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
                 lines = [old_install.UNINSTALL_WAITS] if old.record is not None else []  # a half run: its line only
             elif args.apply:  # j380 I1: record checked, then the Pi side first (the piece Pi loads); index.ts stays
-                uninstalling.check(data, record)  # -> stop, Claude side and record kept: the rerun its line names works
+                moving = store_handover.before_uninstall(sinter_dir, env, data, record, now)
                 pi_lines, failed = pi_session.uninstall_lines(env, True)
-                lines = pi_lines + [uninstalling.PI_STOPPED] if failed else (
-                    uninstalling.main(claude_dir, data, record, True, now) + pi_lines)
+                if failed:
+                    lines = pi_lines + [uninstalling.PI_STOPPED]
+                elif moving is not None:  # the main tool's file moves too: Codex's install settles it
+                    print(store_handover.if_stopped(env, moving), flush=True)
+                    lines = uninstalling.main(claude_dir, data, record, True, now) + pi_lines
+                    print('\n'.join(_addressed(env, choice, args.command, lines)))  # done, whatever stops the rest
+                    lines, failed = store_handover.depart(sinter_dir, env, moving, now)
+                else:
+                    lines, failed = _with_main_tool(env, uninstalling.main(claude_dir, data, record, True, now),
+                                                    config.CLAUDE, True)
+                    lines += pi_lines + store_handover.stays_line(env)
             else:  # Pi plan R2: the session extension too; a plan's line before its closing `Remove it:` line
+                moving = store_handover.before_uninstall(sinter_dir, env, data, record, now)
                 lines = uninstalling.main(claude_dir, data, record, False, now)
                 pi_lines, failed = pi_session.uninstall_lines(env, False)
-                lines = lines[:-1] + pi_lines + lines[-1:]
+                lines, _ = _with_main_tool(env, [
+                    *lines[:-1], *pi_lines, *store_handover.uninstall_plan(env, moving), lines[-1]],
+                                           config.CLAUDE, False)
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
@@ -629,6 +701,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             claude_dir, data = config.harness_dirs(env, choice.name)
             lines, failed = store_restore.main(claude_dir, data, args.apply, args.include_elsewhere, now)
         elif args.command == 'copy-plugins':
+            if not args.sources and (sinter_dir / packs.SOURCES).is_file():  # an installed version nobody has read
+                raise config.Refusal(f'copy-plugins here takes --from only. {packs.BATCHED}')
             lines = plugin_copies.copy_all(config.config_dir(env), sinter_dir / 'third-party', now.date().isoformat(),
                                            args.sources)
         elif args.command == 'pack':
@@ -687,9 +761,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
     except (config.Refusal, OSError) as error:
         if old_line:
             print('\n'.join(old.lines()))
-        print(error)
+        print(*_addressed(env, choice, args.command, [str(error)]))
         return 1
-    print('\n'.join(lines))
+    print('\n'.join(_addressed(env, choice, args.command, lines)))
     return 1 if failed else 0
 
 

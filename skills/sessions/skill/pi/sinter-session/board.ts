@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { Config } from "./config.ts";
+import { INSTALL, type Config } from "./config.ts";
 
 // sessions_pi_session TREE_GIT_SECONDS (600 s) + 30 s: the join's tree make is the longest step (a test pins it)
 export const JOIN_TIMEOUT_MS = 630_000;
@@ -22,7 +22,7 @@ export const PLAN_PROVIDERS = ["openai", "openai-codex"];
 export const BILLING_HEARTBEAT_MS = 60_000;
 const OUTPUT_CAP = 262_144; // bytes kept of each stream: a briefing is a few KB
 const KILL_GRACE_MS = 2_000;
-const NOT_SET_UP = "Sinter: /sinter-join is not set up here: run `python sinter.py install --apply`, then restart Pi.";
+const NOT_SET_UP = `Sinter: /sinter-join is not set up here: run \`python ${INSTALL}\`, then restart Pi.`;
 const NO_SESSION = "Sinter: this Pi session has no id yet: try /sinter-join again after Pi's first message.";
 // j403 add path; copies of Python's contract (a test pins each): not-listed exit and project line
 // (sessions_pi_session), intents folder (sessions_pi_join_intent), external add's role rule (sessions_external)

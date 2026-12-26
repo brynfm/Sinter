@@ -10,13 +10,18 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
+from instruction_files import NAMES, instruction_files
 from sessions_base import AGREEMENT, CORE_ROLE_NAMES, NOTEBOOK, PROJECT_PART, Refusal, SPACES_PART, _real
 from sessions_agreement import _part_starts, parse_spaces, render_spaces, Space
 from sessions_adopt import handoff_folders
 from sessions_land_state import LandError, run_git
+from sessions_own_folder import outside_problem
 from sessions_spaces import _find_space, _space_member, find_repositories
 
 SPACE_EMPTIED = 'space {space} would keep folders {folders} and no session: --space NAME or merge the spaces first'
+SPACE_IS_THE_ROLES = ("{name} is a role's name and stays in space {space}: choose that space, or another name for the "
+                      'merged chat')
+ROLE_NAME_STAYS = "{name} stays, it is a role's name: {places}"
 MENTION = 'mention, left as is: {where}'
 PLAIN_USES = '{name}: {count} plain-word {uses} in {files} {file_word} left as is'  # j238 fix 3: one line per name
 NOT_TRACKED = '{path}: not tracked, nothing to commit'  # j238 fix 2
@@ -68,6 +73,22 @@ class FilePlan:
     prompts: list[str]
     refusals: list[str]
     emptied: list[str] = dataclasses.field(default_factory=list)  # spaces left with no session (spec M1 5)
+    kept: list[str] = dataclasses.field(default_factory=list)  # ROLE_NAME_STAYS, one line for each name
+
+
+class _RoleNames:
+    """The parties' names and the new one that are a building role's too, and every place where one stays that would
+    have changed."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self.names = frozenset(name.casefold() for name in names)
+        self._places: dict[str, tuple[str, list[str]]] = {}  # casefold name -> as first met, its places
+
+    def stays(self, name: str, place: str) -> None:
+        self._places.setdefault(name.casefold(), (name, []))[1].append(place)
+
+    def lines(self) -> list[str]:
+        return [ROLE_NAME_STAYS.format(name=name, places=', '.join(places)) for name, places in self._places.values()]
 
 
 def _distinct(names: Iterable[str]) -> list[str]:
@@ -162,6 +183,7 @@ class _Scan:
     text: str
     mentions: list[int]
     plain: list[tuple[int, list[str]]]
+    kept: list[tuple[int, str]] = dataclasses.field(default_factory=list)  # not rewritten: names a role (line, name)
 
     def numbers(self) -> list[int]:
         """Every line still naming a party."""
@@ -176,10 +198,12 @@ def _continues(line: str, bullet: tuple[str, int] | None, code: bool) -> bool:
             and len(line) - len(line.lstrip(' \t')) > bullet[1])
 
 
-def _lines(text: str, parties: list[str], new_name: str | None, first: int, rewrite: bool) -> _Scan:
+def _lines(text: str, parties: list[str], new_name: str | None, first: int, rewrite: bool,
+           role_names: frozenset[str] = frozenset()) -> _Scan:
     """The text with its routing lines rewritten (when `rewrite`), a rewritten bullet's continuation lines with it,
     and the lines still naming a party: a session reference, fenced code or a rewritten bullet's line -> a per-line
-    mention; else a plain word. Fenced code is never rewritten. `first`: the text's first line's number."""
+    mention; else a plain word. Fenced code is never rewritten. `first`: the text's first line's number.
+    `role_names`: parties (casefold) whose lines stay, in `kept` instead."""
     scan = _Scan('', [], [])
     out: list[str] = []
     fence = ''
@@ -201,6 +225,11 @@ def _lines(text: str, parties: list[str], new_name: str | None, first: int, rewr
                 head = _BULLET.match(line)
                 bullet = (found[1], len(head['indent'])) if head and bullet is None else bullet
             renamed = new is not None
+            party = found[1] if found is not None else bullet[0] if renamed and bullet is not None else ''
+            if party.casefold() in role_names:
+                scan.kept.append((number, party))
+                out.append(line)
+                continue
             line = new if new is not None else line
         named = _named(line, parties, new_name)  # a rewritten line can still name a party in prose
         if named and (code or renamed or bullet is not None or any(_refers(line, party, new_name) for party in named)):
@@ -234,13 +263,19 @@ def _scope(project: Path) -> list[Path]:
     return roots
 
 
-def _in_scope(project: Path) -> Iterator[tuple[Path, Path, bool]]:
-    """Each file the merge reads, with its scope root and whether it may be rewritten: CLAUDE.md and
-    `.claude/rules/**/*.md` may; decision notes are mentions only (spec R21)."""
+def _in_scope(project: Path, with_decisions: bool = True) -> Iterator[tuple[Path, Path, bool]]:
+    """Each file the merge reads, with its scope root and whether it may be rewritten: each instruction file present
+    (AGENTS.md, CLAUDE.md; a linked pair once) and `.claude/rules/**/*.md` may; an AGENTS.md beside a CLAUDE.md is a guide
+    shared with other tools: mentions only, as decision notes are (spec R21), a file a link outside the project names,
+    and an agreement that is a link."""
     for root in _scope(project):
         rules = sorted(path for path in (root / '.claude' / 'rules').rglob('*.md') if path.is_file())
-        for path in ([root / 'CLAUDE.md'] if (root / 'CLAUDE.md').is_file() else []) + rules:
-            yield root, path, True
+        instructions = instruction_files(root)
+        for path in instructions + rules:
+            may_rewrite = path.name != NAMES[0] or len(instructions) == 1
+            yield root, path, may_rewrite and outside_problem(project, path, path == root / AGREEMENT) is None
+        if not with_decisions:
+            continue
         for path in sorted(path for path in (root / DECISION_NOTES).rglob('*.md') if path.is_file()):
             yield root, path, False
 
@@ -285,13 +320,15 @@ def _shown(project: Path, path: Path, number: int) -> str:
     return f'{_under(project, path)}:{number}'
 
 
-def scan_mentions(project: Path, names: list[str], new_name: str | None = None) -> list[str]:
+def scan_mentions(project: Path, names: list[str], new_name: str | None = None,
+                  with_decisions: bool = True) -> list[str]:
     """Every line in the merge's scope still naming one of these names (merge --check: the old names left); a stand
-    inside `new_name` is the new name, no leftover (`sound` in `sound design`)."""
+    inside `new_name` is the new name, no leftover (`sound` in `sound design`). `with_decisions`: decision notes too,
+    history nobody edits."""
     names = _distinct(names)
     found: list[str] = []
     plain: list[tuple[str, list[str]]] = []
-    for root, path, _ in _in_scope(project):
+    for root, path, _ in _in_scope(project, with_decisions):
         try:
             text = _lf(_read(path))
         except (OSError, UnicodeError):
@@ -315,26 +352,42 @@ def _receiver(spaces: list[Space], space: str | None, target: set[str], sources:
 
 
 def _merged_spaces(spaces: list[Space], target_name: str, sources: list[SourceNames], new_name: str,
-                   space: str | None, refusals: list[str], emptied: list[str]) -> list[Space]:
+                   space: str | None, refusals: list[str], emptied: list[str], roles: _RoleNames) -> list[Space]:
     """Sources out of every space; the new name in the receiving space where the target (or its first party) stood,
     its former names extended. A space left with no session is named in `emptied`; with folders it is refused unless
-    `--space` was chosen. No space is removed."""
+    `--space` was chosen. No space is removed. An entry that is a role's name too never moves: under such a new name
+    the merged session goes where that entry stands."""
     new = new_name.casefold()
     source_keys = {name.casefold() for source in sources for name in source.names}
     target_keys = {target_name.casefold()} | ({new} if new not in source_keys else set())
-    out = source_keys | target_keys | {new}
+    out = (source_keys | target_keys | {new}) - roles.names
     receiving = _receiver(spaces, space, target_keys, sources)
+    for index, item in enumerate(spaces):
+        for member in item.sessions:
+            if member.casefold() in roles.names and (member.casefold() != new or index != receiving):
+                roles.stays(member, f'space {item.name}')
+    standing = [index for index, item in enumerate(spaces) if new in roles.names
+                and new in {member.casefold() for member in item.sessions}]
+    if standing and receiving not in standing:
+        receiving = standing[0]
+        if space is not None:
+            refusals.append(SPACE_IS_THE_ROLES.format(name=new_name, space=spaces[receiving].name))
     retired = [name for name in _distinct([target_name, *(name for source in sources for name in source.names)])
                if name.casefold() != new]
     merged: list[Space] = []
     for index, item in enumerate(spaces):
         kept = [member for member in item.sessions if member.casefold() not in out]
         if index == receiving:
-            at = next((at for at, member in enumerate(item.sessions) if member.casefold() in out), len(kept))
-            kept.insert(at, new_name)  # every member before `at` is kept: the same place in `kept`
+            if index not in standing:
+                at = next((at for at, member in enumerate(item.sessions) if member.casefold() in out), len(kept))
+                kept.insert(at, new_name)  # every member before `at` is kept: the same place in `kept`
             held = {name.casefold() for name in item.former}
+            added = [name for name in retired if name.casefold() not in held]
+            for name in added:
+                if name.casefold() in roles.names:
+                    roles.stays(name, f'not a former name of space {item.name}')
             item = dataclasses.replace(item, former=item.former + tuple(
-                name for name in retired if name.casefold() not in held))
+                name for name in added if name.casefold() not in roles.names))
         elif item.sessions and not kept:
             emptied.append(item.name)
             if space is None and item.folders:
@@ -344,7 +397,7 @@ def _merged_spaces(spaces: list[Space], target_name: str, sources: list[SourceNa
 
 
 def _plan_spaces(text: str, path: Path, target_name: str, sources: list[SourceNames], new_name: str,
-                 space: str | None, refusals: list[str], emptied: list[str]) -> str:
+                 space: str | None, refusals: list[str], emptied: list[str], roles: _RoleNames) -> str:
     """The agreement's text with its `## Spaces` section changed for the merge; the rest byte for byte as it was."""
     starts = _part_starts(text)
     at = starts.get(SPACES_PART, -1)
@@ -359,7 +412,7 @@ def _plan_spaces(text: str, path: Path, target_name: str, sources: list[SourceNa
         refusals.append(SPACES_LOST.format(path=path.as_posix(), lines='; '.join(f'"{line}"' for line in parsed.lost)))
         return text
     try:
-        spaces = _merged_spaces(list(parsed.spaces), target_name, sources, new_name, space, refusals, emptied)
+        spaces = _merged_spaces(list(parsed.spaces), target_name, sources, new_name, space, refusals, emptied, roles)
     except Refusal as refusal:  # --space names no space
         refusals.append(str(refusal))
         return text
@@ -377,8 +430,8 @@ def _refusal(check: Callable[[], object]) -> str:
     return ''
 
 
-def _notebook_prompt(project: Path, parties: list[str], new_name: str) -> list[str]:
-    """The coordinator's notebook lines naming a party (spec M6): the coordinator updates them, the merge never."""
+def _notebook_prompt(project: Path, parties: list[str], new_name: str | None = None) -> list[str]:
+    """The coordinator's notebook lines naming a party (spec M6): the coordinator updates them, no command does."""
     try:
         text = _lf(_read(project / NOTEBOOK))
     except (OSError, UnicodeError):
@@ -402,10 +455,12 @@ def _handoff_prompts(config: Path, sources: list[SourceNames]) -> list[str]:
 
 
 def plan_files(project: Path, config: Path, target_name: str, sources: list[SourceNames], new_name: str,
-               space: str | None) -> FilePlan:
+               space: str | None, role_names: Iterable[str] = ()) -> FilePlan:
     """Every file change a merge into `target_name` under `new_name` makes, the mentions it leaves, the prompts it
-    prints and the refusals that stop it (spec M5, M6). Reads only."""
+    prints and the refusals that stop it (spec M5, M6). `role_names`: the parties' names and the new one that are a
+    building role's too: they mean the role there, so they stay. Reads only."""
     plan = FilePlan([], [], [], [])
+    roles = _RoleNames(role_names)
     refused = _refusal(lambda: _space_member(new_name))
     if refused:
         plan.refusals.append(refused)
@@ -425,8 +480,10 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
         start = _project_start(root, path, text)
         head = text[:start]
         if path == agreement:
-            head = _plan_spaces(head, path, target_name, sources, new_name, space, plan.refusals, plan.emptied)
-        scan = _lines(text[start:], parties, new_name, text[:start].count('\n') + 1, may_rewrite)
+            head = _plan_spaces(head, path, target_name, sources, new_name, space, plan.refusals, plan.emptied, roles)
+        scan = _lines(text[start:], parties, new_name, text[:start].count('\n') + 1, may_rewrite, roles.names)
+        for number, name in scan.kept:
+            roles.stays(name, _shown(project, path, number))
         plan.mentions += [MENTION.format(where=_shown(project, path, number)) for number in scan.mentions]
         plain += [(path.as_posix(), named) for _, named in scan.plain]
         after, end = head + scan.text, _line_end(before)
@@ -441,6 +498,7 @@ def plan_files(project: Path, config: Path, target_name: str, sources: list[Sour
     if space is not None and not agreement.is_file():
         plan.refusals.append(_refusal(lambda: _find_space([], space)))
     plan.mentions += _plain_lines(plain)
+    plan.kept += roles.lines()
     plan.prompts += _notebook_prompt(project, parties, new_name) + _handoff_prompts(config, sources)
     return plan
 

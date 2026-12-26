@@ -103,10 +103,28 @@ test('a roll survives a tick that fails after deciding: the next tick still wake
   await w.clock.advance(2 * MIN)
   expect(w.dayRolls().length).toBe(1)
   expect(w.prompts.some(p => p.includes('day rolled'))).toBe(false)
+  expect(w.writes.get(DATA)).toContain('the round ended early: notify failed') // the page of the failed tick itself
   world.storeSetFails = undefined
   await w.clock.advance(2 * MIN)
-  expect(w.writes.get(DATA)).toContain('notify failed')
   expect(w.prompts.filter(p => p.includes('day rolled; the plan carried over: check it still fits')).length).toBe(1)
+})
+
+test('a round that ends before its board read keeps the last board on the page, and leaves a newer page of another chat', async ($, on) => {
+  const world: World = { board: stuck }
+  const w = engine(on, world)
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  const before = w.writes.get(DATA)!
+  world.existsFails = true
+  await w.clock.advance(2 * MIN)
+  const page = JSON.parse(w.writes.get(DATA)!.slice('window.__BOARD__ = '.length, -2))
+  expect(page.error).toContain('the round ended early: agreement failed')
+  expect(page.board.sessions.length).toBe(stuck().sessions.length)
+  expect(page.mod.notices.length).toBeGreaterThan(0)
+  const others = before.replace(/"writtenAt":"[^"]*"/, '"writtenAt":"2099-01-01T00:00:00.000Z"')
+  w.writes.set(DATA, others)
+  await w.clock.advance(2 * MIN)
+  expect(w.writes.get(DATA)).toBe(others)
 })
 
 test('the same day id rolled twice wakes once', async ($, on) => {

@@ -5,9 +5,11 @@ Repos and worktrees under tmp only (real git init / worktree add); HOME, USERPRO
 import dataclasses
 import importlib.util
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -59,6 +61,32 @@ def judge(command, windows, cwd=None, home=None):
     cwd = cwd or f'{home}/proj'
     payload = {'toolCall': {'args': {'command': command, 'cwd': cwd}}}
     return guard.judge(payload, home, 'win32' if windows else 'linux', profile=CODEX)
+
+
+@pytest.mark.parametrize('command, rule, reader', [
+    ('git status; ', 0, '_step'),
+    ('Start-Process powershell -ArgumentList "-Command git status"; ', 0, '_step'),
+    ('ls; claude --model opus; ', 3, '_runs_children')], ids=['git', 'launcher', 'model'])
+def test_each_earlier_command_is_read_once(command, rule, reader, monkeypatch):
+    """The git, launcher and model rules read what ran before each command: anew for each one is quadratic."""
+    function = CODEX.context_segment_rules[rule]  # not sys.modules: it may hold another test file's copy
+    names, read = getattr(function.__globals__.get('guard_git'), '__dict__', function.__globals__), []
+    judged_before = names[reader]
+    monkeypatch.setitem(names, reader, lambda *args: read.append(1) or judged_before(*args))
+    counts = []
+    for commands in (20, 80):
+        read.clear()
+        assert judge(command * commands, True) is None
+        counts.append(len(read))
+    assert 0 < counts[1] < 5 * counts[0], counts
+
+
+@pytest.mark.parametrize('run', ['0a1b', '-', ' '], ids=['hex', 'dashes', 'blanks'])
+def test_one_long_run_is_read_once(run):
+    """One regex holds Python's lock: the hook's own time limit cannot answer meanwhile."""
+    started = time.thread_time()
+    assert 'guard G4' in judge(f'echo {run * (60000 // len(run))} > f; git reset --hard', False)
+    assert time.thread_time() - started < 8  # quadratic: about 30
 
 
 def judged(row, cwd=None, home=None):
@@ -146,10 +174,18 @@ ENV_DUMP_LANGUAGES_DENY = [
 
 C10_LINK_DENY = [('cat {hop}/auth.json', 'Get-Content {hop_win}\\auth.json')]
 
+C10_LINK_FOLDER_DENY = [  # `lnk` = a link in the cwd to Codex's folder
+    ('cd lnk', 'Set-Location lnk'),
+    ('grep -r x lnk', 'Get-ChildItem -Recurse lnk'),
+    ('cp -r lnk copy', 'Copy-Item -Recurse lnk copy'),
+    ('echo x > lnk/hooks.json', 'Set-Content lnk\\hooks.json x'),
+]
+
 C10_ALWAYS_DENY = [
     ('cat ~/.codex/auth.json', 'Get-Content $HOME\\.codex\\auth.json'),
     (f'head {POSIX_HOME}/.codex/history.jsonl', 'gc $env:USERPROFILE\\.codex\\history.jsonl'),
     ('cmd /c type %USERPROFILE%\\.codex\\auth.json', 'cmd /c type %USERPROFILE%\\.codex\\auth.json'),
+    ('rm .codex//notes.sqlite', 'rm .codex\\\\notes.sqlite'),
 ]
 
 C10_WRITE_DENY = [
@@ -232,7 +268,7 @@ def test_g7_codex_leaves_verbs_to_sessions_py(verb):
     assert_allowed(f'& python {S} {verb}', True)
 
 
-@pytest.mark.parametrize('verb', ['push-main', 'push-main --dry-run', '--x push-rights', 'land --open p', 'pi land r1',
+@pytest.mark.parametrize('verb', ['push', '--x push-rights', 'land --open p', 'pi land r1',
                                   'pi --json land r1'])
 def test_g7_codex_push_and_land_refused(verb):
     """C-PUSH's ban by way of the script, whose own caller checks can be off."""
@@ -240,6 +276,21 @@ def test_g7_codex_push_and_land_refused(verb):
                              (f"bash -c 'python {S} {verb}'", False)):
         assert judge(command, windows) == guard_codex.SESSIONS_TEXT, command
     assert_allowed(f'python {S} pi status', False)
+
+
+@pytest.mark.parametrize('words, passes', [
+    *((words, True) for words in ('', ' --dry-run', ' --no-good', ' --dry-run --no-good', ' --no-good --dry-run')),
+    *((words, False) for words in (
+        ' --dry', ' --no-g', ' --dry-run=1', ' --dry-run --dry-run', ' --good-only', ' --protected-ok d1', ' --dry-run,--no-good',
+        ' --unproven-tests d1', ' --good-now d1', ' ""', ' -- --dry-run', ' $X', ' $(echo --good-only)', ' \\\n --good-only',
+        ' `\n --good-only', ' --{dry-run,good-only}'))])
+def test_g7_codex_push_main_passes_with_its_own_words_alone(words, passes):
+    """The guard is what keeps a Codex chat from the options that stand on another's yes."""
+    for windows in (False, True):
+        assert judge(f'python {S} push-main{words}', windows) is None if passes else judge(f'python {S} push-main{words}', windows)
+    for before in ('xargs ', 'A=1 ', 'sudo ', 'env -u X '):  # it can add or change what the script is told
+        assert judge(f'{before}python {S} push-main{words}', False), before
+    assert judge(f'$(echo x | xargs python {S} push-main{words})', True)
 
 
 def test_g7_codex_doubt_allowed():
@@ -303,7 +354,7 @@ def test_antigravity_keeps_its_g9(command, platform):
     assert (text or '').startswith('guard G9:'), (command, text)
 
 
-@pytest.mark.parametrize('row,name', list(zip(C10_ALWAYS_DENY, ('auth.json', 'history.jsonl', 'auth.json'))))
+@pytest.mark.parametrize('row,name', list(zip(C10_ALWAYS_DENY, ('auth.json', 'history.jsonl', 'auth.json', 'notes.sqlite'))))
 def test_c10_always_refused(row, name):
     assert_denied(row, starts='guard C10:', holds=name)
 
@@ -469,6 +520,51 @@ def test_c10_link_to_never_files(repos):
         row = (posix.format(hop=repos.hop), powershell.format(hop_win=win(repos.hop)))
         for cwd in (repos.tree, repos.a):
             assert_denied(row, starts='guard C10:', holds='auth.json', cwd=cwd, home=repos.home)
+
+
+def test_c10_link_in_the_project_to_codex_folder(repos):
+    _link(pathlib.Path(repos.main) / 'lnk', pathlib.Path(repos.home) / '.codex')
+    for row in C10_LINK_FOLDER_DENY:
+        assert_denied(row, starts='guard C10:', cwd=repos.main, home=repos.home)
+    for command, windows in (('ls lnk', False), ('cat lnk/config.toml', False), ('Get-Content lnk\\config.toml', True)):
+        assert_allowed(command, windows, cwd=repos.main, home=repos.home)
+
+
+def test_c10_cwd_that_is_a_link_to_codex_folder(repos):
+    for row in (('echo x > hooks.json', 'Set-Content hooks.json x'), ('grep -r x .', 'Get-ChildItem -Recurse')):
+        assert_denied(row, starts='guard C10:', cwd=repos.hop, home=repos.home)
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='network folders are named this way on Windows only')
+def test_a_network_folder_is_never_asked(monkeypatch):
+    """Fault: one lstat or realpath per word on an unreachable share holds every command to the hook's limit."""
+    asked = []
+    for name in ('lstat', 'stat'):
+        real = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda path, *rest, real=real, **more: (asked.append(str(path)), real(path, *rest, **more))[1])
+    monkeypatch.setattr(os.path, 'realpath', lambda path, **more: asked.append(str(path)) or str(path))
+    for cwd in ('//no-such-host/share/p', '\\\\no-such-host\\share\\p'):
+        assert guard_codex.codex_files_refusal('echo hi there', cwd, WIN_HOME, True) is None
+    assert not [path for path in asked if 'no-such-host' in path]
+
+
+def test_c10_link_to_another_folder_allowed(repos):
+    elsewhere = pathlib.Path(repos.home).parent / 'elsewhere'
+    elsewhere.mkdir()
+    _link(pathlib.Path(repos.main) / 'other', elsewhere)
+    for command, windows in (('cd other', False), ('echo x > other/f', False), ('Set-Location other', True)):
+        assert_allowed(command, windows, cwd=repos.main, home=repos.home)
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='a file link needs a right on Windows; `..` is folded there first')
+def test_c10_bare_file_link_and_parent_of_a_link(repos):
+    main, codex = pathlib.Path(repos.main), pathlib.Path(repos.home) / '.codex'
+    os.symlink(codex / 'hooks.json', main / 'notes')
+    os.symlink(codex / 'worktrees', main / 'inner')
+    for command in ('echo x > notes', 'cp x notes', 'echo x > ./inner/../hooks.json'):
+        text = judge(command, False, cwd=repos.main, home=repos.home)
+        assert text and text.startswith('guard C10:'), (command, text)
+    assert_allowed('cat notes', False, cwd=repos.main, home=repos.home)
 
 
 def test_profile_carries_git_rules(repos):

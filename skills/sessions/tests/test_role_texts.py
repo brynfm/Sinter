@@ -3,10 +3,14 @@ the code does. AGENTS_LINE is imported, never copied as text."""
 import json
 from pathlib import Path
 
+import pytest
+
 import role_note_text as note_text
 import sessions
 import sessions_role as role
 import sessions_role_store as roles
+from role_fence import ROLE_POWERS
+from sessions_base import SHELF_PREFIX
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
 NOTEBOOK = '.claude/session-roles/_coordinator.md'
@@ -40,9 +44,17 @@ def test_agreement_role_lines():
 def test_coordinator_rules_role_claim_line():
     rules = skill_text('coordinator-rules.md')
     assert 'whether set-aside minor review findings are worth fixing now' in rules  # F2-I3: owner text kept
-    assert 'Once the project is bound, the coordinator role is held through `sessions.py role claim`' in rules
-    assert 'role claim' in rendered_agreements()['coordinated']
-    assert 'role claim' not in rendered_agreements()['plain']
+    for mode, words in rendered_agreements().items():  # how a role moves is in the verb's own help, once
+        assert 'How a role moves: `role release --help`.' in words, mode
+        assert 'role claim' not in words, mode
+
+
+def test_role_release_help_says_what_goes_along(capsys):
+    with pytest.raises(SystemExit):
+        sessions.main(['role', 'release', '--help'])
+    shown = ' '.join(capsys.readouterr().out.split())
+    assert "The role's open jobs, notes and waits go along" in shown
+    assert 'role claim <role>' in shown
 
 
 def test_no_store_refusal_says_it_may_hide_the_verbs_own_refusal():  # review finding S-R1-3, F2-M1: not in SKILL.md
@@ -70,3 +82,4 @@ def test_no_project_refusal_names_the_git_check():  # F2-M6
 
 def test_the_whole_note_cap_equals_the_stored_text_cap():
     assert note_text.NOTE_CHARS_MAX == roles.ROLE_NOTE_TEXT_MAX
+    assert (note_text.SHELF_PREFIX, note_text.POWER_ROLES) == (SHELF_PREFIX, tuple(ROLE_POWERS))

@@ -29,7 +29,7 @@ Gate = code, never Claude's judgement: the model's trust >= the rule for the pat
 - Mark a folder, not a file or a glob. A folder mark gives `result` its `<folder>/pi-out/` place. A file or glob mark
   (e.g. `*.xlsx`) covers every matching path: an `--out` it covers is refused (`refused-out`), and a project file
   under it alone gets no `result` place (`refused-out`).
-- Mark = `.claude/privacy.json` `private` entry, `.gitignore` line, Read deny, CLAUDE.md block. Already tracked ->
+- Mark = `.claude/privacy.json` `private` entry, `.gitignore` line, Read deny, project-guide block. Already tracked ->
   plan says so; `--untrack` (with `--apply`) only on the user's yes.
 - `sessions.py privacy unmark <path|glob>`: the user's own terminal only (plan, then `--apply`). Never run it; give
   the user the line when they ask to take a mark out.

@@ -1,4 +1,4 @@
-"""The coordinator's commands: day, grant, grants, park; the autonomous day roll.
+"""The coordinator's commands: day, grant, grants; the autonomous day roll (park: sessions_park_verb).
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -8,13 +8,14 @@ import dataclasses
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from datetime import date, datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
 import sessions_codex_places as codex_places  # j774: a Codex chat's open task holds a place
 import sessions_machine  # beside this script: the machine record and warning (j497)
 import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
@@ -25,47 +26,49 @@ from sessions_pace import places_now
 from sessions_when import when_text
 from sessions_background import is_working, refuse_testing
 from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
-from sessions_coordination import (
-    Budget, _budget, BY_PROCESS, clearance, Coordinator, coordinator_process, Day, _day_data, Grant, grant_for,
-    _pause_text, plan_items, _plan_named, project_coordinator, _save_coordinator, say_unavailable, _spent_text,
-    _tomorrow)
+from sessions_coordinator_gate import CoordinatorCaller, NOT_THE_SEAT, outside_caller, outside_pacer, tell_granted
+from sessions_coordinator_out import DONE, NO_CHANGE, outcome, short
+from sessions_coordination import (Budget, _budget, BY_PROCESS, clearance, Coordinator,
+    CoordinatorRecord, Day, _day_data, Grant, grant_for, _is_coordinator, _pause_text, plan_items, _plan_named,
+    project_coordinator, _save_coordinator, _spent_text, _tomorrow)
+from sessions_seat import closed_to_seat, outside_seat, project_seat, seat_name
 from sessions_directory import (
-    build_directory, Caller, Directory, find_caller, _holder_name, _mine, outside_stand_ins, Row, _session_caller)
+    build_directory, Caller, Directory, find_caller, _holder_name, outside_stand_ins, Row, _session_caller)
+from sessions_command_words import printed_word
 from sessions_harness import session_word
-from sessions_resolve import resolve_session
-from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
+from sessions_resolve import UnknownSession
+from sessions_role_shelf import named_chat
+from sessions_outside_rows import harness_of, OUTSIDE_KINDS, outside_grant_line
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
 from sessions_state import state_dir
-from sessions_park import park_found, park_key, park_of, parks, parks_data
+from sessions_park import _park_lines, park_of
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_reopen import reopen_pending  # j427 review m5: the reopen readers
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
 from sessions_decisions import print_decision_count
 
 
+NO_PROJECT_WORK = 'The coordinator does no project work: grant the session that will do it.'
 TASK_HANDLE = re.compile(r'\bj(\d+)\b')  # a job named in grant's --tasks (coordinator.md: by j<id>)
 
 
-def _is_coordinator(caller: Caller, coordinator: Coordinator,
-                    state_of: Callable[[int, int | None], State] = process_state) -> bool:
-    """The caller is the role holder's process, proven by its process chain (spec D1). Chain unreadable: identity by
-    environment, as before, said once (D1a)."""
-    found = coordinator_process(caller, coordinator, state_of)
-    if found is None:
-        say_unavailable()
-    return found is not False
+DAY_AND_GRANT = 'day and grant'
 
 
 def _as_coordinator(root: Path, env: Mapping[str, str],
                     state_of: Callable[[int, int | None], State] = process_state,
-                    writes: bool = True, what: str = 'day and grant') -> tuple[Caller, Coordinator]:
-    """The caller of a coordinator's command (`what`, for the refusal): the running holder of its project's
-    coordinator role, or a refusal."""
+                    writes: bool = True, what: str = DAY_AND_GRANT, verb: str | None = None) -> tuple[Caller, Coordinator]:
+    """The caller of a coordinator's command (`what`, for the refusal), proven the role's running holder, or refused.
+    `verb`: one a coordinator outside Claude runs too."""
     caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=writes)
     coordinator = project_coordinator(caller.root)
     are = 'are' if ' and ' in what else 'is'
     if coordinator is None:
-        raise Refusal(f"This project has no coordinator: {what} {are} the coordinator's (/sessions, §8).")
+        seated = outside_seat(caller.root) if verb is not None else None
+        if seated is not None:
+            raise Refusal(NOT_THE_SEAT.format(verb=verb, name=seat_name(caller.root, seated.seat)))
+        raise Refusal(closed_to_seat(caller.root, 'This command' if what == DAY_AND_GRANT else what) or
+                      f"This project has no coordinator: {what} {are} the coordinator's (/sessions, §8).")
     if not _is_coordinator(caller, coordinator, state_of):
         raise Refusal(f"{what} {are} the coordinator's, and {_holder_name(root, coordinator, caller.records)} "
                       f'is the coordinator, not this session. {BY_PROCESS}')
@@ -75,10 +78,10 @@ def _as_coordinator(root: Path, env: Mapping[str, str],
 @contextlib.contextmanager
 def _coordinating(root: Path, env: Mapping[str, str],
                   state_of: Callable[[int, int | None], State] = process_state,
-                  writes: bool = True) -> Iterator[tuple[Caller, Coordinator]]:
+                  writes: bool = True, verb: str | None = None) -> Iterator[tuple[Caller, Coordinator]]:
     """_as_coordinator for a command that writes the coordinator's record: its reads and writes are one
     transaction (spec J8), so what it read is what it writes over."""
-    yield _as_coordinator(root, env, state_of, writes)
+    yield _as_coordinator(root, env, state_of, writes, verb=verb)
 
 
 def _fenced(root: Path, env: Mapping[str, str]) -> None:
@@ -86,6 +89,18 @@ def _fenced(root: Path, env: Mapping[str, str]) -> None:
     owner code), before the write scope; the mirror's check follows in `_coordinating`."""
     import sessions_role
     sessions_role.fence(root, 'grant', env)  # day hands out the day's grants: power grant
+
+
+def _pacer(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
+           form: str, verb: str, gives_work: bool = False) -> CoordinatorCaller:
+    """Who opens the day and grants, proven: the Codex chat with the seat, else the Claude holder. `verb`: what `form` is
+    called in the texts."""
+    outside = outside_pacer(root, env, now, form, verb, gives_work)
+    if outside is not None:
+        return outside
+    _fenced(root, env)
+    caller, coordinator = _as_coordinator(root, env, state_of, verb=verb)
+    return CoordinatorCaller(caller, coordinator, state_of)
 
 
 def _day_text(day: Day) -> str:
@@ -107,11 +122,44 @@ def run_day(root: Path, env: Mapping[str, str], now: datetime, action: str, at_o
             raise Refusal(f'{label} must be 1 or more.')
     if action == 'pause':
         until, reason = _stamp(_until_moment(now, until or '')), _line('--reason', reason)
-    _fenced(root, env)
+    pacer = _pacer(root, env, now, state_of, 'day', f'day {action}')
+    if pacer.chat is not None and reason is not None:
+        reason = _line('--reason', store.sanitize(reason))
     if action == 'open' and at_once is None:
         at_once = _level_places(root)
-    with _coordinating(root, env, state_of) as (caller, coordinator):
-        return _change_day(caller, coordinator, now, action, at_once, total, unlimited, auto, until, reason, pace, env)
+    code = _change_day(pacer.caller, pacer.record, now, action, at_once, total, unlimited, auto, until, reason, pace, env)
+    if action == 'set' and at_once is not None:
+        over = _over_places(root, env, now, pacer.state_of, pacer.caller)
+        if over:
+            print(over)
+    if pacer.chat is not None and action in ('open', 'set', 'resume'):
+        say_went_on_later(root, env, now, pacer.caller.root, f'day {action}')
+    return code
+
+
+def say_went_on_later(root: Path, env: Mapping[str, str], now: datetime, project: Path, cause: str) -> None:
+    """Once this command of the coordinator outside Claude is saved: what of the plan it set going, in its answer."""
+    from sessions_plan_run import say_went_on  # call time: it sits above this part
+    once_saved(lambda: say_went_on(root, env, now, project, cause))
+
+
+def _over_places(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
+                 caller: Caller) -> str:
+    """Who holds a place past a lowered number, '' when nobody: a grant given before goes on, so only the coordinator
+    can bring the count down."""
+    seated = project_seat(caller.root)  # as just written
+    if seated is None or seated.record.day is None:
+        return ''
+    coordinator, day = seated.record, seated.record.day
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    working = _working(coordinator, directory, caller.own, now)
+    places = places_now(day, coordinator, caller.root, now, env)[0]
+    if len(working) <= places:
+        return ''
+    names = ', '.join(_place_name(coordinator, row, directory, now) for row in working)
+    line = f'{len(working)} hold places now ({names}), {len(working) - places} over: each goes on until it is done.'
+    granted = any(_place(coordinator, row, directory, now) == 'cleared' for row in working)
+    return line + (' A cleared one that has not begun: grant SESSION --count 0 takes it back.' if granted else '')
 
 
 def _level_places(root: Path) -> int:
@@ -164,11 +212,12 @@ def _new_day(current: Day | None, now: datetime, action: str, at_once: int | Non
     return day
 
 
-def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action: str, at_once: int | None,
+def _change_day(caller: Caller, coordinator: CoordinatorRecord, now: datetime, action: str, at_once: int | None,
                 total: int | None, unlimited: bool, auto: bool | None, until: str | None = None,
                 reason: str | None = None, pace: bool | None = None, env: Mapping[str, str] | None = None) -> int:
     current = coordinator.day
     if action == 'resume' and current is not None and current.open and not current.paused_at(now):
+        outcome(NO_CHANGE)
         print('The day is not paused.')
         return 0
     day = _new_day(current, now, action, at_once, total, unlimited, auto, until, reason, pace)
@@ -178,16 +227,22 @@ def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action:
              if action == 'open' else None)
     if action in ('open', 'close'):
         data['grants'] = {}
-    pending = [item for item in plan_items(coordinator.data) if item['state'] == 'pending']
-    if action == 'close':  # the plan goes with the grants; its ids start again tomorrow (j549 D1)
+    is_outside = not isinstance(coordinator, Coordinator)
+    pending = (_left_of_plan(caller.root, coordinator, {}) if is_outside and action == 'close' else
+               [item for item in plan_items(coordinator.data) if item['state'] == 'pending'])
+    keeps_plan = bool(pending) and is_outside  # outside Claude nobody drops and plans anew by itself
+    if keeps_plan and action == 'close':
+        data['plan'] = pending
+    elif action == 'close':  # with the grants; its ids start at one in the next day
         data.pop('plan', None)
         data.pop('planLast', None)
     _save_coordinator(caller, data, {'open': 'open the day', 'set': 'change the day', 'pause': 'pause the day',
                                      'resume': 'resume the day', 'close': 'close the day'}[action], now)
+    outcome(DONE)
     if action == 'close':
         print('Day closed: go now stops every session; the grants are cleared.')
         if pending:
-            print('Plan dropped, pending: ' + '; '.join(
+            print(f'Plan {"kept" if keeps_plan else "dropped"}, pending: ' + '; '.join(
                 f"{item['id']} {item.get('name')} {', '.join(f'j{n}' for n in _plan_named(item['tasks']))}"
                 for item in pending) + '.')
         prune = notebook_line(caller.root, at_close=True)
@@ -209,6 +264,11 @@ def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action:
 
 WEEK_USED = 'weekUsed'  # settings key (j68 T9, spec D10): {"resetsAt": <window end>, "days": {<local date>: used%}}
 WINDOW_DAYS = 7  # T9-M2: no reset time ever read -> a day this many local days back no longer counts
+
+
+def _left_of_plan(project: Path, coordinator: CoordinatorRecord, carried: Mapping[str, Mapping]) -> list[dict]:
+    from sessions_plan_run import left_of_plan  # call time: it sits above this part
+    return left_of_plan(project, plan_items(coordinator.data), carried)
 
 
 def _week_days(days: Mapping[str, object], today: date) -> dict[str, object]:
@@ -272,7 +332,7 @@ def weighted_used(ledger: Budget, registry: Registry, now: datetime) -> float:
     return round(sum(size * share for size, share in weights) / total, 1) if total else 0.0
 
 
-def _clearance_of(coordinator: Coordinator, row: Row, file: SessionFile | None) -> tuple[Grant | None, int]:
+def _clearance_of(coordinator: CoordinatorRecord, row: Row, file: SessionFile | None) -> tuple[Grant | None, int]:
     """A running session's grant and what is left of it; none outside an open day."""
     if coordinator.day is None or not coordinator.day.open:
         return None, 0
@@ -280,7 +340,7 @@ def _clearance_of(coordinator: Coordinator, row: Row, file: SessionFile | None) 
     return grant, clearance(grant, file.starts if file is not None else ())
 
 
-def _releases(coordinator: Coordinator) -> dict[str, datetime]:
+def _releases(coordinator: CoordinatorRecord) -> dict[str, datetime]:
     """When the coordinator last released each session (`grant SESSION --count 0`), by conversation id."""
     raw = coordinator.data.get('released')
     moments = {sid: _parse_stamp(stamp) for sid, stamp in (raw.items() if isinstance(raw, dict) else ())
@@ -288,7 +348,7 @@ def _releases(coordinator: Coordinator) -> dict[str, datetime]:
     return {sid: moment for sid, moment in moments.items() if moment is not None}
 
 
-def _releases_kept(coordinator: Coordinator, now: datetime, drop: str) -> dict[str, str]:
+def _releases_kept(coordinator: CoordinatorRecord, now: datetime, drop: str) -> dict[str, str]:
     """The releases worth keeping, `drop`'s apart: one older than ACTIVE_MINUTES masks only state changes older
     still, which no longer count anyway."""
     return {sid: _stamp(moment) for sid, moment in _releases(coordinator).items()
@@ -302,7 +362,7 @@ def _spoken(file: SessionFile | None, now: datetime) -> datetime | None:
     return spoken if spoken is not None and abs(now - spoken) <= timedelta(minutes=ACTIVE_MINUTES) else None
 
 
-def _place(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str | None:
+def _place(coordinator: CoordinatorRecord, row: Row, directory: Directory, now: datetime) -> str | None:
     """Why a running session holds a place at once: 'busy' (a turn running, idle with agents at work: j395, or on its
     background run: j291), 'cleared' (clearance left), 'limited' (granted, stopped at a usage limit not yet reset:
     j293), 'spoken' (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55):
@@ -332,7 +392,7 @@ def _limit_reset(directory: Directory, row: Row) -> datetime | None:
     return _parse_moment(project_limits(directory.root).get(row.session_id))
 
 
-def _working(coordinator: Coordinator, directory: Directory, holder: Record | None, now: datetime) -> list[Row]:
+def _working(coordinator: CoordinatorRecord, directory: Directory, holder: Record | None, now: datetime) -> list[Row]:
     """The running sessions holding a place at once (_place), the coordinator apart; then a fresh reopen ask's
     closed session (j161 R11), as a Row with no record (`_place`: 'reopening')."""
     working = []
@@ -354,7 +414,7 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
     return working
 
 
-def machine_counts(coordinator: Coordinator | None, directory: Directory, holder: Record | None, now: datetime,
+def machine_counts(coordinator: CoordinatorRecord | None, directory: Directory, holder: Record | None, now: datetime,
                    working: int | None = None) -> tuple[int | None, int]:
     """j497: the machine record's numbers, one count for board, grant and advance: the day's at_once (None without a
     day) and the chats working: `_working` whole with an open day (`working` when the caller has it; grant passes it
@@ -370,19 +430,22 @@ def machine_counts(coordinator: Coordinator | None, directory: Directory, holder
 
 
 def machine_over_line(env: Mapping[str, str], project: Path, at_once: int | None, held: int,
-                      now: datetime) -> str | None:
-    """Grant and advance: write the record; the machine line only when over (text only, never a refusal)."""
+                      now: datetime, with_names: bool = True) -> str | None:
+    """Grant and advance: write the record; the machine line only when over (text only, never a refusal). `with_names`
+    False: for a chat outside Claude, no other project's."""
     seen = sessions_machine.refresh(env, project, at_once=at_once, held=held, now=now)
-    return seen[1] if seen is not None and seen[0].over else None
+    if seen is None or not seen[0].over:
+        return None
+    return seen[1] if with_names else sessions_machine.over_numbers(seen[0])
 
 
-def outside_places(coordinator: Coordinator | None, directory: Directory, now: datetime) -> dict[str, str | None]:
+def outside_places(coordinator: CoordinatorRecord | None, directory: Directory, now: datetime) -> dict[str, str | None]:
     """Each bound outside row's `_place` (Antigravity, Pi), by row id; none without a coordinator."""
     return {row.session_id: _place(coordinator, row, directory, now)
             for row in outside_stand_ins(directory)} if coordinator is not None else {}
 
 
-def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:
+def _place_name(coordinator: CoordinatorRecord, row: Row, directory: Directory, now: datetime) -> str:
     """A place holder's name and why it holds one: `guns: busy`, `ships: the user spoke at 15:20, holds to 15:30`
     (j191: `you spoke` read as the coordinator's own message; the hold lapses ACTIVE_MINUTES on)."""
     if row.kind == codex_places.CODEX_KIND:
@@ -404,14 +467,14 @@ def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: d
     return f'{name}: {place}'
 
 
-def _grant_row(coordinator: Coordinator, grant: Grant, directory: Directory) -> Row | None:
+def _grant_row(coordinator: CoordinatorRecord, grant: Grant, directory: Directory) -> Row | None:
     """The running session a grant belongs to, by conversation or (after a /clear) by process, else the bound
     outside row it was given to, or None."""
     return next((row for row in [*directory.running, *outside_stand_ins(directory)]
                  if grant_for(coordinator, row.session_id, row.record) == grant), None)
 
 
-def _grant_left(coordinator: Coordinator, grant: Grant, directory: Directory) -> int:
+def _grant_left(coordinator: CoordinatorRecord, grant: Grant, directory: Directory) -> int:
     """What is left of a grant, counted from its running session's own file (the one carried over after a /clear).
     A grant no running session holds (its session closed, or restarted after a /clear) counts against nothing."""
     row = _grant_row(coordinator, grant, directory)
@@ -433,15 +496,18 @@ def run_grant(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     day's sessions working at once are full."""
     if not 0 <= count <= GRANT_MAX:
         raise Refusal(f'--count must be 0 to {GRANT_MAX}: the next tasks to clear, through one that delivers.')
-    _fenced(root, env)
-    with _coordinating(root, env, state_of) as (caller, coordinator):
-        return _grant_to(root, env, now, session, count, tasks, state_of, caller, coordinator)
+    pacer = _pacer(root, env, now, state_of, 'grant', 'grant', gives_work=count > 0)
+    return _grant_to(root, env, now, session, count, tasks, pacer.state_of, pacer.caller, pacer.record, pacer.chat)
 
 
 def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | None, count: int, tasks: str | None,
-              state_of: Callable[[int, int | None], State], caller: Caller, coordinator: Coordinator) -> int:
+              state_of: Callable[[int, int | None], State], caller: Caller, coordinator: CoordinatorRecord,
+              chat: str | None = None) -> int:
+    """`chat`: the coordinator's own, outside Claude."""
+    if chat is not None and (session or '').strip() == chat:
+        raise Refusal(NO_PROJECT_WORK)
     if codex_places.is_chat(session):  # j774 R2: --count 0 frees a Codex chat's task place
-        return codex_places.run_release(caller, coordinator, session or '', count, now)
+        return codex_places.run_release(caller, coordinator, session or '', count, now, chat)
     day = coordinator.day
     if day is None or not day.open:
         raise Refusal('No day is open: open one first (day open).')
@@ -452,29 +518,35 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         raise Refusal(SHARE_SPENT.format(share=spent_share))
     directory = build_directory(root, env, now, state_of, caller=caller)
     try:
-        who = resolve_session(directory, session or '', antigravity=True, follow_merged=True)
-    except Refusal:
-        closed = resolve_session(directory, session or '', include_closed=True, antigravity=True,
-                                 follow_merged=True)  # none: refused
+        who = named_chat(directory, session or '', antigravity=True, follow_merged=True)
+    except Refusal as refused:
+        if count and not isinstance(refused, UnknownSession):
+            raise  # it names the role, its holder or the chats meant
+        closed = named_chat(directory, session or '', include_closed=True, antigravity=True,
+                            follow_merged=True)  # none: refused
         if count:
             raise Refusal(f'{closed.name} is not running: grant it work when it runs.') from None
         who = closed  # a closed session's grant can still be taken back
     row = next((row for row in directory.running if row.session_id == who.session_id), None)
     record = row.record if row is not None else None
     if record is not None and caller.own is not None and record.pid == caller.own.pid:
-        raise Refusal('The coordinator does no project work: grant the session that will do it.')
+        raise Refusal(NO_PROJECT_WORK)
     if count == 0:
         taken = _take_back(coordinator, directory, who, now)
         if taken.grant is None and not taken.gone:
-            print(f'{who.name} has no grant: nothing to take back.')
+            outcome(NO_CHANGE, short(who.session_id))
+            print(f'{who.shown} has no grant: nothing to take back.')
             return 0
         _save_coordinator(caller, {**coordinator.data, **taken.changes}, f"take back {who.name}'s grant", now)
-        print('\n'.join([_no_longer_cleared(who.name, row is not None), *(line for _, line in taken.removed)]))
+        outcome(DONE, short(who.session_id))
+        print('\n'.join([_no_longer_cleared(who.shown, row is not None), *(line for _, line in taken.removed)]))
+        if chat is not None:
+            say_went_on_later(root, env, now, caller.root, 'grant')
         return 0
-    refuse_testing(row, who.name)  # j791 T3: idle on its own job run: no new work until it ends
+    refuse_testing(row, who.shown)  # idle on its own job run: no new work until it ends
     park = park_of(coordinator, who.session_id, directory.files.get(who.session_id), now)
     if park is not None:
-        raise Refusal(f"{who.name} is parked ({park.reason}): "
+        raise Refusal(f"{who.shown} is parked ({park.reason}): "
                       f"`park {session_word(who.name, who.session_id, directory)} --off` first, on the user's word.")
     current = grant_for(coordinator, who.session_id, record)
     gone = _gone_grants(coordinator, directory, who.name)
@@ -484,7 +556,10 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     released = _releases_kept(coordinator, now, who.session_id)
     if not tasks:
         raise Refusal('--tasks names the tasks it is cleared for, in order, on one line: needed for a count above 0.')
-    line = _line('--tasks', tasks)
+    line = _line('--tasks', store.sanitize(tasks) if chat is not None else tasks)
+    with _reading(caller.root) as conn:  # the command's own write transaction
+        if conn is not None:
+            standby.refuse_grant(conn, directory, who, line)
     if day.total is not None:
         files = load_session_files(caller.root)
         started = _started_today(day, files.values())
@@ -498,33 +573,59 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if len([other for other in working if other.session_id != who.session_id]) >= places:  # j293: as advance
         names = ', '.join(_place_name(coordinator, other, directory, now) for other in working)
         raise Refusal(f'{len(working)} sessions hold places ({names}), and the day allows {places} at once'
-                      + (f' ({why})' if why else '') + ': wait for one to finish with plan add (advance grants it '
-                      'once a place frees), take back one that is cleared and idle (grant SESSION --count 0), '
+                      + (f' ({why})' if why else '') + ': '
+                      + _how_to_wait(caller.root, directory, session or '', who.session_id, count, line)
+                      + 'take back one that is cleared and idle (grant SESSION --count 0), '
                       + codex_places.release_hint(working) + 'or ask the user to raise it (day set --at-once N).')
     grants[who.session_id] = {'name': who.name, 'count': count, 'tasks': line, 'granted': _stamp(now),
                               'pid': record.pid if record is not None else None,
                               'procStart': str(record.proc_start) if record and record.proc_start is not None
-                              else None}
+                              else None, **({'giver': chat} if chat is not None else {})}
     what = 'its next task' if count == 1 else f'its next {count} tasks'
     _save_coordinator(caller, {**coordinator.data, 'grants': grants, 'released': released},
                       f'clear {who.name} for {what}', now)
+    outcome(DONE, short(who.session_id), *(f'j{number}' for number in _plan_named(line)))
     pi_row = next((each for each in directory.pi_sessions if each.session_id == who.session_id), None)
     if pi_row is not None:  # Pi spec D4: its wake after the commit, the line by whether it wakes
-        once_saved(lambda: wake_file.granted(env, now, pi_row, what, line))
+        once_saved(lambda: wake_file.granted(env, now, dataclasses.replace(pi_row, name=who.shown), what, line,
+                                               is_sandboxed=chat is not None))
+    elif chat is not None and outside_grant_line(who.session_id, who.shown, what, line) is None:
+        file = directory.files.get(who.session_id)
+        once_saved(lambda: tell_granted(root, env, now, caller.root, who, file, what, line))
     else:
-        print(outside_grant_line(who.session_id, who.name, what, line)
-              or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+        print(outside_grant_line(who.session_id, who.shown, what, line)
+              or f'{who.shown} is cleared for {what}: {line}. Send it the handover now.')
     at_once, held = machine_counts(coordinator, directory, caller.own, now,  # the one just cleared holds one too
                                    len({row.session_id for row in working} | {who.session_id}))
-    once_saved(lambda: _print_machine(env, caller.root, at_once, held, now))  # j497: never changes the grant
+    once_saved(lambda: _print_machine(env, caller.root, at_once, held, now, chat is None))  # never changes the grant
     import sessions_triage  # triage imports handover, which in turn imports this module
     once_saved(lambda: sessions_triage.grant_line(caller.root, directory, coordinator, who.session_id, who.name, now))
     once_saved(lambda: print_decision_count(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
 
 
-def _print_machine(env: Mapping[str, str], project: Path, at_once: int | None, held: int, now: datetime) -> None:
-    if (line := machine_over_line(env, project, at_once, held, now)) is not None:
+def _how_to_wait(project: Path, directory: Directory, session: str, session_id: str, count: int, tasks: str) -> str:
+    """A full day's first way out: the refused grant as a `plan add` of the jobs that command takes. None, or a chat
+    outside Claude (the plan takes none): to wait."""
+    numbers = _plan_named(tasks)
+    jobs, _ = _jobs(project, numbers)
+    ids = _ids_of(directory, session_id)
+    handles = ', '.join(f'j{number}' for number in numbers if (job := jobs.get(number)) is not None
+                        and job['closed_at'] is None and job['owner_id'] in ids)
+    if not handles or harness_of(session_id) is not None:
+        return 'wait for one to finish, '
+    try:  # as `plan add` reads the name: a closed chat of the same name makes it ask for the id
+        found = named_chat(directory, session, shelf=True, include_closed=True, follow_merged=True).session_id
+    except Refusal:
+        found = None
+    named = session if found == session_id else session_id
+    return (f'wait with `sessions.py plan add {printed_word(named, session_id)} --count {count} --tasks '
+            f'"{handles}"`: it is granted and sent by itself once a place frees; do not repeat grant. Or ')
+
+
+def _print_machine(env: Mapping[str, str], project: Path, at_once: int | None, held: int, now: datetime,
+                   with_names: bool) -> None:
+    if (line := machine_over_line(env, project, at_once, held, now, with_names)) is not None:
         print(line)
 
 
@@ -547,7 +648,7 @@ def _no_longer_cleared(name: str, running: bool) -> str:
                                              if running else '.')
 
 
-def _gone_grants(coordinator: Coordinator, directory: Directory, name: str) -> set[str]:
+def _gone_grants(coordinator: CoordinatorRecord, directory: Directory, name: str) -> set[str]:
     """Grants a session left behind by a /clear and a restart: its name, no running session holding them."""
     return {grant.session_id for grant in coordinator.grants
             if grant.name == name and _grant_row(coordinator, grant, directory) is None}
@@ -583,7 +684,7 @@ class TakenBack:
     gone: set[str]
 
 
-def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, now: datetime,
+def _take_back(coordinator: CoordinatorRecord, directory: Directory, row: Row | Who, now: datetime,
                pending: bool = False) -> TakenBack:
     """A session's grant taken back (grant --count 0, park, plan drop). Its granted plan items go with it (j55 D3):
     done when their jobs are closed (advance's sync rule), else removed, so no advance grants them again once the
@@ -629,106 +730,20 @@ def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, n
     return TakenBack(changes, left, removed, current, gone)
 
 
-def run_park(root: Path, env: Mapping[str, str], now: datetime, session: str | None, reason: str | None,
-             until: str | None, off: bool, state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`park` (j55 D1): a parked session is never ready, nudged, placed or granted until lifted or `until`. The
-    coordinator parks and lifts any other session; any other session parks only itself and lifts only its own park.
-    Parking takes its grant back with its granted plan items (D3); queued jobs stay queued. Bare: the list, no write."""
-    listing = session is None and reason is None and until is None and not off
-    if off and (reason is not None or until is not None):
-        raise Refusal('--off takes no --reason or --until.')
-    if not listing and not off and reason is None:
-        raise Refusal('--reason is needed: why the session is parked, on one line.')
-    line = _line('--reason', reason) if reason is not None else ''
-    moment = _until_moment(now, until) if until is not None else None
-    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=not listing)  # writes: read in the claim
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
-        raise Refusal("This project has no coordinator: parks are kept in the coordinator's record (/sessions, §8).")
-    by_coordinator = _is_coordinator(caller, coordinator, state_of)
-    directory = build_directory(root, env, now, state_of, caller=caller)
-    if listing:
-        return _list_parks(coordinator, directory, now)
-    files = load_session_files(caller.root)
-    own = directory.aliases.get(caller.session_id, caller.session_id)
-    if session is None:
-        who = Who(directory.display.get(own) or caller.session_id[:8], caller.session_id)
-    else:
-        who = resolve_session(directory, session, include_closed=True, files=files)
-    is_self = directory.aliases.get(who.session_id, who.session_id) == own
-    if by_coordinator and is_self and not off:  # a park set before it took the role still lifts
-        raise Refusal('The coordinator is never parked: it does no project work, and it paces the others.')
-    coordinator_name = _holder_name(root, coordinator, caller.records)
-    if not by_coordinator and not is_self:
-        raise Refusal(f'Only the coordinator parks another session: `park --reason` parks this one; ask '
-                      f'{coordinator_name} to park {who.name}.')
-    file = _mine(caller, files)[0] if is_self else directory.files.get(who.session_id) or files.get(who.session_id)
-    found = park_found(coordinator, who.session_id, file, now)
-    if found is not None and found[1].by == 'coordinator' and not by_coordinator:
-        raise Refusal(f'{who.name} is parked by the coordinator: ask it ({coordinator_name}); it lifts a park on the '
-                      "user's word.")
-    kept = parks_data(coordinator, now)  # lapsed parks dropped at every write
-    if found is not None:
-        kept.pop(found[0])
-    data = {key: value for key, value in coordinator.data.items() if key != 'parks'}
-    if off:
-        if found is None:
-            print(f'{who.name} is not parked.')
-            return 0
-        ids = _ids_of(directory, who.session_id)  # park's take-back stamped it: dropped, else not ready ACTIVE_MINUTES
-        released = {sid: _stamp(moment) for sid, moment in _releases(coordinator).items() if sid not in ids}
-        _save_coordinator(caller, {**data, **({'released': released} if 'released' in data else {}),
-                                   **({'parks': kept} if kept else {})}, f'unpark {who.name}', now)
-        print(f'Unparked {who.name}.')
-        return 0
-    kept[park_key(who.session_id, file)] = {'by': 'coordinator' if by_coordinator else 'self', 'since': _stamp(now),
-                                            'until': _stamp(moment) if moment is not None else None,
-                                            'reason': line, 'name': who.name}
-    taken = _take_back(coordinator, directory, who, now)
-    changes = dict(taken.changes)
-    if taken.grant is None:
-        changes.pop('released')  # no grant: nothing released by hand
-    _save_coordinator(caller, {**data, **changes, 'parks': kept}, f'park {who.name}', now)
-    removed = [item for item, _ in taken.removed]
-    took = (f'grant taken back ({taken.left} of {taken.grant.count} left)' if taken.grant is not None
-            else 'no grant to take back')
-    print(f'Parked {who.name}: {took}' + (f', {", ".join(removed)} removed from the plan' if removed else '')
-          + f'; no ready wake, nudge, place or grant until '
-            f'`park {session_word(who.name, who.session_id, directory, files)} --off`'
-          + (f' or {when_text(_stamp(moment), now)}' if moment is not None else '') + '.')
-    return 0
-
-
-def _park_lines(coordinator: Coordinator, directory: Directory, now: datetime) -> list[str]:
-    """Each standing park as one line, a closed session's marked."""
-    standing, stored = parks(coordinator, now), parks_data(coordinator, now)
-    names = {}
-    for row in directory.running:
-        found = park_found(coordinator, row.session_id, directory.files.get(row.session_id), now)
-        if found is not None:
-            names[found[0]] = row.name or row.short_id
-    return [f'{names.get(key) or _text(stored[key].get("name")) or key[:8]}: by {park.by} since '
-            f'{when_text(_stamp(park.since), now)}'
-            + (f', until {when_text(_stamp(park.until), now)}' if park.until is not None else '')
-            + f': {park.reason}' + ('' if key in names else ' (closed)') for key, park in standing.items()]
-
-
-def _list_parks(coordinator: Coordinator, directory: Directory, now: datetime) -> int:
-    """`park` bare: each standing park, a closed session's marked."""
-    lines = _park_lines(coordinator, directory, now)
-    print('\n'.join(lines) if lines else 'No session is parked.')
-    return 0
-
-
 def run_grants(root: Path, env: Mapping[str, str], now: datetime,
                state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`grants` (j55 D5): a line per standing grant (session, what is left of its count, its tasks, when granted, the
     plan item it came from), then the parks, then the take-backs of the last ACTIVE_MINUTES. Read-only, so a
     coordinator reads what stands without the board's rest."""
-    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=False)  # a listing: no write transaction
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
+    outside = outside_caller(root, env, 'grants', writes=False)
+    if outside is not None:
+        state_of = outside.state_of
+    caller = outside.caller if outside is not None else _session_caller(
+        root, env, unreadable=ROLE_UNREADABLE, writes=False)  # a listing: no write transaction
+    seated = project_seat(caller.root)
+    if seated is None:
         raise Refusal("This project has no coordinator: grants are kept in the coordinator's record (/sessions, §8).")
+    coordinator = seated.record
     directory = build_directory(root, env, now, state_of, caller=caller)
     items = [item for item in plan_items(coordinator.data) if item['state'] == 'granted']
     lines = []
@@ -747,7 +762,11 @@ def run_grants(root: Path, env: Mapping[str, str], now: datetime,
         if timedelta(0) <= now - moment <= timedelta(minutes=ACTIVE_MINUTES):
             name = directory.display.get(directory.aliases.get(session_id, session_id)) or session_id[:8]
             lines.append(f'taken back: {name} at {_clock(_stamp(moment))}')
-    print('\n'.join(lines) if lines else 'No grants, parks or recent take-backs.')
+    lines = lines or ['No grants, parks or recent take-backs.']
+    if outside is not None:
+        from sessions_external import waiting_for_clear  # call time: it imports this module
+        lines += waiting_for_clear(caller.root, outside)
+    print('\n'.join(lines))
     return 0
 
 
@@ -779,21 +798,27 @@ def _carried_grants(project: Path, grants: object) -> dict:
     return kept
 
 
-def _no_roll(last: Day | None, now: datetime) -> str | None:
-    """Why a roll does nothing now: no day to carry, or one already carries today's local date. None: due."""
+def _no_roll(last: Day | None, now: datetime, start: str) -> str | None:
+    """Why a roll does nothing now: no day to carry, one already carries today's local date, or the user closed one at or
+    after today's `start` hour, whenever it had opened. None: due."""
     if last is None:
         return NO_FIRST_DAY
     opened = _parse_stamp(last.id)
-    return NO_ROLL if opened is not None and _local_moment(opened).date() == _local_moment(now).date() else None
+    today = _local_moment(now).date()
+    if opened is not None and _local_moment(opened).date() == today:
+        return NO_ROLL
+    closed = _parse_stamp(last.closed)  # moments, not dates: one ahead of now, the clock set back since, holds too
+    begins = datetime.combine(today, time.fromisoformat(start), LOCAL_ZONE)
+    return NO_ROLL if closed is not None and closed.timestamp() >= begins.timestamp() else None
 
 
-def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | str:
+def _roll(caller: Caller, coordinator: CoordinatorRecord, now: datetime, start: str) -> tuple[str, int, list[str]] | str:
     """Today's auto day from the last one, in one write: (its id, grants carried, items dropped: none, the pending
     plan carries over). Else why not:
     a day (open or closed) already carries today's local date (a day closed today stays closed), or no day to carry
     (none ever opened, or its record unreadable: the first day's numbers are the user's, j364)."""
     last = coordinator.day
-    why = _no_roll(last, now)
+    why = _no_roll(last, now, start)
     if why is not None or last is None:
         return why or NO_FIRST_DAY
     # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
@@ -804,7 +829,8 @@ def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str,
         day = dataclasses.replace(day, paused_until=last.paused_until, pause_reason=last.pause_reason)
     data = {**coordinator.data, 'day': _day_data(day),
             'grants': _carried_grants(caller.root, coordinator.data.get('grants'))}
-    pending = [item for item in plan_items(coordinator.data) if item['state'] == 'pending']
+    pending = ([item for item in plan_items(coordinator.data) if item['state'] == 'pending']
+               if isinstance(coordinator, Coordinator) else _left_of_plan(caller.root, coordinator, data['grants']))
     if pending:  # unstarted items carry over in order, ids and planLast kept; only `day close` clears the plan
         data['plan'] = pending
     else:
@@ -835,14 +861,25 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
 
 def _day_roll(root: Path, env: Mapping[str, str], now: datetime,
               state_of: Callable[[int, int | None], State]) -> tuple[Path, tuple[str, int, list[str]] | str]:
-    project = find_caller(root, env, need_records=False).root
+    outside = outside_caller(root, env, 'day', writes=False, said='day roll')  # first: another chat learns nothing of the day
+    project = outside.caller.root if outside is not None else find_caller(root, env, need_records=False).root
     rolled: tuple[str, int, list[str]] | str = NO_ROLL
-    if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
+    if outside is not None:
+        outcome(NO_CHANGE)
+    if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= (start := read_day_start(project)):
+        if outside is not None:
+            rolled = _no_roll(outside.record.day, now, start) or rolled
+            if _no_roll(outside.record.day, now, start) is None:
+                pacer = _pacer(root, env, now, state_of, 'day', 'day roll')
+                rolled = _roll(pacer.caller, pacer.record, now, start)
+            if not isinstance(rolled, str):
+                outcome(DONE)
+            return project, rolled
         held = project_coordinator(project)  # j508 D1/D7: checked when a roll writes; a quiet tick logs nothing
-        if held is not None and _no_roll(held.day, now) is None:
+        if held is not None and _no_roll(held.day, now, start) is None:
             _fenced(root, env)
-        with _coordinating(root, env, state_of) as (caller, coordinator):
-            rolled = _roll(caller, coordinator, now)
+        with _coordinating(root, env, state_of, verb='day roll') as (caller, coordinator):
+            rolled = _roll(caller, coordinator, now, start)
     return project, rolled
 
 

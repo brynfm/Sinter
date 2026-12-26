@@ -387,7 +387,7 @@ const dayTasks = (day: BoardDay): { text: string; done: number | null; running: 
 const coordinatorLine = (board: Board): { text: string; warn: boolean } | null => {
   const co = board.coordinator
   if (!co) return { text: 'No coordinator is set up in this project.', warn: false }
-  return co.running ? null : { text: 'Coordinator not running', warn: true }
+  return co.running ? null : { text: isOutsideClaude(co) ? "The coordinator's chat has left" : 'Coordinator not running', warn: true }
 }
 
 // Today's use against its share of the week (sessions.py's ledger); null in data from before the budget.

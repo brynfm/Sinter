@@ -19,17 +19,20 @@ from pathlib import Path
 
 import sessions_fold  # beside this script: an F1 close unfolds what it holds, its undo folds them back (j478 S)
 import sessions_notes_store as notes_store  # beside this script: notes move with a job; the owner's notice
+import sessions_role_own as role_own  # beside this script: a Codex chat's own jobs
+import sessions_role_reopen as role_reopen  # beside this script: a job closed on a Codex chat's row
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_tagged  # beside this script: never started (ever_current), the coordinator's prefix
-from sessions_base import (CLOSED_LONG_DAYS, command_word, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named,
-                           Refusal, RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
-from sessions_coordination import project_coordinator
+from sessions_base import (CLOSED_LONG_DAYS, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, MOVED_ORIGIN, _named,
+                           Refusal, RETITLED, SHELF_PREFIX, _stamp, State, TO_TRIAGE_NOTE, Who)
+from sessions_seat import project_seat
 from sessions_directory import build_directory, Caller, Directory
 from sessions_files import _own_key, SessionFile, _writing
 from sessions_ask_items import Ask
 from sessions_harness import session_word
 from sessions_project_commands import _is_coordinator
-from sessions_resolve import resolve_session
+from sessions_role_shelf import is_name_shared, named_chat
 from sessions_sender_verbs import sender_line
 
 # An ask about closing a session or tab (ledger M-T13-4, re-review C1): close, closes or closing anywhere, but never
@@ -42,13 +45,16 @@ BECAUSE = ('cancelled', 'landed', 'repeat')  # F1: the obvious cases; the coordi
 CLOSED_FOR = '{how}: {because}: {why}'  # an F1 close's history (with PREFIX): activity, as the owner's own close
 REOPENED = 'reopened'  # an F1 undo's reopen (with PREFIX): activity, as the owner's own reopen
 FOR_OWNER_PATH = 'coordinator --for-owner'  # unfold_all's path on an F1 close: its undo folds those back
-MOVED_ORIGIN = ' (was {origin})'  # after MOVE_NOTE: a next or handover job moved becomes queued
 # spec F1's refusals; the day count from CLOSED_LONG_DAYS. Spec G4: the name prose, each command on its own line
 TELL_OR_FLAG = ('Tell the owner instead, or flag it:\n  sessions.py queue {named} --note "<what and why>"\n'
                 '  sessions.py job j{number} --to-triage --why "<line>"')
 CLOSED_LONG_REFUSAL = '{name} is open or was active within {days} days. ' + TELL_OR_FLAG
 # a retitle's undo: the old title stays in the notice's quoted prose, never in the command (spec G4)
 UNDO_TITLE = '--for-owner --title <the old title above>'
+SHELF_REFUSAL = ('j{number} is with {name}: the chat that claims the role acts on it. Or flag it:\n'
+                 '  sessions.py job j{number} --to-triage --why "<line>"')
+CODEX_REFUSAL = ('j{number} is with {name}, a Codex chat: only that chat acts on it. Tell it: sessions.py msg send --to '
+                 '{chat_id} --text "<what and why>". Or flag it:\n  sessions.py job j{number} --to-triage --why "<line>"')
 STARTED_REFUSAL = 'j{number} {why}: only its owner acts on it. ' + TELL_OR_FLAG
 COORDINATOR_ONLY = ("{flag} is the coordinator's: tell the job's owner instead: sessions.py queue <session> --note "
                     '"<what and why>".')
@@ -134,6 +140,8 @@ def for_owner_refusal(directory: Directory, owner_id: str, job: sqlite3.Row, sta
     directory's aliases: a running session's former key reads running) not running and last active over
     CLOSED_LONG_DAYS ago (unknown: refused); the job intake, not current, not set aside, never `started`."""
     who = owner_who(directory, owner_id)
+    if owner_id.startswith(SHELF_PREFIX):
+        return SHELF_REFUSAL.format(name=who.name, number=job['id'])
     last = None if owner_id in directory.aliases else _last_active(directory, owner_id)
     if last is None or (now.astimezone().date() - last).days <= CLOSED_LONG_DAYS:
         return CLOSED_LONG_REFUSAL.format(name=who.name, named=_owner_word(directory, who), days=CLOSED_LONG_DAYS,
@@ -145,8 +153,10 @@ def for_owner_refusal(directory: Directory, owner_id: str, job: sqlite3.Row, sta
 
 
 def _owner_word(directory: Directory, who: Who) -> str:
-    """The owner in a command: its bare name, else its pool-aware id key (owner_who's id-start stand-in not taken)."""
-    return session_word(directory.display.get(who.session_id), who.session_id, directory)
+    """The owner in a command: its bare name, else its pool-aware id key (owner_who's id-start stand-in not taken). The
+    id too where another chat goes by the name: an undo by it is refused."""
+    is_shared = not who.session_id.startswith(SHELF_PREFIX) and is_name_shared(directory, who)
+    return session_word(None if is_shared else directory.display.get(who.session_id), who.session_id, directory)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -210,6 +220,7 @@ class _Acting:
     mine: SessionFile | None
     name: str  # the caller's
     holder: str | None  # the coordinator's session id, running or not
+    is_ended: bool = False  # the own job of a Codex chat that left or was revoked: nobody there reads a note
 
     def key(self) -> int:
         made = _own_key(self.conn, self.caller, self.mine)
@@ -218,8 +229,12 @@ class _Acting:
 
     def tell(self, line: str) -> str:
         """The owner's notice (origin `notice`); the line said."""
+        if self.is_ended:
+            return f'{self.owner.name} is no longer a member here: nobody is told.'
+        is_own = role_own.is_own(self.conn, self.found)  # on its job, else a release takes the note along
         number = notes_store.add_note(self.conn, self.found['owner'], line, '', 'notice', 'notice', self.stamp,
-                                      origin_from=self.key(), origin_name=self.name)
+                                      origin_from=self.key(), origin_name=self.name,
+                                      job=self.found['id'] if is_own else None)
         return f'{self.owner.name} is told (n{number}).'
 
 
@@ -230,15 +245,17 @@ def run_owner_change(root: Path, env: Mapping[str, str], now: datetime, caller: 
     directory = build_directory(root, env, now, state_of, caller=caller)
     if (change.for_owner or change.to_triage) and not _is_coordinator(caller, state_of):
         raise Refusal(COORDINATOR_ONLY.format(flag='--to-triage' if change.to_triage else '--for-owner'))
-    target = resolve_session(directory, change.owner, files=files) if change.owner is not None else None
+    target = named_chat(directory, change.owner, shelf=True, files=files) if change.owner is not None else None
     name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or caller.session_id[:8]
-    coordinator = project_coordinator(caller.root)
-    holder = directory.aliases.get(coordinator.holder, coordinator.holder) if coordinator is not None else None
+    seated = project_seat(caller.root)
+    holder = seated.session_id if seated is not None else None
+    holder = directory.aliases.get(holder, holder) if holder is not None else None
     with _writing(caller.root) as conn:
         found = store.job(conn, change.number)
         if found is None:
             raise Refusal(f'There is no j{change.number} (sessions.py jobs --all lists them).')
-        acting = _Acting(conn, found, owner_who(directory, found['owner_id']), _stamp(now), caller, mine, name, holder)
+        acting = _Acting(conn, found, owner_who(directory, found['owner_id']), _stamp(now), caller, mine, name, holder,
+                         role_own.is_ended_chats(conn, found))
         if change.to_triage:
             lines = _flag(acting, change)
         elif not change.for_owner:
@@ -264,16 +281,19 @@ def _flag(acting: _Acting, change: Change) -> list[str]:
     return [f'j{number} flagged for triage: {change.why}. {told}']
 
 
-def _movable(acting: _Acting, target: Who | None) -> Who:
-    """A move's target, checked: another session than the owner, never the coordinator; folds stay within one owner."""
+def _movable(acting: _Acting, directory: Directory, target: Who | None) -> Who:
+    """A move's target, checked: another session than the owner, never the coordinator or a chat whose role moved on;
+    folds stay within one owner."""
     number = acting.found['id']
     assert target is not None  # resolved whenever --owner is given
     if target.session_id == acting.owner.session_id:
-        raise Refusal(f'j{number} is {acting.owner.name}\'s already.')
+        raise Refusal(f'j{number} is with {target.role} already.' if target.role else
+                      f'j{number} is {acting.owner.name}\'s already.')
     if acting.found['origin'] == 'external':
         raise Refusal(f'j{number} is outside work: it stays with the session it was sent to.')
     if target.session_id == acting.holder:
         raise Refusal('The coordinator does no project work: move it to the session that will do it.')
+    standby.refuse_named(acting.conn, directory, target)
     held = sessions_fold.open_folds(acting.conn)
     if number in held:
         raise Refusal(f'j{number} is folded under j{held[number]}: unfold it first, then move it.')
@@ -289,11 +309,11 @@ def _own_move(acting: _Acting, directory: Directory, target: Who | None) -> list
     if found['closed_at'] is not None or key is None or found['owner'] != key:
         raise Refusal(f"j{found['id']} is not an open job of yours: only its owner moves it (the coordinator: "
                       '--for-owner, for a long-closed owner).')
-    target = _movable(acting, target)
+    target = _movable(acting, directory, target)
     replanned = _replanned(acting.conn, directory, found['id'], target, SPLITS[0])
     move_job(acting.conn, found['id'], store.party(acting.conn, target.session_id, target.name), acting.stamp,
              target.name, acting.owner.name)
-    return [f"Moved j{found['id']} from {acting.owner.name} to {target.name}: {found['title']}.",
+    return [f"Moved j{found['id']} from {acting.owner.name} to {target.shown}: {found['title']}.",
             *replanned.write(acting.conn, acting.stamp)]
 
 
@@ -344,16 +364,16 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
                            'pid': record.pid if record is not None else None,
                            'procStart': str(record.proc_start) if record is not None and record.proc_start else None}
             changed['plan'] = plan
-            lines.append(f"Plan item {item.get('id')} moved to {target.name} with j{number}: pending.")
+            lines.append(f"Plan item {item.get('id')} moved to {target.shown} with j{number}: pending.")
     grants = dict(data['grants']) if isinstance(data.get('grants'), dict) else {}
     for key, value in list(grants.items()):
         if isinstance(value, dict) and stale(key, str(value.get('tasks') or '')):
             name = value.get('name') or key[:8]
-            take_back = f'sessions.py grant {command_word(str(name), key)} --count 0'  # spec G4: bare, else its id
+            take_back = f'sessions.py grant {session_word(str(name), key, directory)} --count 0'
             alone(str(value.get('tasks')), f'the grant to {name}', lambda named, count: take_back)
             del grants[key]
             changed['grants'] = grants
-            lines.append(f'The grant to {name} for j{number} is taken back: j{number} moved to {target.name}.')
+            lines.append(f'The grant to {name} for j{number} is taken back: j{number} moved to {target.shown}.')
     return _Replanned(changed if lines else None, lines)
 
 
@@ -384,15 +404,19 @@ _UNFOLDED_BY = re.compile(re.escape(sessions_fold.UNFOLDED_BY.format(new='{new}'
                           .replace(r'\{new\}', '([1-9][0-9]*)'))
 
 
-def _undoes(acting: _Acting, change: Change, target: Who | None) -> bool:
+def _is_own_close(rows: Sequence[sqlite3.Row]) -> bool:
+    note = (rows[-1]['note'] or '') if rows else ''
+    return note.startswith(PREFIX) and _CLOSED.fullmatch(note[len(PREFIX):]) is not None
+
+
+def _undoes(acting: _Acting, directory: Directory, change: Change, target: Who | None) -> bool:
     """The change undoes the coordinator's own action, the newest of its kind on the job: no age check (spec F1).
     reopen and --refold are undos only."""
     found, rows = acting.found, store.history(acting.conn, acting.found['id'])
     if change.action == 'reopen':
         if found['closed_at'] is None:
             raise Refusal(f"j{found['id']} is open: nothing to reopen.")
-        if not rows or not (rows[-1]['note'] or '').startswith(PREFIX) or not _CLOSED.fullmatch(
-                rows[-1]['note'][len(PREFIX):]):
+        if not _is_own_close(rows):
             raise Refusal(f"j{found['id']} was not closed by the coordinator: only its owner reopens it.")
         return True
     if change.refold:
@@ -404,6 +428,11 @@ def _undoes(acting: _Acting, change: Change, target: Who | None) -> bool:
                             for row in rows[retitled[0] + 1:]))
     if change.owner is not None and target is not None:
         moved = _forward(rows, _MOVED)
+        # History keeps names. One that two chats share, or a shelf's, may lead to another than the job came from;
+        # an id says which chat is meant
+        by_name = bool(target.role) or change.owner.strip().casefold() == target.name.casefold()
+        if target.session_id.startswith(SHELF_PREFIX) or by_name and is_name_shared(directory, target):
+            return False
         return (moved is not None and moved[1].group(1) == target.name
                 and moved[1].group(2).split(' (was ', 1)[0] == acting.owner.name and _untouched(found, rows, moved[0]))
     return False
@@ -448,7 +477,7 @@ def _fold_back(acting: _Acting, number: int, new: int) -> list[str]:
     if made is None or made['closed_at'] is not None:
         why: str | None = f'j{new} is closed'
     else:
-        why = sessions_fold._why_not(found, number, made, held, key, True, names)
+        why = sessions_fold._why_not(acting.conn, found, number, made, held, key, True, names)
     if why is not None:
         return [f'j{number} not folded back under j{new}: {why}.']
     return sessions_fold.apply_replaces(acting.conn, new, [number], acting.key(), True, acting.stamp, names)
@@ -474,18 +503,40 @@ def _unfolded_by_close(conn: store.Connection, new: int) -> list[int]:
             and notes_store.pair_state(conn, number, new) == 'unfolds']
 
 
+def _reopened_for_a_role(acting: _Acting, change: Change) -> list[str]:
+    """`reopen --for-owner` of a job closed while a Codex chat had it: the lines said. []: no such job."""
+    conn, found, number = acting.conn, acting.found, change.number
+    is_undo = _is_own_close(store.history(conn, number))
+    opened = (None if is_undo and not role_reopen.is_left_behind(conn, found)
+              else role_reopen.by_coordinator(conn, found, acting.stamp, acting.name, PREFIX))
+    now_there = store.job(conn, number)
+    if opened is None or now_there is None:
+        return []
+    holder, stage = opened
+    told = dataclasses.replace(acting, found=now_there, owner=holder,
+                               is_ended=role_own.is_ended_chats(conn, now_there)).tell(
+        _notice(number, found['title'], 'reopened', change.why, undo=is_undo))
+    return [f"Reopened j{number} at {stage}, with {holder.name}, not made current: {found['title']}.", told]
+
+
 def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Who | None,
                now: datetime) -> list[str]:
     """`--for-owner`: the checks (F1 or an undo), then the action, the owner's notice, the lines said."""
     conn, found, number, owner = acting.conn, acting.found, change.number, acting.owner
     if found['origin'] == 'external':
         raise Refusal(f'j{number} is outside work: the external commands act on it (sessions.py external drop).')
-    undo = _undoes(acting, change, target)
+    if change.action == 'reopen' and (said := _reopened_for_a_role(acting, change)):
+        return said
+    undo = _undoes(acting, directory, change, target)
+    is_freed = (acting.is_ended and change.title is None and not change.unfold and not change.refold
+                and (change.action in ('drop', 'done') or change.owner is not None))
     if not undo:
         if found['closed_at'] is not None:
             raise Refusal(f'j{number} is closed: --for-owner acts on an open job (reopen undoes its own close).')
-        refused = for_owner_refusal(directory, found['owner_id'], found, sessions_tagged.ever_current(conn, number),
-                                    now)
+        refused = (None if is_freed else CODEX_REFUSAL.format(number=number, name=owner.name, chat_id=found['owner_id'])
+                   if role_reopen.work.is_codex_row(conn, found['owner']) else
+                   for_owner_refusal(directory, found['owner_id'], found, sessions_tagged.ever_current(conn, number),
+                                     now))
         if refused is not None:
             raise Refusal(_not_undone(acting, directory, change, target) + refused)
     prefix = UNDO if undo and (change.title is not None or change.owner is not None) else PREFIX
@@ -510,6 +561,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         lines = sessions_fold.reopen_closed_with(conn, number, stamp, BY, acting.key())
         for each in again:
             lines += _fold_back(acting, each, number)
+        lines += standby.reopened_lines(conn, number)
         told = acting.tell(_notice(number, title, 'reopened', change.why, undo=True))
         return [f'Reopened j{number} at {stage} for {owner.name}, not made current: {title}.', *lines, told]
     if change.title is not None:
@@ -521,15 +573,15 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
                                    undo_words=UNDO_TITLE))
         return [f'j{number} is called {change.title} (was {title}) for {owner.name}.', told]
     if change.owner is not None:
-        moving = _movable(acting, target)
+        moving = _movable(acting, directory, target)
         if found['closed_at'] is not None:
             raise Refusal(f'j{number} is closed: --owner moves an open job.')
         replanned = _replanned(conn, directory, number, moving, SPLITS[1])
         move_job(conn, number, store.party(conn, moving.session_id, moving.name), stamp, moving.name, owner.name,
                  prefix)
-        told = acting.tell(_notice(number, title, 'moved', change.why, f' to {moving.name}', undo=undo,
+        told = acting.tell(_notice(number, title, 'moved', change.why, f' to {moving.shown}', undo=undo,
                                    undo_words=f'--for-owner --owner {_owner_word(directory, owner)}'))
-        return [f'Moved j{number} from {owner.name} to {moving.name} for {owner.name}: {title}.',
+        return [f'Moved j{number} from {owner.name} to {moving.shown} for {owner.name}: {title}.',
                 *replanned.write(conn, stamp), told]
     if change.refold:
         new = _refold_target(acting, number)

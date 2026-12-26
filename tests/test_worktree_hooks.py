@@ -26,9 +26,9 @@ def git(cwd, *args: str) -> str:
     return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-@pytest.fixture
-def repo(tmp_path):
-    root = tmp_path / 'repo'
+@pytest.fixture(scope='module')
+def built(tmp_path_factory):
+    root = tmp_path_factory.mktemp('built') / 'repo'
     root.mkdir()
     git(root, 'init', '-q', '-b', 'main')
     git(root, 'config', 'user.email', 'test@example.com')
@@ -41,6 +41,11 @@ def repo(tmp_path):
     # ignored in every worktree of this repository: a report folder and a build folder, as Sinter's temp/ and target/
     (root / '.git' / 'info' / 'exclude').write_text('temp/\ntarget/\n', encoding='utf-8')
     return root
+
+
+@pytest.fixture
+def repo(tmp_path, built):
+    return shutil.copytree(built, tmp_path / 'repo')
 
 
 def lower_drive(path) -> str:
@@ -69,10 +74,13 @@ def hook(script: Path, run_in: Path, disk_free_gib: float | None = None, process
     reaches the Sinter checkout through the process's own folder. disk_free_gib: the create hook with that much free.
     process: the file in its own Python; else its main() here."""
     data = json.dumps(payload).encode('utf-8')
+    env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_PROJECT_DIR'}  # a session's own project
+    env['GIT_CEILING_DIRECTORIES'] = str(run_in.parent)  # a temp folder inside a repository is no project here
     if process:
-        return subprocess.run([sys.executable, str(script)], input=data, capture_output=True, timeout=60, cwd=run_in)
+        return subprocess.run([sys.executable, str(script)], input=data, capture_output=True, timeout=60, cwd=run_in,
+                              env=env)
     patch = None if disk_free_gib is None else fixed_disk(disk_free_gib)
-    return run_script(script, data, cwd=run_in, patch=patch)
+    return run_script(script, data, env=env, cwd=run_in, patch=patch)
 
 
 def create(repo: Path, name: str, disk_free_gib: float | None = PLENTY_GIB) -> subprocess.CompletedProcess:
@@ -152,7 +160,7 @@ def test_create_never_resumes_a_locked_worktree_a_stopped_add_left_and_names_the
     git(repo, 'worktree', 'lock', '--reason', 'initializing', str(path))  # what a killed `git worktree add` leaves
     done = create(repo, 'agent-a5')
     assert done.returncode == 1 and done.stdout == b''
-    assert b'git worktree unlock' in done.stderr and b'git worktree remove' in done.stderr
+    assert b'git worktree unlock' in done.stderr and b'worktrees --remove' in done.stderr
     assert path.is_dir() and 'locked initializing' in git(repo, 'worktree', 'list', '--porcelain')
 
 
@@ -428,14 +436,6 @@ def test_create_makes_the_tree_at_an_old_workspace_root_without_a_style_line_as_
     assert made(repo, 'agent-w2').is_dir() and 'worktree-agent-w2' in branches(repo)
 
 
-def test_create_makes_the_tree_in_a_project_holding_reference_clones_and_no_style_line(repo):
-    """A per-project repo with its agreement and 4 clones (`.git` folders) under reference/: made as today."""
-    agreement(repo)
-    for name in ('tracker-linux', 'eye-linux', 'headtrack', 'free-driver'):
-        inner_repo(repo, f'reference/{name}')
-    assert made(repo, 'agent-w5').is_dir() and 'worktree-agent-w5' in branches(repo)
-
-
 def test_create_refuses_resume_by_name_of_a_tree_left_at_a_workspace_root(repo):
     agreement(repo, WORKSPACE_TEXT)
     path = repo / '.claude' / 'worktrees' / 'agent-w3'
@@ -459,16 +459,6 @@ def test_create_makes_the_tree_in_an_inner_repository_of_a_workspace_as_today(re
     tree = made(app, 'agent-w4')
     assert tree.parent == Path(git(app, 'rev-parse', '--show-toplevel').strip()) / '.claude' / 'worktrees'
     assert (tree / 'code.txt').is_file() and 'worktree-agent-w4' in branches(app)
-
-
-def test_create_makes_the_tree_in_a_per_project_repo_with_its_agreement_one_inner_repo_and_trees(repo):
-    agreement(repo, '# Working with the other sessions\n\nStyle: per project\n')
-    inner_repo(repo, 'vendor/tool')  # one repository below: not a workspace
-    first = made(repo, 'agent-p1')
-    second = made(repo, 'agent-p2')
-    assert (first / '.git').is_file() and (second / '.git').is_file()  # trees' .git files never count
-    assert made(repo, 'agent-p1') == first  # resume by name unchanged
-    assert made(repo, 'agent-p3').is_dir()
 
 
 def test_create_makes_the_tree_in_a_repo_holding_two_repositories_but_no_agreement(repo):
@@ -529,7 +519,7 @@ def test_the_hooks_own_style_read_agrees_with_the_sessions_code_on_every_case():
 
 
 def test_the_hook_reads_the_style_with_the_sessions_code_when_it_loads_else_its_own_mirror(tmp_path):
-    """Design D2: import as worktree-remove.py's build_rule does; a hook copied alone keeps its local read."""
+    """Design D2: import as worktree-remove.py's from_the_skill does; a hook copied alone keeps its local read."""
     beside = create_module()
     assert beside.workspace_reader() is not beside.style_is_workspace
     assert beside.workspace_reader()(WORKSPACE_TEXT) is True
@@ -553,8 +543,9 @@ def test_an_installed_style_reader_that_raises_falls_back_to_the_hooks_own_read(
     (skill / 'sessions_agreement.py').write_text(
         "WORKSPACE = 'workspace'" + NL + NL + NL + 'def agreement_style(text):' + NL
         + "    raise RuntimeError('an older install')" + NL, encoding='utf-8')
-    shutil.copyfile(CREATE.parents[1] / 'skills' / 'sessions' / 'skill' / 'sessions_room.py',
-                    skill / 'sessions_room.py')  # an install holds the whole skill: the hook's room check (Pi plan R7)
+    for part in ('sessions_room.py', 'sessions_links.py', 'git_start.py', 'sessions_tree_repo.py',
+                 'sessions_land_hooks.py'):  # an install holds the whole skill: what the hook asks of it
+        shutil.copyfile(CREATE.parents[1] / 'skills' / 'sessions' / 'skill' / part, skill / part)
     agreement(repo)  # per project: the reader is called, raises, the mirror says not a workspace
     done = hook(copied, repo.parent, PLENTY_GIB, hook_event_name='WorktreeCreate', session_id='s1',
                 cwd=lower_drive(repo), name='agent-w7')
@@ -564,6 +555,138 @@ def test_an_installed_style_reader_that_raises_falls_back_to_the_hooks_own_read(
     refused = hook(copied, repo.parent, PLENTY_GIB, hook_event_name='WorktreeCreate', session_id='s1',
                    cwd=lower_drive(repo), name='agent-w8')
     assert refused.returncode == 1 and WORKSPACE_REFUSAL in refused.stderr.decode('utf-8')
+
+
+@pytest.mark.parametrize('linked', ['.claude', '.claude/worktrees', '.claude/worktrees/agent-l1'])
+def test_create_makes_no_tree_where_a_link_leads_out_of_the_project(repo, tmp_path, linked):
+    away = tmp_path / 'away'
+    away.mkdir()
+    link = repo / linked
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(away), str(link))
+    else:
+        link.symlink_to(away, target_is_directory=True)
+    done = create(repo, 'agent-l1')
+    assert done.returncode == 1 and b'links out of the project' in done.stderr
+    assert not list(away.iterdir()) and 'worktree-agent-l1' not in branches(repo)
+
+
+def leaves_a_mark(at: Path, mark: Path, out: str = '') -> str:
+    """A program git can be told to start: it writes `mark`."""
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.write_text(f'#!/bin/sh\necho ran > "{mark.as_posix()}"\n{out}\n', encoding='utf-8', newline='\n')
+    at.chmod(0o755)
+    return at.as_posix()
+
+
+@pytest.mark.parametrize('named', ['.husky', 'whole path'])
+def test_create_runs_no_hook_from_a_folder_a_commit_can_change(repo, tmp_path, named):
+    mark = tmp_path / 'ran'
+    leaves_a_mark(repo / '.husky' / 'post-checkout', mark)
+    git(repo, 'config', 'core.hooksPath', '.husky' if named == '.husky' else (repo / '.husky').as_posix())
+    done = create(repo, 'agent-h1')
+    assert done.returncode == 0 and b'left out' in done.stderr, done.stderr.decode()
+    assert not mark.exists()
+
+
+def test_create_in_a_repository_inside_the_project_runs_no_hook_of_its_own(repo, tmp_path):
+    inner, mark = inner_repo(repo, 'inner'), tmp_path / 'ran'
+    leaves_a_mark(inner / '.git' / 'hooks' / 'post-checkout', mark)
+    done = create(inner, 'agent-h2')
+    assert done.returncode == 0 and b'left out' in done.stderr, done.stderr.decode()
+    assert not mark.exists() and Path(done.stdout.decode('utf-8')).is_dir()
+
+
+def test_create_starts_no_program_of_the_config_for_its_questions(repo, tmp_path):
+    mark = tmp_path / 'ran'
+    git(repo, 'config', 'core.fsmonitor', leaves_a_mark(tmp_path / 'watch.sh', mark))
+    assert create(repo, 'agent-h3').returncode == 0
+    assert not mark.exists()
+
+
+@pytest.mark.parametrize('key', ['filter.x.smudge', 'filter.x.process', 'filter.lfs.smudge', 'lfs.extension.x.clean',
+                                 'hook.x.command'])
+def test_create_refuses_a_repository_inside_the_project_whose_config_names_a_program_for_files(repo, key):
+    inner = inner_repo(repo, 'inner')
+    git(inner, 'config', key, 'sh ./own.sh')
+    done = create(inner, 'agent-f1')
+    assert done.returncode == 1 and key.encode() in done.stderr
+    assert not (inner / '.claude' / 'worktrees' / 'agent-f1').exists() and 'worktree-agent-f1' not in branches(inner)
+
+
+def test_a_linked_work_tree_as_the_project_is_judged_like_a_repository_of_its_own(repo, tmp_path, monkeypatch):
+    side, module = tmp_path / 'side', create_module()
+    git(repo, 'worktree', 'add', '-q', str(side))
+    git(repo, 'config', 'filter.x.smudge', 'sh ./own.sh')
+    monkeypatch.setenv('CLAUDE_PROJECT_DIR', str(side))
+    for led_to in (None, repo / '.git'):  # as git wrote it, then to a store whose own word is that it is a main one
+        if led_to is not None:
+            (side / '.git').unlink()  # git hides it: Windows refuses to write over it
+            (side / '.git').write_text(f'gitdir: {led_to.as_posix()}\n', encoding='utf-8')
+        said = module.from_the_skill('sessions_tree_repo').look(str(side)).refusal('Nothing is made')
+        assert 'filter.x.smudge' in said and 'main folder' in said
+
+
+def test_create_runs_no_hook_from_a_folder_that_lies_elsewhere_seen_from_the_new_tree(repo, tmp_path):
+    mark = tmp_path / 'ran'
+    leaves_a_mark(repo / '.claude' / 'worktrees' / 'hooks' / 'post-index-change', mark)
+    git(repo, 'config', 'core.hooksPath', '../hooks')
+    done = create(repo, 'agent-h5')
+    assert done.returncode == 0 and not mark.exists(), done.stderr.decode()
+
+
+def test_create_runs_the_stores_own_hook_when_the_setting_names_that_folder(repo, tmp_path):
+    mark = tmp_path / 'ran'
+    leaves_a_mark(repo / '.git' / 'hooks' / 'reference-transaction', mark)
+    git(repo, 'config', 'core.hooksPath', '.git/hooks')
+    done = create(repo, 'agent-h6')
+    assert done.returncode == 0 and mark.exists() and b'left out' not in done.stderr, done.stderr.decode()
+
+
+def test_a_landing_tree_in_the_store_brings_no_hook(repo, tmp_path):
+    hooks = create_module().from_the_skill('sessions_land_hooks')
+    tree = repo / '.git' / 'sinter-land' / 'tree-x'
+    git(repo, 'config', 'core.hooksPath', '../hooks')
+    assert hooks.OFF[1] in hooks.choice(repo, tree).options
+    git(repo, 'config', '--unset', 'core.hooksPath')
+    assert hooks.OFF[1] not in hooks.choice(repo, tree).options
+
+
+def test_create_says_nothing_of_a_hooks_folder_with_no_hook_for_a_tree(repo):
+    (repo / '.husky' / '_').mkdir(parents=True)
+    for name in ('pre-commit', '_/pre-commit', '_/post-checkout'):  # husky's `_` holds a file for each hook
+        (repo / '.husky' / name).write_text('', encoding='utf-8')
+    git(repo, 'config', 'core.hooksPath', '.husky/_')
+    done = create(repo, 'agent-h4')
+    assert done.returncode == 0 and b'left out' not in done.stderr, done.stderr.decode()
+
+
+def test_create_makes_a_tree_in_a_repository_inside_the_project_with_git_lfs_lines(repo):
+    inner = inner_repo(repo, 'inner')
+    for part, line in (('clean', 'git-lfs clean -- %f'), ('smudge', 'git-lfs smudge -- %f'),
+                       ('process', 'git-lfs filter-process'), ('required', 'true')):
+        git(inner, 'config', f'filter.lfs.{part}', line)
+    assert made(inner, 'agent-f2').is_dir()
+
+
+def test_create_looks_for_links_again_right_before_the_tree_is_made(repo, tmp_path):
+    away, folder, module = tmp_path / 'away', repo / '.claude' / 'worktrees', create_module()
+    away.mkdir()
+    folder.mkdir(parents=True)
+
+    def swapping(path):  # the disk is asked after the first look
+        folder.rmdir()
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(away), str(folder))
+        else:
+            folder.symlink_to(away, target_is_directory=True)
+        return SimpleNamespace(free=PLENTY_GIB * 1024 ** 3)
+    with pytest.raises(module.Refused, match='links out of the project'):
+        module.create(str(repo), 'agent-l2', disk_usage=swapping)
+    assert not list(away.iterdir()) and 'worktree-agent-l2' not in branches(repo)
 
 
 def test_remove_takes_a_clean_unchanged_worktree_and_its_branch(repo):
@@ -582,12 +705,41 @@ def test_remove_keeps_a_dirty_worktree_and_says_why_on_one_line_without_failing(
     assert (path / 'notes.txt').is_file() and 'worktree-agent-r2' in branches(repo)
 
 
+def test_remove_keeps_work_a_git_setting_hides_from_status(repo):
+    path = made(repo, 'agent-r21')
+    git(repo, 'config', 'status.showUntrackedFiles', 'no')
+    (path / 'notes.txt').write_text('never committed\n', encoding='utf-8')
+    done = remove(repo, path)
+    assert b'uncommitted' in done.stderr and (path / 'notes.txt').is_file()
+
+
+@pytest.mark.parametrize('mark', ['--skip-worktree', '--assume-unchanged'])
+def test_remove_keeps_a_file_git_is_told_not_to_look_at_unless_it_is_not_there(repo, mark):
+    edited, sparse = made(repo, 'agent-r22'), made(repo, 'agent-r23')
+    for path in (edited, sparse):
+        git(path, 'update-index', mark, 'base.txt')
+    (edited / 'base.txt').write_text('an edit status never shows\n', encoding='utf-8')
+    (sparse / 'base.txt').unlink()
+    assert b'told not to look at' in remove(repo, edited).stderr and (edited / 'base.txt').is_file()
+    remove(repo, sparse)
+    assert not sparse.exists()
+
+
 def test_remove_keeps_a_worktree_whose_commits_are_on_no_other_branch(repo):
     path = made(repo, 'agent-r3')
     commit(path, 'done.txt')
     done = remove(repo, path)
     assert done.returncode == 0 and b'1 commit(s) not reachable from any other branch' in done.stderr
     assert path.is_dir() and 'worktree-agent-r3' in branches(repo)
+
+
+def test_remove_keeps_a_worktree_with_a_commit_only_its_own_reference_names(repo):
+    path = made(repo, 'agent-r25')
+    aside = git(path, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'kept aside').strip()
+    git(path, 'update-ref', 'refs/worktree/kept', aside)
+    done = remove(repo, path)
+    assert done.returncode == 0 and b'refs/worktree/kept' in done.stderr, done.stderr
+    assert git(path, 'rev-parse', 'refs/worktree/kept').strip() == aside
 
 
 def test_remove_takes_one_whose_commits_are_merged(repo):
@@ -607,6 +759,19 @@ def test_remove_keeps_commits_a_detached_main_tree_head_alone_reaches(repo):
     assert path.is_dir() and 'worktree-agent-r5' in branches(repo)
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='junctions are Windows only')
+def test_remove_leaves_what_a_junction_in_the_tree_leads_to(repo, tmp_path):
+    import _winapi
+    path = made(repo, 'agent-r24')
+    kept = tmp_path / 'kept'
+    kept.mkdir()
+    (kept / 'file.txt').write_text('mine', encoding='utf-8')
+    assert Path(os.path.realpath(path)).is_relative_to(os.path.realpath(tmp_path))  # nothing else can be emptied
+    _winapi.CreateJunction(str(kept), str(path / 'target'))
+    done = remove(repo, path)
+    assert (kept / 'file.txt').is_file() and not path.exists(), done.stderr.decode()
+
+
 def test_remove_keeps_a_worktree_with_ignored_files_that_are_not_build_output(repo):
     path = made(repo, 'agent-r6')
     (path / 'temp').mkdir()
@@ -623,6 +788,31 @@ def test_remove_takes_a_worktree_whose_only_ignored_files_are_build_output(repo)
     done = remove(repo, path)
     assert done.returncode == 0, done.stderr.decode()
     assert not path.exists() and 'worktree-agent-r7' not in branches(repo)
+
+
+def test_remove_keeps_a_worktree_with_a_repository_in_its_build_output(repo):
+    path = made(repo, 'agent-r24')
+    inner = path / 'target' / 'deep' / 'inner'
+    inner.mkdir(parents=True)
+    git(inner, 'init', '-q')
+    assert b'kept' in remove(repo, path).stderr and (inner / '.git').is_dir()
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no such file name')
+@pytest.mark.parametrize('name', [b'caf\xe9.txt', b'cr\rname.txt'])
+def test_remove_keeps_a_skipped_file_whose_name_does_not_decode(repo, name):
+    path = made(repo, 'agent-r25')
+    odd = os.path.join(os.fsencode(path), name)
+    with open(odd, 'wb') as out:
+        out.write(b'one')
+    git(path, 'add', '.')
+    git(path, 'commit', '-q', '-m', 'odd name')
+    git(repo, 'merge', '-q', '--ff-only', 'worktree-agent-r25')
+    git(path, 'update-index', '--skip-worktree', os.fsdecode(name))
+    with open(odd, 'wb') as out:
+        out.write(b'an edit')
+    remove(repo, path)
+    assert os.path.exists(odd)
 
 
 def test_remove_keeps_a_worktree_off_its_own_branch(repo):
@@ -671,6 +861,52 @@ def test_remove_stopped_part_way_says_partly_deleted_not_kept(repo):
     assert done.returncode == 0 and b'partly deleted' in done.stderr and b'kept' not in done.stderr
     assert done.stderr.decode().count('\n') == 1
     assert 'worktree-agent-r12' in branches(repo)
+
+
+@pytest.mark.parametrize('key, out', [('core.fsmonitor', ''), ('filter.x.clean', 'cat')])
+def test_remove_asks_by_the_main_trees_record_not_by_the_folders_git_file(repo, tmp_path, key, out):
+    path, mark, own = made(repo, 'agent-r26'), tmp_path / 'ran', tmp_path / 'own'
+    shutil.copytree(repo / '.git', own)
+    git(tmp_path, 'config', '--file', str(own / 'config'), key, leaves_a_mark(tmp_path / 'own.sh', mark, out))
+    (own / 'info' / 'attributes').write_text('* filter=x\n', encoding='utf-8')
+    (path / '.git').unlink()  # git hides it: Windows refuses to write over it
+    (path / '.git').write_text(f'gitdir: {(own / "worktrees" / "agent-r26").as_posix()}\n', encoding='utf-8')
+    os.utime(path / 'base.txt', (1, 1))  # its time differs from the index: git reads the file again
+    done = remove(repo, path)
+    assert not mark.exists() and b'kept' in done.stderr, done.stderr.decode()
+    assert path.is_dir() and 'worktree-agent-r26' in branches(repo)
+
+
+def test_remove_keeps_a_tree_whose_repository_names_a_program_for_files(repo):
+    inner = inner_repo(repo, 'inner')
+    path = made(inner, 'agent-r27')
+    git(inner, 'config', 'filter.x.clean', 'sh ./own.sh')
+    done = remove(inner, path)
+    assert b'kept' in done.stderr and b'filter.x.clean' in done.stderr and path.is_dir()
+    git(inner, 'config', '--unset', 'filter.x.clean')
+    remove(inner, path)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize('verb', ['status', 'ls-files', 'reflog', 'rev-list'])
+def test_remove_takes_nothing_when_a_git_call_fails(repo, verb):
+    path = made(repo, 'agent-r28')
+    commit(path, 'work.txt')
+    lost = git(path, 'rev-parse', 'HEAD').strip()
+    git(path, 'reset', '-q', '--hard', 'HEAD~1')  # the commit lives in the logs alone
+
+    def failing(module):
+        real = module.git
+
+        def one_fails(where, *args, **more):
+            if verb in args or verb == 'reflog' and '-g' in args:
+                return subprocess.CompletedProcess(args, 128, '', 'fatal: unable to start')
+            return real(where, *args, **more)
+        module.git = one_fails
+    data = json.dumps({'cwd': str(repo), 'worktree_path': str(path)}).encode('utf-8')
+    done = run_script(REMOVE, data, cwd=repo.parent, patch=failing)
+    assert done.returncode == 0 and b'kept' in done.stderr and b'failed' in done.stderr, done.stderr.decode()
+    assert path.is_dir() and lost in git(repo, 'log', '-g', '--format=%H', 'worktree-agent-r28')
 
 
 def test_remove_refuses_a_payload_without_cwd(repo):

@@ -58,7 +58,7 @@ export async function advancePlan($: EngineInterface): Promise<Advance | null> {
     if (movesPlaces(ran.advance)) live.placeChanges++
     return ran
   })
-  live.advanceChain = run.catch(() => {})
+  live.advanceChain = run.then(() => {}, () => {})
   return advanceSent($, await run)
 }
 

@@ -1,0 +1,21 @@
+{
+  "harness": "codex",
+  "system": "macos",
+  "python": "python3",
+  "skills": [
+    "knowledge",
+    "catch-up",
+    "testing"
+  ],
+  "rules": [
+    "working-with-the-user",
+    "profile",
+    "budget",
+    "heavy-work",
+    "python",
+    "writing",
+    "values",
+    "attribution",
+    "languages"
+  ]
+}

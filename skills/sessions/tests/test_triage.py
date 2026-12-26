@@ -218,7 +218,7 @@ def test_go_stops_holding_all_work_answer_before_triage_first(tmp_path, capsys):
     assert capsys.readouterr().out == 'Not cleared: no day is open. Write your status line and stop.\n'
     coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={}, triage={})  # a day open, no grant
     assert go(tmp_path, entry='j1') == sessions_go.STOP
-    assert capsys.readouterr().out == sessions_go.NO_GRANT + '\n'
+    assert capsys.readouterr().out == sessions_go.NO_GRANT.format(sees=sessions_go.ON_BOARD) + '\n'
     assert go(tmp_path, entry='j1', states={102: State.GONE}) == sessions_go.STOP
     assert capsys.readouterr().out.startswith('The coordinator is not running: ')
     coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT}, triage={})  # the control

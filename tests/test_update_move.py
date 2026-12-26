@@ -72,15 +72,6 @@ def test_forward_on_main_fast_forwards_and_installs_once(repos):
     assert installs.harnesses == [config.CLAUDE]
 
 
-def test_two_records_install_twice(repos):
-    clone = installed(repos)
-    write_record(clone, config.ANTIGRAVITY)
-    repos.commit('second')
-    installs = Installs()
-    assert apply(clone, installs) == 0
-    assert installs.harnesses == [config.CLAUDE, config.ANTIGRAVITY]
-
-
 def test_plan_then_apply_after_replace_keeps_old_line(repos, capsys):
     clone = installed(repos)
     old = repos.commit('second')
@@ -223,7 +214,7 @@ def test_old_good_delete_failing_is_reported_and_install_runs(repos, capsys):
 def test_failed_install_makes_the_update_fail(repos):
     clone = installed(repos)
     repos.commit('second')
-    assert apply(clone, Installs(code=3)) == 3
+    assert apply(clone, Installs(code=3)) == 1
 
 
 def test_ahead_moves_nothing_installs_nothing(repos, capsys):

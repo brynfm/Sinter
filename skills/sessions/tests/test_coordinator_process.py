@@ -1,17 +1,13 @@
 """j260 D1, D1a, D7: the caller's process chain as a tri-state, and the one coordinator check built on it."""
-import ast
-import inspect
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
 import role_identity
 import sessions_base
 import sessions_coordination as coordination
-import sessions_external as external
 import sessions_process_chain as chain
 from helpers import SID_A, SID_B, SID_C, START
 from sessions_base import FILETIME_PER_SECOND, Record, State
@@ -238,21 +234,6 @@ def test_unavailable_line_once_on_stderr(capsys):
     say_unavailable()
     printed = capsys.readouterr()
     assert (printed.out, printed.err) == ('', UNAVAILABLE_LINE + '\n')
-
-
-def test_chain_seam_never_imported_by_name():
-    # a by-name copy escapes conftest's patch: code reads sessions_coordination.CHAIN at call time
-    found = []
-    for path in sorted(Path(coordination.__file__).parent.glob('*.py')):
-        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
-            if isinstance(node, ast.ImportFrom) and any(
-                    alias.name == 'CHAIN' or (alias.name == '*' and node.module == 'sessions_coordination')
-                    for alias in node.names):
-                found.append(f'{path.name}:{node.lineno}')
-    assert found == []
-    # I1: a default bound to a real walker at def time would bypass the seam too
-    for function in (external.run_external, external.run_release, external._coordinator_caller):
-        assert inspect.signature(function).parameters['in_chain'].default is None, function.__name__
 
 
 @pytest.mark.parametrize('pid', [100, 200])

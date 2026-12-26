@@ -8,10 +8,11 @@ outside_hook_paths (Pi plan T7; it imports outside_hook_core), each found beside
 Private run (j277 spec S6, `--private` = runs/<run>.private.json): roots = the run folder (read, write) + the real
 private path (read-only, each call judged by outside_hook_privacy.level_of against the run's trust); the rest of the
 private folder (sibling runs, the agent dir: P11) refused. Pi's own writes (agent dir) are no tool calls: never seen here.
-Why rewrite, not only check (plan review C1): Pi's normalizePath (dist/utils/paths.js) strips `@`, expands `~`, maps
-`file://` and `/c/x`, turns unicode spaces into spaces; read tries look-alike names when a path is missing
-(dist/core/tools/path-utils.js). Those raw forms are refused; an allowed path comes back resolved (real path, Windows
-trims, long names) and the shim writes it into `input.path`: Pi opens exactly what was judged.
+Why rewrite, not only check (plan review C1): Pi's normalizePath (dist/utils/paths.js) expands `~`, maps
+`file://` and `/c/x`, before 1.11 also strips `@` and turns unicode spaces into spaces; read, from 1.11 every tool but
+write, tries look-alike names when a path is missing (dist/core/tools/path-utils.js). Those raw forms are refused; an
+allowed path comes back resolved (real path, Windows trims, long names) and the shim writes it into `input.path`: Pi
+opens exactly what was judged.
 Fail closed: doubt -> deny; any exception -> block, reason starting UNAVAILABLE (the runner counts those, D2).
 """
 from __future__ import annotations
@@ -228,8 +229,8 @@ def _own_path(tool: str, resolved: str, names: list[str], brief: str, windows: b
 
 
 def _existing(tool: str, resolved: str) -> str:
-    if tool == 'read' and not os.path.exists(resolved):
-        raise Denied('no such file')  # else Pi's read would try look-alike names
+    if tool != 'write' and not os.path.exists(resolved):
+        raise Denied('no such file or folder')  # else Pi tries look-alike names: read, from 1.11 the others too
     return _checked_text(resolved)
 
 

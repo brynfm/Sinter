@@ -2,9 +2,8 @@
 
 Read this when the user asks you to suggest roles or sessions (`/sessions suggest`), right after setup or,
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
-the script in this folder, as in SKILL.md. Use CLAUDE.md by default. Use AGENTS.md only for an intact, owner-approved
-new-project pair verified against the original setup. A filename or import alone
-does not confirm a pair. If unclear, pause guide edits. Changes to either guide need owner approval. Omit private paths from shared text.
+the script in this folder, as in SKILL.md. The project's guide: the file `sessions.py instructions` names.
+Changes to it need owner approval. Omit private paths from shared text.
 
 1. **Read:** `sessions.py survey` (every repository here: remotes, busy folders, plans, folders no space covers; a
    `slow git:` line = many loose objects, with the `git gc` command printed, never run: tell the user), the listing's
@@ -48,7 +47,7 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
    Files every slice touches (a shared types file, the app shell): list them in the project guide as
    `Hotspot files: <paths>: a small edit commits at once by pathspec; a task reworking one starts only when the
-   coordinator clears it, or runs in its own worktree and lands by git merge --ff-only.` The coordinator then
+   coordinator clears it, or runs in its own worktree and lands by git merge --ff-only --no-overwrite-ignore.` The coordinator then
    clears one such task at a time.
    **Core roles by style (coordinator, backup, tests, security):** `Style: workspace` = one of each role for the whole
    folder, when opened, covering every repository, not one per project; it keeps its role's files in each repository
@@ -66,7 +65,7 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    rules in the project guide and the CI test rules (Sinter rule `testing`). It never changes what another
    session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
    order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
-   is the role (a `gates & perf` session). Tests declined (`sessions.py decline tests`) and no `.claude/tests.json`:
+   is the role (a `gates and perf` session). Tests declined (`sessions.py decline tests`) and no `.claude/tests.json`:
    the building session runs the `testing` skill itself.
    **Security, a planned role (opens before sensitive data, external access or risky work), outside the sizing
    rule:** once open, a `security` session in the space holding security (else its own), keeping `docs/security/audit-plan.md`: the project cut into audit units, each one trust boundary (a
@@ -118,10 +117,29 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    In a workspace, every starter prompt names the session's repositories (its space's folders) and says to cd there
    before git, tests, knowledge or backup. A space with no folders: it says to cd into the repository it works in.
 
-6. **On the user's yes:** `sessions.py space add ... --dry-run` (or `change`), show it, then without `--dry-run`.
+6. **Offer a due role: one message, one button.** Two or three plain sentences: what the session does, why it helps,
+   why now; then the offer, in the same message. Pressing is the user's yes: ask for no other.
+   Run `sessions.py offer --name <name> --owns "<what it carries>" --why "<why now>"`, plus `--role` (a core role),
+   `--not` and `--read` (once each), `--first "<first step>"`: what step 5 and the roles above put in a starter prompt
+   goes in these (its repositories in `--owns`, files in `--read`, the skill to start with in `--first`). Is `suggestSession`, or another tool that shows the user
+   a button for a new chat, in your tool list? Add `--card`, then call it with the title and prompt as printed.
+   No such tool: without `--card` (`--model` picks its model): Sinter's side bar in VS Code asks the user, Start or Not
+   now; tell them so, with the printed line and prompt for when they use no VS Code. Never run `launch` yourself.
+   The new Claude chat registers with its role under you, under its name, and writes to you.
+   User wants Pi or Codex for it: same command plus `--harness`, never `--card` or `--model`. Side bar, board row or
+   printed line starts it in a terminal; it joins by itself, your backlog says so. Refused: it says what is missing.
+   - `--harness pi --role R`: R = the one project role it joins, never `coordinator`. R new here: only the coordinator
+     offers it; the press lets that chat add `pi:R`, nothing else: name it in your message.
+   - `--harness codex`, no `--role`: the press lets it into this project's messages without a code; say so in your
+     message. It shows a code all the same (older extension, older Codex): the user carries that to a Claude chat. A role: later, joined by the user (`role join -h`).
+   `sessions.py offer` lists open offers and whether VS Code asked, `--withdraw oN` ends one; one nobody presses lapses by itself.
+   Declined for good: `sessions.py decline <role>`.
+7. **On the user's yes to a plan of spaces:** `sessions.py space add ... --dry-run` (or `change`), show it, then
+   without `--dry-run`.
    Roster approval alone never opens a session. For staged setup, skip planned or optional roles until
    their trigger arrives and opening that role is separately approved.
-   Per session: write its starter prompt to a file, run `sessions.py open --name <name> --brief-file <file>`
+   Only when the user asked you to open the session yourself: write its starter prompt to a file, run
+   `sessions.py open --name <name> --brief-file <file>`
    (`--model` opus, sonnet, haiku or opusplan; never Fable; `--dry-run` shows route and argv). It opens the session
    in the project folder itself (one opened inside a single repository's folder is
    that repository's project, with its own board), named and briefed, listed under you.

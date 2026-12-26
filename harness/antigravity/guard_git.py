@@ -7,8 +7,10 @@ Python 3.10+, no subprocess; guard.py loads it by path (a part: missing -> every
   in the line) resolves to a linked worktree; unreadable target, no checkout -> on. security=True (Codex, security
   area) adds G-6, G-13, the hidden-folder refusal and GIT_* env keeping the rules on; False (Antigravity, guard cut
   2026-12-17): the mod's accident rules only.
-- push_refusal: C-PUSH, any git push, main checkout and worktree alike.
-- git_tree, inside_project, own_codex_worktree: guard_git_tree.py (re-exported here).
+- push_refusal: C-PUSH, any git push, main checkout and worktree alike (Codex).
+- git_rule, every harness: G7, a push that skips the pre-push scan in an autonomous project (rules.ts
+  hookSkippingPushes). Who may push is the project's roles' question, asked by the pre-push hook.
+- git_tree, own_codex_worktree: guard_git_tree.py (re-exported here).
 - refs (branch-switch spec D2/D3, branch rename): guard_git_refs.py; update-ref, symbolic-ref, branch rename
   judged against the shared tree's HEAD from every tree but a scratch repo, the chat's own worktree included.
 """
@@ -20,10 +22,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 tree = sys.modules['guard_git_tree']  # the checkout reader; guard.py loads it first (missing -> guard broken)
-GitTree, is_link, git_tree, inside_project = tree.GitTree, tree.is_link, tree.git_tree, tree.inside_project
+GitTree, is_link, git_tree = tree.GitTree, tree.is_link, tree.git_tree
 own_codex_worktree, PAYLOAD_CWD, _anchor = tree.own_codex_worktree, tree.PAYLOAD_CWD, tree._anchor
 _absolute, _norm, in_scratch_repo = tree._absolute, tree._norm, tree.in_scratch_repo
-in_sessions_tree, in_linked_worktree = tree.in_sessions_tree, tree.in_linked_worktree
+in_sessions_tree, in_linked_worktree, is_autonomous = tree.in_sessions_tree, tree.in_linked_worktree, tree.is_autonomous
 refs = sys.modules['guard_git_refs']  # the ref and index rules; guard.py loads it first and checks its names
 
 
@@ -334,9 +336,70 @@ def _acts_on_linked(call: _Call, own_root: Path | None) -> bool:
     return True
 
 
+# Commands that make no folder of a name among their words, and git's that may (rules.ts MAKES_NONE, GIT_MAKES)
+MAKES_NONE = {*CD_NAMES, *POP_NAMES, 'echo', 'printf', 'write-host', 'write-output', 'ls', 'dir', 'test', '[', '[[', 'test-path',
+              'rm', 'rmdir', 'rd', 'del', 'remove-item', 'cat', 'head', 'tail', 'grep', 'rg', 'sed', 'wc', 'export', 'get-content',
+              'get-childitem', 'select-string'}
+GIT_MAKES = {'clone', 'init', 'submodule', 'worktree add'}
+ANY = object()  # among the words: any folder may be there now (unpacked)
+
+
+def _unpacks(name: str, words: list[str]) -> bool:
+    """Folders of any name: `tar` and `7z` only when they unpack."""
+    how = words[1] if len(words) > 1 else ''
+    return name in ('unzip', 'expand-archive') or (name == '7z' and how.lower() in ('x', 'e')) or (name == 'tar' and (
+        re.match('[a-z]*x', how) is not None or any(re.match(r'-[a-z]*x|--(extract|get)$', word) for word in words)))
+
+
+def _made_words(argv: list[str]) -> tuple:
+    words = [word for word in argv if word != '--%']
+    name = program_name(words[0]) if words else ''
+    if _unpacks(name, words):
+        return (ANY,)
+    if not name or name in MAKES_NONE or name in RUNS_TEXT:
+        return ()
+    if name == 'git':
+        call = _split_git(words, None, None)
+        if call.sub not in GIT_MAKES and f'{call.sub} {(call.args or [""])[0]}' not in GIT_MAKES:
+            return ()
+    return tuple(word.lower() for word in words[1:])
+
+
+def _holds_name(word: str, name: str) -> bool:
+    at = word.find(name)
+    while at >= 0:
+        if not (word[at - 1:at].isalnum() or word[at + len(name):at + len(name) + 1].isalnum()):
+            return True
+        at = word.find(name, at + 1)
+    return False
+
+
+def _may_be_made(folder: str, made) -> bool:
+    """made: the earlier commands' words, newest first, as nested pairs: a line of many commands copies none."""
+    name = os.path.basename(folder.rstrip('/\\')).lower()
+    while made:
+        words, made = made
+        if any(word is ANY or (name and _holds_name(word, name)) for word in words):
+            return True
+    return False
+
+
+def _stays(before, windows: bool, here: str | None, home: str | None) -> tuple[str | None, str | None]:
+    """(folder, gone): where the shell is when a `cd` to a folder that is not there, and that no earlier command may have
+    made, failed; gone: that folder, None when there was none. The words hold no `&&`: a command after one counts too."""
+    def step(state, earlier):
+        folder, gone, made = state
+        there = _step(list(earlier), windows, folder, home)
+        if there is not None and there != folder and not os.path.isdir(there) and not _may_be_made(there, made):
+            there, gone = folder, gone or there
+        words = _made_words(list(earlier))
+        return there, gone, (words, made) if words else made
+    return refs.folded(before, ('stays', windows, here, home), (here, None, None), step)[:2]
+
+
 def git_rule(argv: list[str], windows: bool, cwd: str, before=(), home: str | None = None,
              anchor=PAYLOAD_CWD, security: bool = True) -> str | None:
-    """G2-G4 for one command. before: the argvs that ran earlier in the same command line, in order (a runner's inner
+    """G2-G4, and G7 on a push, for one command. before: the argvs that ran earlier in the same command line, in order (a runner's inner
     commands: the outer ones plus the runner's own argv, then the inner ones). cwd = where the line runs; anchor = the
     session's cwd (default: cwd). Off when the tree the call acts on is the anchor's own linked worktree or every
     folder it names is a scratch repo below the temp folder (security: no GIT_* variable moving the tree).
@@ -350,19 +413,49 @@ def git_rule(argv: list[str], windows: bool, cwd: str, before=(), home: str | No
     prefix = argv[:at] if at is not None else argv[:1]
     here = _folder(cwd)
     base_known = here is not None
-    env_moved = security and any(GIT_ENV.search(word) for word in prefix)
-    for earlier in before:
-        here = _step(list(earlier), windows, here, home)
-        env_moved = env_moved or (security and any(GIT_ENV.search(word) for word in earlier))
-    moved, here_moved = _chdir(prefix, here, home)  # G-12: `env -C DIR git ...`
-    here = here_moved if moved else here
-    call = _split_git(words, here, home)
+    env_moved = security and (any(GIT_ENV.search(word) for word in prefix) or refs.folded(
+        before, 'git env', False, lambda moved, earlier: moved or any(GIT_ENV.search(word) for word in earlier)))
+    there = refs.folded(before, ('folder', windows, here, home), here,
+                        lambda folder, earlier: _step(list(earlier), windows, folder, home))
+
+    def judged(folder: str | None) -> str | None:
+        moved, moved_to = _chdir(prefix, folder, home)  # G-12: `env -C DIR git ...`
+        call = _split_git(words, moved_to if moved else folder, home)
+        if folder is not there and not any(target is None or git_tree(target) for target in call.targets):
+            return None  # no repository where the shell stays: git stops
+        folder = call.dir or here  # unreadable: the session's own, as the mod
+        if folder and _skips_scan(call) and is_autonomous(folder):
+            return SKIPPED_SCAN
+        return _judge_call(call, words, prefix, before, home, _anchor(cwd, anchor), base_known, env_moved, security)
+    refused = judged(there)
+    stays, gone = (there, None) if refused else _stays(before, windows, here, home)
+    if gone is None or stays == there:
+        return refused
+    refused = judged(stays)
+    return refused and f'{refused} ({gone} is not there: after a failed `cd` the command runs where the shell was.)'
+
+
+SKIPPED_SCAN = ('guard G7: this project is autonomous (its AGENTS.md or CLAUDE.md holds `## Decisions: autonomous project`): its '
+                'pushes run unattended and the pre-push scan is their only secret check. Push without --no-verify or '
+                'core.hooksPath.')
+HOOKS_PATH = re.compile(r'core\.hookspath(=|$)', re.IGNORECASE)
+
+
+def _skips_scan(call: _Call) -> bool:
+    """rules.ts hookSkippingPushes: `--no-verify` or a prefix git takes for it, `core.hooksPath` set for this call."""
+    return call.sub == 'push' and (any(len(word) >= len('--no-ver') and '--no-verify'.startswith(word) for word in call.args)
+                                   or any(HOOKS_PATH.match(config) for config in call.configs))
+
+
+def _judge_call(call: _Call, words: list[str], prefix: list[str], before, home: str | None, anchor, base_known: bool,
+                env_moved: bool, security: bool) -> str | None:
+    """git_rule for the call as read from one folder."""
     if call.hidden and security:
         return _hidden_text(words)
     if call.sub is None:
         return None
     if security:
-        linked = not env_moved and _acts_on_linked(call, _own_root(_anchor(cwd, anchor)))
+        linked = not env_moved and _acts_on_linked(call, _own_root(anchor))
     else:
         linked = all(in_linked_worktree(target) for target in call.targets)
     own_index = refs.private_index(prefix, before)
@@ -452,7 +545,7 @@ def _shared_refusal(call: _Call, linked: bool = False, own_index: bool = False) 
     if '-h' in args or '--help' in args:
         return None
     if sub == 'worktree' and next((word for word in args if not word.startswith('-')), None) == 'remove':
-        return g4(sub, args)
+        return WORKTREE_REMOVE.format(words=' '.join([sub, *args])[:60])
     read = refs.read_tree_options(args) if sub == 'read-tree' else None  # the one read-tree parser (refs.ts too)
     if read is not None and (read.update or read.reset or read.merge) and not read.dry_run:
         why = None if linked else refs.read_tree_rule(args, own_index)
@@ -730,6 +823,12 @@ def _commit(args: list[str], dir_: str | None) -> str | None:
             '(or `-F <file> -- <paths>`).')
 
 
+WORKTREE_REMOVE = ("guard G4: `git {words}` can take another session's files, and delete files outside the tree: git goes "
+                   'through a junction or a mount in it. Run `sessions.py worktrees --remove <path>` (the /sessions '
+                   "skill's script, where it is installed): it takes the links away first and keeps a tree with uncommitted changes. Refused "
+                   'here too: leave the tree and give the user that command.')
+
+
 def g4(sub: str, args: list[str]) -> str:
     return (f"guard G4: `git {' '.join([sub, *args])[:60]}` can overwrite or discard other sessions' uncommitted "
             'work in the shared tree, or move the branch under them. To commit a file another session is also '
@@ -739,18 +838,26 @@ def g4(sub: str, args: list[str]) -> str:
             '`git restore --staged <path>`.')
 
 
-# `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has
-# uncommitted edits. Any other flag (strategy, squash, autostash, abort) is G4.
-MERGE_QUIET = {'--ff-only', '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress',
+# `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has uncommitted
+# edits, and with `--no-overwrite-ignore` when an ignored file is in the way. Any other flag (strategy, squash,
+# autostash, abort) is G4.
+KEEPS_FILES = {'--ff-only', '--no-overwrite-ignore'}
+MERGE_QUIET = {*KEEPS_FILES, '-q', '--quiet', '-v', '--verbose', '--stat', '-n', '--no-stat', '--progress',
                '--no-progress'}
+
+
+MERGE_ROUTE = (' A fast-forward merge of one branch is allowed: `git merge --ff-only --no-overwrite-ignore <branch>`; without '
+               'the second option git replaces ignored files. Two cases git still does not refuse: a submodule that becomes '
+               'a file, and a file staged but never committed in a folder that becomes a file. For those land the branch '
+               'with `sessions.py land`.')
 
 
 def _merge(args: list[str]) -> str | None:
     refs = [word for word in args if not word.startswith('-')]
     flags = [word for word in args if word.startswith('-')]
-    if '--ff-only' in flags and all(flag in MERGE_QUIET for flag in flags) and len(refs) == 1:
+    if KEEPS_FILES <= {*flags} <= MERGE_QUIET and len(refs) == 1:
         return None
-    return g4('merge', args) + ' A fast-forward merge of one branch is allowed: `git merge --ff-only <branch>`.'
+    return g4('merge', args) + MERGE_ROUTE
 
 
 def _looks_like_ref(word: str) -> bool:

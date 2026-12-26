@@ -5,8 +5,9 @@ non-Claude harness: on the board neither the user nor a session, whatever its en
 CLAUDE_CODE_SESSION_ID itself). Never in a Bash sandbox: its walk is cut at the sandbox's pid 1 (j729)."""
 from __future__ import annotations
 
+import contextlib
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 import role_identity  # beside this script: the process walk and its markers (S1); read through the module (tests patch)
 from role_identity import Proc
@@ -15,9 +16,25 @@ CLAUDE = 'claude'
 CODEX_THREAD_ENV = role_identity.CODEX_THREAD_ENV
 
 
+_AS_USER: list[bool] = []  # not empty: within shown_as_user
+
+
+@contextlib.contextmanager
+def shown_as_user() -> Iterator[None]:
+    """What is read within is the user's view, whoever stands above: the page a program writes for the user, read by nobody
+    else. For reads alone."""
+    _AS_USER.append(True)
+    try:
+        yield
+    finally:
+        _AS_USER.pop()
+
+
 def process_walk() -> list[Proc] | None:
     """This process's chain upward, nearest first; None = unreadable here. One read per process: role_identity's
     WALKS cache, shared with find_caller's proof (T4-M2). The board and the msg verbs' test seam."""
+    if _AS_USER:
+        return []
     return role_identity.read_walk()
 
 

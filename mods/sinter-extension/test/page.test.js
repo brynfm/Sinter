@@ -204,6 +204,20 @@ test('needs you: raised Sinter work gets a row of its own, holding no session, e
   assert.equal(page.needsYou(b.sessions[0]), false)
 })
 
+// Fault: an offered session is on no board, or its row's button claims to start it: only VS Code's question may.
+test('needs you: an offered session has its own row, whose button only asks VS Code to ask', () => {
+  const b = { ...board([]), offers: [{ uuid: 'u-1', name: 'radar', why: 'First task is due', at: NOW_ISO() }] }
+  const [need] = page.needsOf(b)
+  assert.deepEqual([need.name, need.question, page.needKey(need), page.needCount([need])],
+    ['radar', 'new session, start it: First task is due', 'offer#u-1', '1 to start'])
+  const { side, posted } = sideBarPage()
+  withDom(fakeDom([]), () => {
+    const [button] = nodesIn(side.needRow(b, need, new Set()), n => n.attributes?.['data-focus'] === 'offer:u-1')
+    button.listeners.click({ stopPropagation() {} })
+  })
+  assert.deepEqual(posted, [{ type: 'offer', uuid: 'u-1' }])
+})
+
 test("needs you: a stuck line or a session waiting, a prompt open now first, then the coordinator's own", () => {
   const b = board([
     session({ name: 'quiet', id: 'q' }),
@@ -257,7 +271,7 @@ test('needs you (j142): two sessions each holding a1, one answered by relay: onl
   assert.equal(page.needsYou(b.sessions[1]), true)
 })
 
-test('needs you (j171): a later ask is marked and says so; a sameAs duplicate names the older ask and is not counted', () => {
+test('needs you (j171): a later ask is marked and says so; a sameAs duplicate names the older ask', () => {
   const at = new Date(Date.now() - 5 * 60_000).toISOString()
   const b = board([
     session({ name: 'guns', id: 'g', asks: [{ id: 1, run: '', why: 'Which sight first?', at, later: true }] }),
@@ -267,30 +281,13 @@ test('needs you (j171): a later ask is marked and says so; a sameAs duplicate na
   const needs = page.needsOf(b)
   assert.deepEqual(needs.map(n => [n.name, n.askId, page.askMarks(n).suffix, page.askMarks(n).className]), [
     ['guns', 1, ' (when you can)', 'later'], ['ships', 2, ' (same as flight a4)', null], ['ships', 3, '', null]])
-  assert.equal(page.needsCount(needs), 2)
-  assert.equal(page.needsCount(needs.filter(n => !n.sameAs)), 2)
 })
 
-test('needs you (j171 M1): the readout and the window title count a sameAs duplicate no more than the title does', () => {
-  const at = new Date(Date.now() - 5 * 60_000).toISOString()
-  const b = board([
-    session({ name: 'guns', id: 'g', asks: [{ id: 1, run: '', why: 'Which sight first?', at }] }),
-    session({ name: 'ships', id: 's', asks: [{ id: 2, run: '', why: 'Which sight first?', at, sameAs: 'guns a1' }] }),
-  ])
-  assert.equal(page.needsOf(b).length, 2)
-  assert.equal(page.boardNeedsCount(b), 1)
-  assert.equal(page.boardNeedsCount(null), 0)
-  const source = dashSource()
-  assert.ok(source.includes('const needs = needsList ? needsCount(needsList) : boardNeedsCount(board)'))
-  assert.ok(source.includes('const needs = boardNeedsCount(data && data.board)'))
-  assert.ok(!source.includes('needsOf(data.board).length') && !source.includes('needsList.length'))
-})
-
-test('needs you (j171): the ask summary line under the title, only while asks are open', () => {
+test('needs you (j171): the summary line names the oldest question, only while asks are open', () => {
   const now = Date.parse('2026-11-24T12:00:00Z')
   const summary = { open: 3, newToday: 1, oldest: { name: 'guns', id: 4, at: '2026-11-24T10:00:00Z' } }
-  assert.equal(page.askSummaryText(summary, now), 'Questions: 3 open (1 new today); oldest guns a4, 2 h.')
-  assert.equal(page.askSummaryText({ open: 2, newToday: 0, oldest: null }, now), 'Questions: 2 open (0 new today).')
+  assert.equal(page.askSummaryText(summary, now), 'Oldest: guns a4, 2 h.')
+  assert.equal(page.askSummaryText({ open: 2, newToday: 0, oldest: null }, now), null)
   assert.equal(page.askSummaryText({ open: 0, newToday: 0, oldest: null }, now), null)
   assert.equal(page.askSummaryText(undefined, now), null)
   assert.equal(page.askSummaryText(null, now), null)
@@ -637,6 +634,7 @@ test('the day mode shows remote after the mode, or alone with no day open (j631)
   assert.equal(page.dayModeText({ ...board([]), day: null }, 'auto'), '')
   assert.equal(page.remoteMark({ remote: true }), ' · remote')
   assert.equal(page.remoteMark({}), '')
+  assert.match(page.remoteMark({ remote: true, awayAgain: RELAYED_AT }), /^ · remote, away again since \w{3} \d\d:\d\d$/)
 })
 
 test('the coordinator line shows only when something is wrong with the coordinator', () => {
@@ -844,6 +842,37 @@ test('term stands by a session wherever its name appears, only while it runs (Ro
 test('term stands by the running coordinator too, on its row in Sessions (j363)', () => {
   assert.deepEqual(page.termTarget(board([], coordinator()), 'co'), { id: 'co', name: 'coordinator' })
   assert.equal(page.termTarget(board([], coordinator({ running: false })), 'co'), null)
+  // Outside Claude: its row says who, in what tool and when it was last seen, and offers nothing to click.
+  const { side } = sideBarPage()
+  const id = 'codex-0a1b2c3d', name = `${id} (planning, Codex)`
+  const drawn = over => {
+    const b = roleWorld()
+    b.coordinator = coordinator({ id, name, state: null, harness: 'codex', lastSeen: '2026-12-23T10:05:00Z', ...over })
+    b.roles[0] = roleOf('coordinator', id, [roleMember(id, 'codex', { row: 'chat-9' })])
+    b.roles[2].members.pop()
+    b.chats = b.chats.filter(c => c.row !== 'co').map(c => (c.row === 'chat-9' ? { ...c, role: 'coordinator', holder: true, member: id } : c))
+    const { coordinator: role } = side.roleBoard(b)
+    let group
+    withDom(fakeDom([]), () => { group = side.roleGroup(role, b, new Set(), false, '') })
+    return { b, role, group, buttons: nodesIn(group, n => n.tag === 'button').length }
+  }
+  const live = drawn()
+  assert.deepEqual(live.role.chats.map(c => [c.kind, c.chat.tool]), [['coordinator', 'codex']]) // drawn once
+  assert.deepEqual([live.role.members, live.role.first], [[], null])
+  assert.equal(live.buttons, 0)
+  live.b.codexSessions = [outsideRow(id), outsideRow('codex-0e0e0e0e')]
+  assert.equal(side.codexEntries(live.b, '').length, 1) // it has the coordinator's row
+  assert.ok(live.group.textContent.includes(name))
+  assert.match(live.group.textContent, /last seen \d+ Dec \d\d:\d\d/)
+  assert.equal(side.termTarget(live.b, id), null)
+  assert.equal(side.coordinatorBar(live.b), null)
+  assert.equal(side.coordinatorLine(live.b), null)
+  assert.ok(drawn({ lastSeen: null }).group.textContent.includes('never seen'))
+  const left = drawn({ running: false })
+  assert.equal(left.buttons, 0)
+  assert.ok(left.group.textContent.includes('its chat has left') && !left.group.textContent.includes('not running'))
+  assert.deepEqual(side.coordinatorLine(left.b), { text: "The coordinator's chat has left", warn: true })
+  assert.ok(nodesIn(drawn({ harness: undefined }).group, n => n.tag === 'button').length > 0) // the check can fail
 })
 
 test('the coordinator has a row of its own in Sessions, with its state; none without one or filtered out (j363)', () => {
@@ -2025,7 +2054,7 @@ const fakeDom = ids => {
   class FakeText extends FakeNode { constructor(text) { super(); this.textContent = text } }
   class FakeElement extends FakeNode {
     constructor(tag) { super(); this.tag = tag; this.children = []; this.attributes = {}; this.hidden = false; this.className = ''
-      this.style = { setProperty: () => {} } }
+      this.style = { setProperty: () => {} }; this.classList = { toggle: () => {} } }
     setAttribute(key, value) { this.attributes[key] = value }
     addEventListener(kind, run) { (this.listeners ??= {})[kind] = run }
     append(child) { this.children.push(child); parents.set(child, this) }
@@ -2132,6 +2161,31 @@ test('the board lists relayed answers under Needs you and hides the list when no
     page.renderRelayed(null)
     assert.equal(list.hidden, true)
   })
+})
+
+// The fault: a choice the user never made drawn under their own relayed words.
+test('what was decided for the user stands under its own head, before the relayed answers', () => {
+  const dom = fakeDom(['needs-relayed'])
+  const decided = { session: 'guns', sessionId: 'guns-id', ask: 2, question: 'Which\nsight?', option: 'The <b>scope</b>', reason: 'x',
+    state: 'not read', at: RELAYED_AT }
+  withDom(dom, () => page.renderRelayed({ ...board([]), decidedAnswers: [decided], relayedAnswers: [relayed()],
+    decidedSince: { since: RELAYED_AT, count: 3, taste: 1 } }))
+  assert.deepEqual(dom.byId['needs-relayed'].children.map(row => row.textContent), [
+    'Decided for you since Tue 21:05: 3, taste 1: digest', 'Decided for you',
+    'guns a2: Which sight? -> The <b>scope</b> (not read, Tue 21:05)', 'Relayed answers', page.relayedText(relayed())])
+})
+
+// The fault: days of decisions push the rest of the side bar down.
+test('decided rows past the board\'s cap are counted, the newest drawn', () => {
+  const dom = fakeDom(['needs-relayed'])
+  const rows = [1, 2, 3].map(ask => ({ session: 'guns', sessionId: 'g', ask, question: 'Q', option: 'O', reason: 'x',
+    state: 'read', at: RELAYED_AT }))
+  const drawn = over => {
+    withDom(dom, () => page.renderRelayed({ ...board([]), decidedAnswers: rows, ...over }))
+    return dom.byId['needs-relayed'].children.map(row => row.textContent.split(':')[0])
+  }
+  assert.deepEqual(drawn({ decidedMost: 2 }), ['Decided for you', 'guns a2', 'guns a3', '+1 more'])
+  assert.deepEqual(drawn({}), ['Decided for you', 'guns a1', 'guns a2', 'guns a3']) // older data
 })
 
 test('relayed answers: markup in the words shows as literal text, never as elements', () => {
@@ -2542,6 +2596,26 @@ test('footLines: nothing while the data is fresh; the alarm and what to check wh
   assert.equal(page.footLines(true, true, null).flag, 'No data yet')
   const css = rulesOf(dashFile('style.css'))
   assert.match(css, /[.]w-foot:empty [{] display: none/)
+  // Who keeps the page while the coordinator is outside Claude: by the page's roles, not by who wrote the file.
+  const js = dashFile('app.js')
+  const from = js.indexOf('const outsideHolder ='), end = js.indexOf('\n}\n', js.indexOf('const outsideKeeps =')) + 3
+  assert.ok(from > 0 && end > from)
+  const keeps = new Function(`${js.slice(from, end)}; return outsideKeeps`)()
+  const held = (harness, more) => ({ roles: [{ role: 'mods', holder: { harness: 'pi', label: 'x' } },
+    { role: 'coordinator', holder: harness && { harness, harnessLabel: 'Codex', label: 'Planner' } }], ...more })
+  for (const b of [null, {}, { roles: null }, held(null), held('claude')]) assert.equal(keeps(b), null)
+  assert.equal(keeps(held('codex')), 'Planner coordinates from Codex. An open Claude chat or a VS Code window on this project brings this page up to date.')
+  assert.equal(keeps(held('codex', { noMachineId: true })),
+    'Planner coordinates from Codex. This machine has no machine id, so nothing brings this page up to date by itself.')
+  const live = js.slice(js.indexOf('const live ='), js.indexOf('const render ='))
+  assert.match(live, /if [(]foot && keeps[)] foot[.]text = keeps/)
+  assert.match(live, /byId[(]'stale-flag'[)][.]title = keeps [|][|] MISSED_TWO/)
+  const waits = new Function(`${js.slice(from, js.indexOf('\n}\n', js.indexOf('const pendingText =')) + 3)}; return pendingText`)()
+  assert.deepEqual([null, held('claude'), held('codex'), held('codex', { noMachineId: true })].map(waits), ['pending: waiting for the coordinator mod',
+    'pending: waiting for the coordinator mod', 'pending: applied within about 2 minutes',
+    'not applied while Planner coordinates from Codex: this machine has no machine id'])
+  assert.match(js, /'dd[.]warn', [{][}], pendingText[(]board[)]/)
+  assert.match(js, /No data yet[.] '[)],\s+"The coordinator's Claude chat writes this page; while another tool coordinates, any open Claude chat does[.]"/)
 })
 
 test('iconColours: the tab icon draws in the page tokens of the theme showing; a token that reads empty: no icon yet, never a colour of its own', () => {
@@ -2651,13 +2725,13 @@ test('no control label is bracketed: the script, the page and the stylesheet hol
   assert.equal(rulesOf(dashFile('style.css')).includes('content: "['), false)
 })
 
-test('foldMark: a fold toggle shows + shut and the minus sign open, on all five toggles (j105 D11)', () => {
+test('foldMark: a fold toggle shows + shut and the minus sign open, on all six toggles (j105 D11)', () => {
   assert.equal(page.foldMark(false), '+')
   assert.equal(page.foldMark(true).codePointAt(0), 0x2212)
   assert.equal(page.foldMark(true).length, 1)
   const js = dashSource()
-  assert.equal(js.split('foldMark(').length - 1, 5, 'tokens detail, need group, task group, session row, space')
-  assert.equal(js.split("'aria-expanded'").length - 1 >= 5, true, 'each still says its state')
+  assert.equal(js.split('foldMark(').length - 1, 6, 'tokens detail, need group, task group, session row, space, standby chat')
+  assert.equal(js.split("'aria-expanded'").length - 1 >= 6, true, 'each still says its state')
 })
 
 test('stageTitle: a task group title in sentence case; the done group says Done today (j105 1.5)', () => {
@@ -2864,7 +2938,7 @@ test('closed columns: a click on one drawn closed now reopens it (side bar), any
   assert.ok(between(ts, 'const barOf = ', 'bars.set(id, bar)')
     .includes('onclick: () => (closedIds.has(id) ? reopenSession(id) : openSession(id, name))'))
   // the set is the columns closedColumns draws this time: cleared, then filled from them only
-  const drawn = between(ts, 'closedIds.clear()', 'renderReadout(board, needs)')
+  const drawn = between(ts, 'closedIds.clear()', 'renderReadout(board)')
   assert.match(drawn, /^closedIds\.clear\(\)\s+for \(const c of closedColumns\(board\)\) \{/)
   assert.ok(drawn.includes('closedIds.add(c.id)'))
   assert.equal(ts.split('closedIds.add(').length - 1, 1, 'nothing else marks a column closed')
@@ -3097,6 +3171,96 @@ const sideBarPage = () => {
   globalThis.acquireVsCodeApi = () => ({ postMessage: m => posted.push(m), getState: () => undefined, setState: () => {} })
   try { return { side: require(file), posted } } finally { delete globalThis.acquireVsCodeApi; require.cache[file] = saved }
 }
+
+// One item of each kind sessions.py makes, one this page does not know, and two with no row here: a closed chat's
+// question and an outside chat's.
+const needsBoard = (over = {}) => {
+  const at = new Date(Date.now() - 5 * 60_000).toISOString()
+  const own = { name: 'maps', id: 'm', why: 'Which map?', run: '', at, later: false, gone: false }
+  const items = [
+    { kind: 'ask', atPc: true, session: 's', ask: 2, now: true }, { kind: 'prompt', atPc: true, session: 'g', unverified: true },
+    { kind: 'open', atPc: true, session: 'd', own: { ...own, id: 'd' } }, { kind: 'offer', atPc: true, offer: 'u-1' },
+    { kind: 'ask', atPc: false, session: 's', ask: 1, also: ['maps', 'docs'] }, { kind: 'stuck', atPc: false, session: 'g' },
+    { kind: 'ask', atPc: false, session: 'm', ask: 7, own }, { kind: 'survey', atPc: false, session: 's', text: 'Rate the week' },
+    { kind: 'stuck', atPc: false, session: 'pi-1', own: { ...own, name: 'scout', id: 'pi-1', why: '(outside, unverified) "Which <b>trail</b>?"', at: '', outside: true } }]
+  return { ...board([
+    session({ name: 'ships', id: 's', asks: [{ id: 1, run: '', why: 'Paint it red?', at }, { id: 2, run: '', why: 'Which dock?', at, dialog: true }] }),
+    session({ name: 'guns', id: 'g', state: 'waiting', unverified: true, waitingFor: 'permission', status: status({ stuck: 'Which sight?' }) })]),
+    notRunning: [{ id: 'm', name: 'maps' }, { id: 'd', name: 'docs', openMe: true, ready: 2 }],
+    offers: [{ uuid: 'u-1', name: 'radar', why: 'the radar work', at }],
+    needs: { count: items.length, questions: 5, atPc: 4, items }, ...over }
+}
+const NEEDS_IDS = ['needs', 'needs-rows', 'needs-title', 'needs-summary', 'needs-relayed', 'reports-box', 'reports-title', 'reports-rows']
+const drawNeeds = (b, from = page) => {
+  const dom = fakeDom(NEEDS_IDS)
+  withDom(dom, () => from.renderNeeds(b, from.needsOf(b), new Set()))
+  const rows = nodesIn(dom.byId['needs-rows'], n => /(^| )need-item( |$)/.test(n.className ?? '')
+    || (/(^| )row needs( |$)/.test(n.className ?? '') && !n.className.includes('need-group')))
+  return { ...dom.byId, rows, text: dom.byId['needs-rows'].textContent }
+}
+
+test('needs you: every item is a row, an unknown kind too, and the number is the data’s own', () => {
+  const b = needsBoard()
+  const { rows, text, 'needs-title': title } = drawNeeds(b)
+  assert.equal(rows.length, b.needs.count)
+  assert.equal(title.textContent, 'Needs you 9')
+  assert.equal(page.boardNeedsCount(b), 9)
+  assert.ok(text.indexOf('At the PC 4') === 0 && text.indexOf('Questions 5') > 0, 'the part with something waiting now is first')
+  for (const words of ['Which dock? (dialog open: answer at the PC)', 'waiting on you now', 'May be waiting for permission', 'open me: docs, 2 ready',
+    'new session, start it: the radar work', 'also asked by maps, docs', 'Which sight?', 'Which map?', 'Rate the week', 'scout', '(outside, unverified) "Which <b>trail</b>?"'])
+    assert.ok(text.includes(words), words)
+  const outside = rows.find(n => n.textContent.includes('trail'))
+  assert.deepEqual(nodesIn(outside, n => ['b', 'button'].includes(n.tag)), [], 'its words are text, and nothing opens or reopens it')
+  assert.ok(!outside.textContent.includes('reopened') && !outside.textContent.includes('ago'))
+  assert.equal(outside.textContent.split('(outside, unverified)').length, 2, 'its mark once')
+  const keys = page.needsOf(b).map(page.needKey)
+  assert.equal(new Set(keys).size, keys.length)
+  const groups = page.needGroups(page.needsOf(b)).map(g => g.key)
+  assert.equal(new Set(groups).size, groups.length)
+  const questions = { ...b, needs: { count: 1, questions: 1, atPc: 0, items: [b.needs.items[4]] } }
+  assert.ok(drawNeeds(questions).text.startsWith('Questions 1') && !drawNeeds(questions).text.includes('At the PC'), 'an empty part is not drawn')
+})
+
+test('needs you: a closed chat’s question offers Reopen, or says its chat cannot come back; its command is never typed', () => {
+  const { side, posted } = sideBarPage()
+  const [item] = needsBoard().needs.items.filter(i => i.session === 'm')
+  const drawn = (own, notRunning) => drawNeeds(needsBoard({ notRunning, needs: { count: 1, questions: 1, atPc: 0,
+    items: [{ ...item, own: { ...item.own, ...own } }] } }), side)
+  const buttons = d => nodesIn(d['needs-rows'], n => n.tag === 'button')
+  const open = drawn({ run: 'git push' }, [{ id: 'm', name: 'maps' }])
+  assert.deepEqual(buttons(open).map(n => n.textContent), ['reopen'])
+  assert.ok(open.text.includes('git push'))
+  buttons(open)[0].listeners.click({ stopPropagation() {} })
+  assert.deepEqual(posted, [{ type: 'reopen', id: 'm' }])
+  const gone = drawn({ gone: true }, [{ id: 'm', name: 'maps', transcriptGone: true }])
+  assert.deepEqual(buttons(gone), [])
+  assert.ok(gone.text.includes('Which map?') && gone.text.includes('its chat cannot be reopened'))
+})
+
+test('needs you: reports sit in a fold of their own while somebody coordinates, else in one row', () => {
+  const raised = [{ where: 'one.md', title: 'Fix the hook', at: '' }]
+  const seated = drawNeeds(needsBoard({ raised, reports: { raised: 1, undelivered: 2 } }))
+  assert.equal(seated['reports-box'].hidden, false)
+  assert.equal(seated['reports-title'].textContent, 'Reports for the coordinator 3')
+  assert.deepEqual(seated['reports-rows'].children.map(n => n.textContent),
+    ['one.md: Fix the hook', '2 undelivered messages between chats in the last day'])
+  assert.equal(seated.rows.length, 9)
+  assert.equal(drawNeeds(needsBoard({ reports: { raised: 0, undelivered: 0 } }))['reports-box'].hidden, true)
+  const alone = drawNeeds(needsBoard({ raised, needs: { count: 1, questions: 1, atPc: 0,
+    items: [{ kind: 'reports', atPc: false, text: '1 report about Sinter: ask any chat to go through it.' }] } }))
+  assert.equal(alone['reports-box'].hidden, true)
+  assert.equal(alone.rows.length, 1)
+  assert.ok(alone.text.includes('1 report about Sinter') && !alone.text.includes('Fix the hook'))
+})
+
+test('needs you: older data draws every row, no part and no number', () => {
+  const { needs, ...older } = needsBoard({ raised: [{ where: 'one.md', title: 'Fix the hook', at: '' }] })
+  const { rows, text, 'needs-title': title } = drawNeeds(older)
+  assert.equal(rows.length, 7) // two asks, a prompt, a stuck line, a chat to open, an offer and a report
+  assert.equal(title.textContent, 'Needs you')
+  assert.equal(page.boardNeedsCount(older), 0)
+  assert.ok(!text.includes('Questions') && text.includes('Fix the hook') && text.includes('Paint it red?'))
+})
 
 test('only the same coordinator can regain focus on a waiting question, alone or grouped', () => {
   const { side, posted } = sideBarPage()
@@ -3714,13 +3878,13 @@ test('test_roles_block_lists_held_vacant_reserved_gone_legacy', () => {
   assert.equal(box.hidden, false)
   assert.equal(box.children[0].textContent, 'Roles')
   assert.deepEqual(rolesLines(box), [
-    ['builder: reserved for x', ['x (Claude Code): running', 'x (Claude Code): unknown', 'x (Codex): picker']],
-    ['coordinator: coordinator (before roles) (Claude Code), held', ['x (Claude Code): running', 'weapons $(x) (Claude Code): resume']],
-    ['planner: vacant', ['x (Claude Code): resume', 'x (Antigravity): none']],
-    [`reviewer: x (Claude Code), since ${when}, held`,
-      ['x (Claude Code): running', '4 (Claude Code): recover', 'x (Codex): picker', 'x (Pi): picker']],
-    [`tester: x (Claude Code), since ${when}, holder-gone`,
-      ['x (Claude Code): running, left', 'x (Claude Code): resume', 'x (Claude Code): recover']],
+    ['builder: waiting for guns', ['takes over next: guns (holds reviewer)', 'x (Claude Code): unknown', 'x (Codex): picker']],
+    ['coordinator: coordinator (before roles) (Claude Code), held', ['x (Claude Code): running', 'member: weapons $(x) (holds tester)']],
+    ['planner: nobody holds it', ['member: weapons (holds tester)', 'x (Antigravity): none']],
+    [`reviewer: guns (Claude Code), since ${when}, held, 2 open jobs`,
+      ['guns (Claude Code): running', 'standby: lost (Claude Code), closed, 1 job of its own', 'x (Codex): picker', 'x (Pi): picker']],
+    [`tester: weapons (Claude Code), since ${when}, holder-gone`,
+      ['guns (Claude Code): running, left', 'weapons (Claude Code): resume', 'lost (Claude Code): recover']],
     [`writer: ghost-1, since ${when}, held`, []],
   ])
 })
@@ -3730,13 +3894,13 @@ test('test_labels_are_text_nodes', () => {
   const markup = '<img src=x onerror="alert(1)">'
   const reviewer = roles.find(r => r.role === 'reviewer')
   const changed = roles.map(r => r !== reviewer ? r : { ...r, holder: { ...r.holder, label: markup },
-    members: r.members.map((m, i) => i === 1 ? { ...m, label: 'two\nlines' } : m) })
+    members: r.members.map((m, i) => i === 1 ? { ...m, chatName: 'two\nlines' } : { ...m, chatName: null }) })
   const box = rolesDrawn(rolesBoard({ roles: changed }))
   const nodes = rolesNodes(box)
   assert.deepEqual([...new Set(nodes.filter(n => n.tag).map(n => n.tag))].sort(), ['div', 'h2', 'li', 'ul'])
   assert.ok(box.textContent.includes(`reviewer: ${markup} (Claude Code), since `))
-  assert.ok(box.textContent.includes('two lines (Claude Code): recover'))
-  assert.ok(box.textContent.includes('weapons $(x) (Claude Code): resume')) // the fixture's own newline label
+  assert.ok(box.textContent.includes('standby: two lines (Claude Code), closed'))
+  assert.ok(box.textContent.includes('member: weapons $(x) (holds tester)')) // the fixture's own newline label
   const texts = nodes.filter(n => !n.tag)
   assert.ok(texts.length > 0 && texts.every(n => !n.textContent.includes('\n')), 'every label on one line')
 })
@@ -3818,6 +3982,77 @@ test('rows are roles ordered by state group', () => {
   assert.deepEqual(reviewer.members.map(m => page.roleMemberLine(m)), ['3 (claude): running, closed'])
   assert.deepEqual(byRole.roles[0].chats.map(c => c.name), ['pi-1'])
   assert.equal(page.roleBoard({ ...roleWorld(), chats: undefined }), null) // older data: drawn as before
+})
+
+// Roles whose work moves with the seat: terrain and water held by one chat, terrain with two standby chats and a member
+// that holds maps; docs held by nobody, sounds waiting for a chat.
+const movedRoles = () => {
+  const names = { 10: 'hills', 11: 'old hills', 12: 'first hills', 13: 'atlas' }
+  const chat = (id, over) => roleMember(id, 'claude', { label: `joined ${id}`, chat: { harness: 'claude', label: 'Claude Code', mode: 'running' },
+    chatName: names[id], standby: false, ownJobs: 0, ...over })
+  const role = (name, holder, members, over) => ({ ...roleOf(name, holder, members), openJobs: 3, sharedWith: [],
+    shownAs: holder ? null : 'nobody holds it', ...over })
+  const b = board([session({ name: 'hills', id: 'hills-id', isBusy: true }), session({ name: 'old hills', id: 'old-id' }),
+    session({ name: 'atlas', id: 'atlas-id' })])
+  b.rolesVersion = 1
+  b.roles = [
+    role('docs', null, [chat('12', { state: 'closed', standby: true })]),
+    role('maps', '13', [chat('13')], { openJobs: 1 }),
+    role('sounds', null, [], { state: 'reserved', reservedFor: '13', shownAs: 'waiting for atlas', openJobs: 0 }),
+    role('terrain', '10', [chat('11', { standby: true, ownJobs: 2 }), chat('12', { state: 'closed', standby: true, ownJobs: 1 }),
+      chat('13'), chat('10', { state: 'busy' })], { sharedWith: ['water'] }),
+    role('water', '10', [chat('10', { state: 'busy' })], { sharedWith: ['terrain'] }),
+  ]
+  b.chats = [chatOf('old-id', 'claude', 'terrain', { member: '11' }), chatOf('hills-id', 'claude', 'terrain', { holder: true, busy: true, member: '10' }),
+    chatOf('atlas-id', 'claude', 'maps', { holder: true, member: '13' })]
+  return b
+}
+
+test('a role is drawn once with its jobs, its holder in full and a line per standby chat; older data as before', () => {
+  const b = movedRoles()
+  const groupOf = (r, from, query) => {
+    let group
+    withDom(fakeDom([]), () => { group = page.roleGroup(r, from, new Set(), false, query) })
+    return group
+  }
+  const drawn = (from, query = '') => Object.fromEntries(page.roleBoard(from).roles.map(r => {
+    const group = groupOf(r, from, query)
+    return [r.role.role, { title: r.title, group, lines: nodesIn(group, n => n.tag === 'li' && !/\brow\b/.test(n.className || ''))
+      .map(n => n.textContent), rows: nodesIn(group, n => n.attributes && /^row-/.test(n.attributes.id || '')).map(n => n.attributes.id) }]
+  }))
+  const now = drawn(b)
+  assert.deepEqual(Object.values(now).map(r => r.title).sort(), ['docs: nobody holds it, 3 open jobs',
+    'maps: Claude Code, atlas, idle, 1 open job', 'sounds: waiting for atlas',
+    'terrain: Claude Code, hills, busy, 3 open jobs, shared with water',
+    'water: Claude Code, hills, busy, 3 open jobs, shared with terrain'])
+  assert.deepEqual([now.water.rows, now.water.lines], [[], ['member: hills (holds terrain)']])
+  assert.deepEqual([now.terrain.rows, now.terrain.lines], [['row-hills-id'], ['+ standby: old hills (Claude Code), running, 2 jobs of its own',
+    'standby: first hills (Claude Code), closed, 1 job of its own', 'member: atlas (holds maps)']])
+  const [fold] = nodesIn(now.terrain.group, n => n.tag === 'button' && /^standby/.test(n.attributes['data-focus']))
+  assert.deepEqual([fold.attributes['aria-expanded'], fold.attributes['data-focus']], ['false', 'standby-fold:terrain:11'])
+  assert.deepEqual(drawn(b, 'hills').terrain.rows, ['row-hills-id', 'row-old-id']) // a filter's match is never behind the fold
+  const busy = { exports: {} }, source = dashFile('app.js')
+  const filtered = source.replace(/(let activityFilter\s*= )'all'/, "$1'busy'")
+  assert.notEqual(filtered, source)
+  new Function('module', filtered)(busy)
+  let working
+  withDom(fakeDom([]), () => { working = busy.exports.roleGroup(page.roleBoard(b).roles.find(r => r.role.role === 'terrain'), b, new Set(), false, '') })
+  assert.ok(nodesIn(working, n => n.attributes && n.attributes.id === 'row-old-id').length, 'nor one by activity')
+  const kept = movedRoles()
+  kept.roles.find(r => r.role === 'docs').reservedFor = '12'
+  assert.deepEqual(drawn(kept).docs.lines, ['takes over next: first hills (Claude Code), closed'])
+
+  const older = movedRoles()
+  for (const role of older.roles) {
+    for (const key of ['openJobs', 'sharedWith', 'shownAs']) delete role[key]
+    for (const m of role.members) for (const key of ['chatName', 'standby', 'ownJobs']) delete m[key]
+  }
+  const before = drawn(older)
+  assert.deepEqual(Object.values(before).map(r => r.title).sort(), ['docs: vacant, 1 member', 'maps: Claude Code, atlas, idle',
+    'sounds: reserved for 13', 'terrain: Claude Code, hills, busy', 'water: Claude Code, 10, busy'])
+  assert.deepEqual([before.terrain.rows, before.terrain.lines], [['row-hills-id', 'row-old-id'],
+    ['joined 12 (Claude Code): running, closed', 'joined 13 (Claude Code): running, idle']])
+  assert.deepEqual([before.water.rows, before.water.lines], [[], ['joined 10 (Claude Code): running, busy']])
 })
 
 test('chats with no role are listed under No role by tool', () => {

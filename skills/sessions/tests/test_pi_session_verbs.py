@@ -23,7 +23,7 @@ import sessions_pi_clone as pi_clone
 import sessions_pi_session
 import sessions_room
 from sessions_base import Refusal
-from helpers import (NOW, SID_C, START, alive, coordinated, coordinator_file, crew, git, git_project, me, sessions,
+from helpers import (NOW, SID_C, START, alive, coordinated, coordinator_file, crew, git, git_project, link_folder, me, sessions,
                      store, use_home)
 from outside_cases import pi_env
 
@@ -96,7 +96,7 @@ def test_worktree_create_refuses_without_room_module(repo, tmp_path):
     hook = load_hook(lone, 'worktree_create_alone')
     with pytest.raises(hook.Refused) as refused:
         hook.create(str(repo), 'agent-alone')
-    assert str(refused.value) == 'Sinter install incomplete: run sinter.py install'
+    assert str(refused.value) == 'Sinter install incomplete: run sinter.py install --harness claude'
     assert not (repo / '.claude' / 'worktrees' / 'agent-alone').exists()
 
 
@@ -110,7 +110,7 @@ def test_worktree_create_names_missing_sessions_skill(repo, tmp_path):
     with pytest.raises(hook.Refused) as refused:
         hook.create(str(repo), 'agent-alone')
     assert str(refused.value) == ('The sessions skill is not installed: add "sessions" to "skills" in the machine list, '
-                                  'then run sinter.py install')
+                                  'then run sinter.py install --harness claude')
     assert not (repo / '.claude' / 'worktrees' / 'agent-alone').exists()
 
 
@@ -345,6 +345,82 @@ def test_briefing_no_prefix_file(pi_board, tmp_path, capsys, monkeypatch):
 CHAT_B = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
 
 
+def test_no_tree_is_made_where_a_link_leads_out_of_the_project(pi_board, tmp_path_factory):
+    away = tmp_path_factory.mktemp('away')
+    link_folder(pi_board / '.claude' / 'worktrees', away)
+    with pytest.raises(Refusal, match='links out of the project'):
+        sessions_pi_session.make_tree(pi_board, ROLE, [])
+    assert not list(away.iterdir())
+
+
+def git_that(monkeypatch, *words, before=None):
+    """The join's git: a call holding `words` fails as one stopped at its time limit does; `before` runs first, and
+    then the call goes through."""
+    real = sessions_pi_session._git
+
+    def stand_in(folder, *args, **more):
+        if set(words) <= set(args):
+            if before is None:
+                return subprocess.CompletedProcess(args, 1, '', 'timed out')
+            before()
+        return real(folder, *args, **more)
+    monkeypatch.setattr(sessions_pi_session, '_git', stand_in)
+
+
+@pytest.mark.parametrize('words', [('worktree', 'list'), ('rev-parse', '--verify')])
+def test_a_git_question_that_fails_never_costs_the_roles_branch(pi_board, monkeypatch, words):
+    git(pi_board, 'branch', 'pi/mapper', git(pi_board, 'commit-tree', '-p', 'HEAD', '-m', 'not landed',
+                                             'HEAD^{tree}').stdout.strip())
+    git_that(monkeypatch, *words)
+    with pytest.raises(Refusal, match=' '.join(words[:1])):
+        sessions_pi_session.make_tree(pi_board, ROLE, [])
+    assert has_branch(pi_board) and not tree_of(pi_board).exists()
+
+
+def test_a_failed_join_deletes_nothing_behind_a_link_made_meanwhile(pi_board, tmp_path_factory, monkeypatch):
+    away = tmp_path_factory.mktemp('away')
+    theirs = away / tree_of(pi_board).name / 'theirs.txt'
+    theirs.parent.mkdir()
+    theirs.write_text('theirs', encoding='utf-8')
+    git_that(monkeypatch, 'worktree', 'add', before=lambda: link_folder(pi_board / '.claude' / 'worktrees', away))
+    with pytest.raises(Refusal, match='worktree add'):
+        sessions_pi_session.make_tree(pi_board, ROLE, [])
+    assert theirs.is_file()
+
+
+def test_the_roles_tree_is_made_without_a_hook_a_commit_can_change(pi_board, tmp_path, capsys):
+    ran, hook = tmp_path / 'ran', pi_board / '.husky' / 'post-checkout'
+    hook.parent.mkdir()
+    hook.write_text(f'#!/bin/sh\necho ran > "{ran.as_posix()}"\n', encoding='utf-8', newline='\n')
+    hook.chmod(0o755)
+    git(pi_board, 'config', 'core.hooksPath', '.husky')
+    assert sessions_pi_session.make_tree(pi_board, ROLE, []).is_dir()
+    assert not ran.exists() and 'left out' in capsys.readouterr().err
+
+
+def test_a_roles_tree_with_tracked_files_gone_is_said_when_it_is_taken_again(pi_board, capsys):
+    tree = add_tree(pi_board)
+    assert sessions_pi_session.make_tree(pi_board, ROLE, []) == tree and not capsys.readouterr().err
+    (tree / 'a.txt').unlink()
+    assert sessions_pi_session.make_tree(pi_board, ROLE, []) == tree
+    assert '1 of its tracked files' in capsys.readouterr().err
+    (tree / '.git').unlink()
+    with pytest.raises(Refusal, match='stopped part way'):
+        sessions_pi_session.make_tree(pi_board, ROLE, [])
+
+
+def test_drop_tree_keeps_what_git_does_not_answer_for(pi_board, monkeypatch, capsys):
+    tree = add_tree(pi_board)
+    for words in (('worktree', 'list'), ('worktree', 'remove')):
+        with monkeypatch.context() as patch:
+            git_that(patch, *words)
+            sessions_pi_session.drop_tree(pi_board, ROLE, ['tree', 'branch'])
+        assert (tree / 'a.txt').is_file() and has_branch(pi_board) and 'failed' in capsys.readouterr().err
+    git(tree, 'commit', '-q', '--allow-empty', '-m', 'work')
+    sessions_pi_session.drop_tree(pi_board, ROLE, ['tree', 'branch'])
+    assert not tree.exists() and has_branch(pi_board) and 'branch -d failed' in capsys.readouterr().err
+
+
 def second_join_in_make_tree(tmp_path, monkeypatch, then=None):
     """Join B runs while join A is inside make_tree (A's tree made, its row not written); then `then`. B's exit codes."""
     real, codes, started = sessions_pi_session.make_tree, [], []
@@ -418,10 +494,13 @@ def test_join_refuses_a_registered_tree_whose_folder_is_gone(pi_board, tmp_path,
 
 def test_drop_tree_removes_a_locked_half_checkout(pi_board):
     """I2: `remove --force --force`: a locked tree this call made goes, its registration and branch with it."""
-    tree = half_checkout(pi_board)
+    tree, away = half_checkout(pi_board), pi_board.parent / 'away'
+    git(pi_board, 'worktree', 'add', '-q', '-b', 'away', str(away))
+    shutil.rmtree(away)  # or on a drive not mounted now: its entry is not this join's to drop
     sessions_pi_session.drop_tree(pi_board, ROLE, ['tree', 'branch'])
     assert not tree.exists() and not has_branch(pi_board)
-    assert git(pi_board, 'worktree', 'list', '--porcelain').stdout.count('worktree ') == 1
+    listed = git(pi_board, 'worktree', 'list', '--porcelain').stdout
+    assert listed.count('worktree ') == 2 and 'refs/heads/away' in listed
 
 
 def run_failing(call):
@@ -486,10 +565,13 @@ def test_join_losing_the_name_at_its_write_keeps_the_tree(pi_board, tmp_path, ca
 
 
 def test_join_error_after_its_commit_keeps_the_join(pi_board, tmp_path, monkeypatch):
-    """M3: an error after the commit (moving imported files) is no failed commit: row, `bound` and tree stay."""
-    def broken(*args):
-        raise OSError('cannot move')
-    monkeypatch.setattr(sessions_files, '_move_imported', broken)
+    """M3: an error after the commit is no failed commit: row, `bound` and tree stay."""
+    real = sessions_files._finish
+
+    def broken(writes, commit):
+        real(writes, commit)
+        raise OSError('after the commit')
+    monkeypatch.setattr(sessions_files, '_finish', broken)
     with pytest.raises(OSError):
         pi(tmp_path, 'join', '--role', ROLE)
     assert named(pi_board) == NAME and state()['bound']['name'] == NAME and tree_of(pi_board).is_dir()

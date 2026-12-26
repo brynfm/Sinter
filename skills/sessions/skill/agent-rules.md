@@ -2,22 +2,20 @@
 
 Read when spawning an agent in a worktree, briefing an agent type other than `lean-worker` or a command-guard review, or
 closing an agent's task.
-The always-loaded agents rule keeps the model table, effort, review rounds and the brief's first lines.
+The full agents rule, which the always-loaded one names, keeps the model table, effort, review rounds and the brief's first lines.
 
 ## Worktrees (each holds its own build output; only an unchanged one is removed by itself)
 - A plan's batch (`Batch:` line, `sessions.py batch <plan>` passes) counts as at once: run and land it as that command
   prints. Overrides subagent-driven-development's no-parallel-builders line for a passed batch only; inline execution
-  and surfaces without agents or worktrees run the tasks in order. A batch runs up to 3 builders, inside one session's place, not
-  counted against the day's at-once limit. Plan writers: mark a batch only on disjoint files and no dependency
-  (`batch <plan> --ready` shows what is free; how to write one: `fan-out.md`, Building); the plan review checks
-  independence (symbols, shared modules, generated files).
+  and surfaces without agents or worktrees run the tasks in order. A batch runs inside one session's place, not
+  counted against the day's at-once limit. Plan writers, plan reviews: `batch.md`.
 - Parallel builds of a compiled project share one build folder (Rust: one `CARGO_TARGET_DIR` in every brief), else say
   the disk each takes before starting.
 - An agent in a worktree commits before it reports.
 - Sinter's WorktreeCreate hook keeps LFS files as pointers and refuses a tree over its size cap or below its
   free-disk floor (constants in `hooks/worktree-create.py`): then run that agent in the main tree, one at a time.
 - Its work on the main branch and its task closed (no fix will resume it): the controller runs `sessions.py worktrees
-  --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes those idle a day, and at once a merged one with big build output (`BIG_BUILD`, sessions_worktrees.py). It reports what it keeps, never deletes that. The guard mod says after
+  --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes those long idle, and at once a merged one with big build output (`BIG_BUILD`, sessions_worktrees.py). It reports what it keeps, never deletes that. The guard mod says after
   an Agent call what is removable.
 
 ## The brief, the rest

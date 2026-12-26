@@ -37,7 +37,6 @@ FILES_DIR = Path('.claude') / 'session-roles'
 ROADMAP_FOLDER = FILES_DIR / 'roadmap'  # here, not sessions_roadmap: that imports sessions_board, which reads these
 ROADMAP_DATA_FILE = 'roadmap-data.js'
 EXCLUDES = ('/.claude/rules/sessions.md', '/.claude/session-roles/')
-COORDINATOR_FILE = '_coordinator.json'  # before the database: imported by its first write
 DATABASE = FILES_DIR / store.DB_NAME
 # suggest.md's core roles, plus coordinator and project manager. Here (lowest part): merge's file planner reads it;
 # merge --suggest and ready use core_role_of (R12).
@@ -66,7 +65,6 @@ def board_line(project: Path) -> str:
             'bar, elsewhere open it in a browser; never build another.')
 
 
-IMPORTED_PREFIX = 'imported-'  # the JSON records moved aside once imported: the rollback's copy (spec 1a)
 EVENTS_DIR = 'events'  # the coordinator mod's event files, in FILES_DIR (spec J27, R30)
 NOTEBOOK = FILES_DIR / '_coordinator.md'  # coordinator.md "Your notebook"
 NOTEBOOK_WORDS = 1_500  # coordinator.md's ceiling: read whole after every /clear and compaction; grew ~200 a day (j266)
@@ -127,6 +125,7 @@ DANGLING = ('.claude/session-roles links to {target}, which is missing: restore 
 NEWER = ("This project's sessions database is newer than sessions.py: install Sinter again, or after a rollback: "
          'python sinter.py restore-stores (writes since the upgrade go to an aside copy).')
 LOCK_WAIT_SECONDS = 2.0  # the agreement lock's
+LOCK_GONE_TRIES = 5  # Windows, no lock file there
 LOCK_STALE_SECONDS = 30  # a lock this old was left by a write that died: no write holds it that long
 PROJECT_PART = '## This project'
 COORDINATOR_PART = '## With a coordinator'
@@ -193,9 +192,11 @@ GRANT_MAX = 10
 ACTIVE_MINUTES = 10
 RELAY_LOG_HOURS = 48  # a relayed answer's board line outlives this once seen (j377 G10)
 RELAY_BOARD_LINES = 10  # the text board's relayed answers: the newest this many, the rest counted (board --json: all)
+DECIDED_BOARD_LINES = 10  # the same for what the coordinator decided for the user, counted apart
 # Warm and cold (spec 2026-10-17): a model request keeps the prompt cache 60 min; a message to a session idle longer
 # re-writes its whole context. A cold write this small is cheap, so such a session counts as warm.
 WARM_MINUTES = 55
+QUIET_MINUTES = 60  # a turn with no step this long may hang: a tool call ends within 10 min, an answer sooner
 CHEAP_CONTEXT = 50_000
 STALE_MINUTES = 30  # a status line this old, with work after it, may be out of date (board truth §4)
 STALE_GAP_MINUTES = 5  # work this long past the line: a line left at a task's start, not one written on stopping
@@ -223,6 +224,8 @@ SUBAGENT_FILE = re.compile(r'(agent-[0-9A-Za-z]+)\.(?:jsonl|meta\.json)')
 TEMP_MAX_AGE = timedelta(days=1)  # a write stopped part way leaves a .tmp file; no write takes a day
 HIDDEN_KINDS = frozenset({'daemon', 'daemon-worker'})
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')
+CODEX_CHAT_ID = re.compile(r'codex-[0-9a-f]{8}')  # a Codex chat's id everywhere: sessions_msg_store.mint_codex_id's
+SHELF_PREFIX = 'role-'  # a role's shelf row (sessions_role_work): conversation id role-<name>, no chat
 SID_SHAPE = '00000000-0000-0000-0000-000000000000'  # a full conversation id, as Claude Code writes one
 AG_PREFIX = 'ag-'  # an Antigravity row's conversation_id starts so: its harness, no column of its own
 UNKNOWN_ADDRESS = '(unknown: check ListAgents)'
@@ -364,6 +367,18 @@ def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
     return own if alone else claude
 
 
+def read_settings(root: Path) -> tuple[Path, dict | None, str | None]:
+    """The user's Claude Code settings: (path, settings, None), {} for no file; (path, None, problem) when unreadable."""
+    path = root / 'settings.json'
+    if not path.exists():
+        return path, {}, None
+    try:
+        settings = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        return path, None, str(error)
+    return (path, settings, None) if isinstance(settings, dict) else (path, None, 'not a JSON object')
+
+
 def parse_filetime(value: object) -> int | None:
     """A process start time from a record or a file. Claude Code stores it as a decimal string (a float loses
     digits); on macOS as `ps -o lstart` text, read as whole seconds since the epoch (CIDE #12)."""
@@ -457,6 +472,12 @@ def _out_of_view(domain: str, stamp: str) -> bool:
     mine, theirs = stamp.split(':', 2), domain.split(':', 2)
     return (len(mine) == len(theirs) == 3 and mine[0] == theirs[0] == 'linux' and mine[1] != ''
             and mine[1] == theirs[1])
+
+
+def is_this_machine(kept: str, stamp: str) -> bool:
+    """Whether a stamp kept in a store was made on this machine: the same one, or _out_of_view's other PID namespace. One
+    of linux with no machine id (a container's) names no machine, not even its own."""
+    return _out_of_view(kept, stamp) or kept.casefold() == stamp.casefold() and not stamp.startswith('linux::')
 
 
 def _record_data(path: Path) -> dict | None:
@@ -647,7 +668,7 @@ def _number(value: object) -> int | None:
 
 @dataclasses.dataclass(frozen=True)
 class Queued:
-    """Work recorded for a session (`queue`), kept in COORDINATOR_FILE: the coordinator's, or filed by another session
+    """Work recorded for a session (`queue`), kept in the coordinator's record: the coordinator's, or filed by another session
     (`sender`, spec 2026-10-17 D3). The session sees it in its backlog and names it by `handle`."""
     id: int
     job: str
@@ -655,6 +676,7 @@ class Queued:
     queued: str
     sender: Who | None = None  # the session that filed it; None: the coordinator queued it
     external: str | None = None  # j58: cleared outside work, its outside name (no sender)
+    by: str | None = None  # the coordinator's chat id where it queued this from outside Claude
 
     @property
     def handle(self) -> str:
@@ -671,11 +693,12 @@ def _queued(item: object) -> Queued | None:
     outside = item.get('external')
     return Queued(id=item['id'], job=_text(item.get('job'))[:LINE_MAX], text=text if isinstance(text, str) else '',
                   queued=_text(item.get('queued')), sender=filed,
-                  external=_text(outside) or 'unnamed' if isinstance(outside, str) else None)
+                  external=_text(outside) or 'unnamed' if isinstance(outside, str) else None,
+                  by=by if isinstance(by := item.get('by'), str) and CODEX_CHAT_ID.fullmatch(by) else None)
 
 
 def _queue_items(data: Mapping[str, object]) -> dict[str, tuple[str, list[Queued]]]:
-    """The queue as COORDINATOR_FILE holds it: session id -> (its name when queued, its items in order)."""
+    """The queue as the coordinator's record holds it: session id -> (its name when queued, its items in order)."""
     raw = data.get('queue')
     found: dict[str, tuple[str, list[Queued]]] = {}
     for key, value in (raw.items() if isinstance(raw, dict) else ()):
@@ -690,6 +713,11 @@ def _queue_items(data: Mapping[str, object]) -> dict[str, tuple[str, list[Queued
 class Who:
     name: str
     session_id: str
+    role: str = ''  # set where a role's name was given and the role answered: the role and who holds it, for output
+
+    @property
+    def shown(self) -> str:
+        return self.role or self.name
 
 
 def _named(who: Who) -> str:
@@ -816,6 +844,7 @@ NEW_NOTE, MOVED_TO, MOVED_NOTE, QUEUED_TO = store.NEW_NOTE, store.MOVED_TO, stor
 CLEARED_NOTE, STAGE_2_NOTE, CURRENT_NOTE = store.CLEARED_NOTE, store.STAGE_2_NOTE, store.CURRENT_NOTE
 MERGE_MOVED = 'moved from {source} (merge)'  # a job from a merged database (sessions_merge_fold), by 'command'
 MOVE_NOTE = 'moved from {source} to {target}'  # a job moved between sessions (j478 F2)
+MOVED_ORIGIN = ' (was {origin})'  # after MOVE_NOTE: a next or handover job moved becomes queued
 RETITLED = 'retitled from "{old}"'  # activity, never admin (sessions_tagged.ADMIN_NOTES): an edit is work on it
 LINK_PROJECT = 'project {old} -> {new}'  # `job --project`: the parts of a link change (_link_change), joined ', '
 LINK_PHASE = 'phase {old} -> {new}'

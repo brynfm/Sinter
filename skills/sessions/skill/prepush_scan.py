@@ -8,25 +8,29 @@ messages and a ref that points at a blob or tree. A pattern scan catches common 
 Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: never 0 on error). The hook runs this
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
 Three `git show` calls per pushed commit (diff, message, names), no timeout: a push of many commits takes its time; a git that hangs hangs
-the push (Ctrl+C stops it, refused). Stdlib plus its sibling privacy_scan (keys, line readings, URL form, the
-P15 list-read rule: one source; and what that imports) and role_fence with role_identity, role_console and pid_namespace (the role fence, j508 D7):
+the push (Ctrl+C stops it, refused). Which commits: push_range, which may ask the server first.
+Stdlib plus its sibling privacy_scan (keys, line readings, URL form, the
+P15 list-read rule: one source; and what that imports), git_start, push_range and role_fence with role_identity,
+role_console and pid_namespace (the role fence):
 runs outside the skill's imports, from the pushing repo's root, its own folder first on the path. A list present but
 unreadable refuses the push (exit 2, the path named).
 
 j277: `main` is a thin entry: privacy.json `mode` true -> privacy_hooks.pre_push; else this file's own scan
 (`run_today`), which also reads the user and project lists when present (P15) and scans ref names. Each push runs
-the role fence once: privacy_hooks.pre_push on, here before run_today off."""
+the role fence once: privacy_hooks.pre_push on, here before run_today off. `scan_only`: the scan alone, for a caller
+that is no hook."""
 from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
+import git_start
 import role_fence
 from outside_hook_privacy import read_config
-from privacy_scan import KEYS, ListsUnreadable, line_readings, load_lists, normalise_url, read_list
+from privacy_scan import KEYS, ListsUnreadable, line_readings, lists_line, load_lists, normalise_url, read_list
+from push_range import AS_SENT, NOT_GIVEN, Held, NotGiven, PushAddress, lacks_files
 
 __all__ = ['KEYS', 'ListsUnreadable', 'normalise_url']  # re-exported: callers and tests read them here too
 
@@ -34,6 +38,7 @@ __all__ = ['KEYS', 'ListsUnreadable', 'normalise_url']  # re-exported: callers a
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 PRIVATE_NAMES = 'private-names.local.txt'
+NO_LIST = 'No private names list: names are not checked.'  # a user who never made one: no fault, no alarm
 ZEROS = re.compile(r'0+')
 
 
@@ -84,19 +89,21 @@ def scan(text: str, names: list[str]) -> list[str]:
 _DROPPED = ('GIT_EXTERNAL_DIFF', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
 
 
-def _git(*args: str, cwd: Path | None = None) -> str:
-    """git's output in `cwd` (the repo's top level; None = this folder); bytes that are not UTF-8 kept as surrogates
-    (`line_readings` recovers them). GIT_EXTERNAL_DIFF dropped: an external diff would replace the text scanned.
+def _git(*args: str, cwd: Path) -> str:
+    """git's output in `cwd` (the repo's top level); bytes that are not UTF-8 kept as surrogates (`line_readings`
+    recovers them). A file a partial clone lacks is a failure that says what to do. GIT_EXTERNAL_DIFF dropped: an
+    external diff would replace the text scanned.
     GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR dropped: `cwd` alone decides the repo (a hook's own name the same one).
-    Replace refs off: `git replace` would show a stand-in commit in place of the one pushed."""
+    AS_SENT: `git replace` would show a stand-in commit in place of the one pushed."""
     env = {key: value for key, value in os.environ.items() if key.upper() not in _DROPPED}
-    env['GIT_NO_REPLACE_OBJECTS'] = '1'
+    env.update(AS_SENT)
     try:
-        done = subprocess.run(['git', *args], capture_output=True, env=env, cwd=cwd)
+        done = git_start.git(cwd, *args, seconds=None, env=env)
     except OSError as error:
         raise GitFailed(f'git did not start: {error}') from error
     if done.returncode != 0:
-        raise GitFailed(f'git {" ".join(args)} failed: {done.stderr.decode("utf-8", "replace").strip()}')
+        raise GitFailed(f'git {" ".join(args)} failed: {done.stderr.decode("utf-8", "replace").strip()}'
+                        + lacks_files(cwd))
     return done.stdout.decode('utf-8', 'surrogateescape')
 
 
@@ -123,15 +130,18 @@ def added_lines(diff: str) -> list[tuple[str, int, str]]:
 
 
 # User config must not change the text scanned: no external diff, no textconv, every path, plain colourless text.
-# `-m --first-parent`: a merge shows all it brings against its first parent, its conflict resolution included.
+# `-m --first-parent`: a merge shows all it brings against its first parent, its conflict resolution included;
+# `log.diffMerges=separate`: `-m` means what that setting says, `off` too.
+# `--ignore-submodules=none`: the setting, or `ignore` in a committed .gitmodules, hides a submodule's path.
 # `--root`: a root commit shows its files even under `log.showRoot=false`.
 # `core.quotePath=false`: a non-ASCII path is named as written, not in octal: the session needs it to remove the key.
-SHOW = ['-c', 'core.quotePath=false', 'show', '--no-ext-diff', '--no-textconv', '--no-relative', '-U0', '--no-color',
-        '--text', '--format=', '-m', '--first-parent', '--root']
+SHOW = ['-c', 'core.quotePath=false', '-c', 'log.diffMerges=separate', 'show', '--no-ext-diff', '--no-textconv',
+        '--no-relative', '--ignore-submodules=none', '-U0', '--no-color', '--text', '--format=',
+        '-m', '--first-parent', '--root']
 # Each path a commit adds, changes or renames to (F4): an empty file or a pure rename has no added line naming it.
 # Modified and deleted paths left out: their names are already on the remote (M2). `-z`: names unquoted.
-NAMES = ['show', '--no-ext-diff', '--no-relative', '--format=', '--name-only', '-z', '--diff-filter=ACR', '-m',
-         '--first-parent', '--root']
+NAMES = ['-c', 'log.diffMerges=separate', 'show', '--no-ext-diff', '--no-relative', '--ignore-submodules=none',
+         '--format=', '--name-only', '-z', '--diff-filter=ACR', '-m', '--first-parent', '--root']
 
 
 def _content(label: str, text: str) -> list[tuple[str, int, str]]:
@@ -139,16 +149,7 @@ def _content(label: str, text: str) -> list[tuple[str, int, str]]:
     return [(label, number, line) for number, line in enumerate(text.split('\n'), 1)]
 
 
-def _commits(local_sha: str, remote_sha: str, remote: str, root: Path | None) -> list[str]:
-    """Each commit the push adds: past the remote's old value (a force push included), or for a new ref each not
-    yet on this remote."""
-    if ZEROS.fullmatch(remote_sha):
-        return _git('rev-list', local_sha, '--not', f'--remotes={remote}', cwd=root).split()
-    return _git('rev-list', f'{remote_sha}..{local_sha}', cwd=root).split()
-
-
-def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str,
-                  root: Path | None = None) -> list[tuple[str, int, str]]:
+def _pushed_lines(server: PushAddress, ref: str, local_sha: str, root: Path) -> list[tuple[str, int, str]]:
     """(path, line number, text) for each line the ref update carries: the added lines of every new commit, a tag's
     whole text (each tag in a chain), a blob's or tree's whole content."""
     found: list[tuple[str, int, str]] = []
@@ -162,10 +163,15 @@ def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str,
         sha = target.group(1)
         kind = _git('cat-file', '-t', sha, cwd=root).strip()
     if kind == 'commit':
-        for commit in _commits(sha, remote_sha, remote, root):
+        for commit in server.lacks(sha):
             found += added_lines(_git(*SHOW, commit, cwd=root))
-            found += _content(f'{commit[:8]} (commit message)', _git('show', '-s', '--format=%B', commit, cwd=root))
-            found += [(f'{path} (file name)', 1, path) for path in _git(*NAMES, commit, cwd=root).split('\0') if path]
+            # As stored, and as read by the encoding its header names: a wrong header hides text from the second.
+            stored = _git('cat-file', 'commit', commit, cwd=root).partition('\n\n')[2]
+            shown = _git('show', '-s', '--encoding=UTF-8', '--format=%B', commit, cwd=root)
+            for message in dict.fromkeys((stored.strip(), shown.strip())):
+                found += _content(f'{commit[:8]} (commit message)', message)
+            names = _git(*NAMES, commit, cwd=root)  # to tell a rename git compares files
+            found += [(f'{path} (file name)', 1, path) for path in names.split('\0') if path]
     elif kind == 'blob':
         found += _content(ref, _git('cat-file', 'blob', sha, cwd=root))
     elif kind == 'tree':
@@ -180,10 +186,11 @@ def _pushed_lines(remote: str, ref: str, local_sha: str, remote_sha: str,
 
 
 def list_names(root: Path) -> list[str]:
-    """Every list present (P15, D3 mode off): the user list, the project list (privacy.json `id`), the compat
-    `private-names.local.txt` at the worktree's root and the main checkout's (a push from a linked worktree still
-    reads it). Absent = no names; present but unreadable -> ListsUnreadable naming it."""
+    """Says how many on stderr. Every list present (P15, D3 mode off): the user list, the project list (privacy.json
+    `id`), the compat `private-names.local.txt` at the worktree's root and the main checkout's (a push from a linked
+    worktree still reads it). Absent = no names; present but unreadable -> ListsUnreadable naming it."""
     lists = load_lists(root, os.environ, None, required=False)
+    print(f'pre-push scan: {lists_line(lists) if lists.has_file else NO_LIST}', file=sys.stderr)
     return [entry.text for entry in (*lists.user, *lists.project, *lists.compat)]
 
 
@@ -196,7 +203,7 @@ def names_apply(push_url: str, root: Path | None = None) -> bool:
     values: list[str] = []
     env = {key: value for key, value in os.environ.items() if key.upper() not in _DROPPED}
     for key in dict.fromkeys((SHARED_URL_KEY, OLD_SHARED_URL_KEY)):
-        done = subprocess.run(['git', 'config', '--get-all', key], capture_output=True, cwd=root, env=env)
+        done = git_start.git(root or Path(), 'config', '--get-all', key, seconds=None, env=env)
         if done.returncode == 1:  # key not set
             continue
         if done.returncode != 0:
@@ -222,33 +229,36 @@ def _ref_shown(ref: str, pattern: re.Pattern | None) -> str:
     return _shown(ref)
 
 
-def scan_push(root: Path, remote: str, url: str, lines: list[str]) -> list[str]:
+def scan_push(root: Path, remote: str, url: str, lines: list[str],
+              held: Held | NotGiven = NOT_GIVEN) -> list[str]:
     """Privacy mode off: a finding line for each key (always) and listed name (only on a push to the shared repo) in
-    what the push carries and in its ref names. Raises on any failure."""
+    what the push carries and in its ref names. `held`: the ids the push address named (push_range). Raises on any
+    failure."""
     names = list_names(root) if names_apply(url, root) else []
     pattern = private_pattern(list(dict.fromkeys(names)))
     findings: list[str] = []
+    server = PushAddress(root, url, lines, held)
     for entry in lines:
         if not entry.strip():
             continue
         fields = entry.split()
         if len(fields) != 4:
             raise GitFailed(f'pre-push input not understood: {entry!r}')
-        local_ref, local_sha, remote_ref, remote_sha = fields
+        local_ref, local_sha, remote_ref, _ = fields
         if ZEROS.fullmatch(local_sha):  # ref delete: nothing pushed
             continue
         findings += [f'{_ref_shown(ref, pattern)} (ref name): {kind}'
                      for ref in dict.fromkeys((local_ref, remote_ref)) for kind in _kinds(ref, pattern)]
         findings += [f'{_ref_shown(path, pattern)}: {kind} at line {number}'  # a label holds paths, ref names: masked
-                     for path, number, text in _pushed_lines(remote, local_ref, local_sha, remote_sha, root)
+                     for path, number, text in _pushed_lines(server, local_ref, local_sha, root)
                      for kind in _kinds(text, pattern)]
     return findings
 
 
-def run_today(root: Path, remote: str, url: str, lines: list[str]) -> int:
+def run_today(root: Path, remote: str, url: str, lines: list[str], held: Held | NotGiven = NOT_GIVEN) -> int:
     """scan_push with its exit: 0 clean, 1 findings, 2 any failure (the push is refused, never waved through)."""
     try:
-        findings = scan_push(root, remote, url, lines)
+        findings = scan_push(root, remote, url, lines, held)
     except Exception as error:  # any failure refuses the push
         print(f'pre-push scan failed, push refused: {error}', file=sys.stderr)
         return 2
@@ -260,10 +270,25 @@ def run_today(root: Path, remote: str, url: str, lines: list[str]) -> int:
     return 0
 
 
+def scan_only(root: Path, remote: str, url: str, lines: list[str], held: Held | NotGiven = NOT_GIVEN) -> int:
+    """The scan the project's privacy mode asks for, its exit and words as the hook's, without the role fence: for
+    sessions_push, which asks before the tests, by what the push address holds. The push's own hook still asks the
+    fence."""
+    try:
+        mode_on = (read_config(root) or {}).get('mode', False) is not False
+    except Exception as error:  # any failure refuses the push
+        print(f'pre-push scan failed, push refused: {error}', file=sys.stderr)
+        return 2
+    if mode_on:
+        import privacy_hooks
+        return privacy_hooks.scan_only(root, remote, url, lines, held=held)
+    return run_today(root, remote, url, lines, held=held)
+
+
 def top_level() -> Path:
     """The repo's top level as git sees it from this folder (a hook's own GIT_DIR honoured)."""
     try:
-        done = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True)
+        done = git_start.git(Path(), 'rev-parse', '--show-toplevel', seconds=None, env=os.environ)
     except OSError as error:
         raise GitFailed(f'git did not start: {error}') from error
     if done.returncode != 0:

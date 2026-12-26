@@ -1,0 +1,29 @@
+{
+  "harness": "pi",
+  "system": "macos",
+  "python": "python3",
+  "skills": [
+    "knowledge",
+    "backup",
+    "testing",
+    "stacks",
+    "project-analysis",
+    "project-design",
+    "production-change",
+    "project-report",
+    "project-tracker",
+    "security-test",
+    "website"
+  ],
+  "rules": [
+    "working-with-the-user",
+    "profile",
+    "budget",
+    "heavy-work",
+    "python",
+    "writing",
+    "values",
+    "attribution",
+    "languages"
+  ]
+}

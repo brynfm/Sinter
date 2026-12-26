@@ -19,7 +19,7 @@ Script: `python "$HOME/.claude/skills/sessions/sessions.py"` (`$CLAUDE_CONFIG_DI
 4. DROP:
    - The job is this chat's (`yours`): `sessions.py catch-up j<id> --drop --why "<one line of evidence>"`. Answer: why, then the receipt (removed, kept with verdicts, also closed).
    - Kept trees: `sessions.py worktrees` lists them; `sessions.py worktrees --clean NAME` is the user's route. The drop judges only branches landed by rebase or cherry-pick; fast-forwarded ones: `sessions.py worktrees`.
-   - A Codex chat: read works, the drop is refused; tell the user to drop it from a Claude Code chat.
+   - A Codex chat only reads: `catch-up j<id>` and `jobs --all` work (no job named: list those, ask which); `job`, bare `jobs` and the drop are refused. Tell the user to drop it from a Claude Code chat.
    - Another's job: name its owner; no drop. The coordinator may flag it: `sessions.py job j<id> --to-triage --why "<line>"`.
    - Exit 1: git failed, job still open: show the blocker line, stop.
 5. CONTINUE:

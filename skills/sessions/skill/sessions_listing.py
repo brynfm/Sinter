@@ -4,10 +4,13 @@ Part of sessions.py, one module per area."""
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
 
+import sessions_codex_listing as codex_listing
 from sessions_base import _cut, NOT_RUNNING_DAYS, SHARED_ADDRESS, UNKNOWN_ADDRESS
 from sessions_directory import Directory, Row, send_address
 from sessions_outside_rows import AG_HEADING, ag_cells, PI_HEADING, pi_cells
+from sessions_seat_lines import listing_seat_lines
 
 
 def former_names(directory: Directory, session_id: str) -> str:
@@ -61,6 +64,12 @@ def _columns(table: list[tuple[str, ...]]) -> list[str]:
             for cells in table]
 
 
+def codex_block(project: Path) -> list[str]:
+    """The Codex chats with work or a role; nothing where there is none."""
+    cells = codex_listing.chat_cells(project)
+    return [codex_listing.HEADING.format(count=len(cells)), *_columns(cells)] if cells else []
+
+
 def format_directory(directory: Directory) -> str:
     """The listing a session reads before it sends anything. It never shows a request's text."""
     rows = directory.running
@@ -80,6 +89,8 @@ def format_directory(directory: Directory) -> str:
     if directory.pi_sessions:
         lines.append(PI_HEADING.format(count=len(directory.pi_sessions)))
         lines += _columns([pi_cells(row) for row in directory.pi_sessions])
+    lines += listing_seat_lines(directory.root, [row.record for row in rows if row.record is not None])
+    lines += codex_block(directory.root)
     if directory.dormant:
         lines.append(f'Registered, not running (active in the last {NOT_RUNNING_DAYS} days, or with open requests):')
         lines += _columns([(entry.name or '(no name)', f'last active {entry.last_active}', entry.short_id,

@@ -15,13 +15,14 @@ import { readBoard, type RequestResult } from './board.ts'
 import { changedFor, listStamps, pidsOf } from './changes.ts'
 import { runCycle } from './cycle.ts'
 import { clock, TICK_MS } from './decide.ts'
-import { deskSeen, deskTick, jobLevelSeen, paneDesk, reportAgents, withCurrentJob } from './desk.ts'
+import { agentsLook, deskSeen, deskTick, jobLevelSeen, paneDesk, reportAgents, withCurrentJob } from './desk.ts'
 import {
   FABLE_MAIN, fableAgentEnded, fableQueue, fableSpawn, fableSteps, fableTake, heldSpawn, withFableLines,
 } from './fableguard.ts'
 import {
   beatsForCoordinator, endLoop, LOOP_DROPPED, LOOP_END, LOOP_ENDED, LOOP_TELL_MS, LOOP_TICK,
 } from './heartbeat.ts'
+import { submitOwn } from './idle.ts'
 import {
   answered, commandEvent, committedJob, compileGates, factCommand, factEvent, type JobEvent, toolEvent, withResult,
 } from './jobs.ts'
@@ -34,18 +35,21 @@ import {
 import { fromThePerson, isRemoteSurface, questionOf, toolQuestion } from './question.ts'
 import { AGENT_ANSWER_DENY, SPOKE_DENY, answersByAgent, runsSpoke } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
+import { writeOwn } from './ownfolder.ts'
 import { configFolder, EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
-import { coldRefusal, filedNumber, jobLine, MERGED, parseReach } from './send.ts'
+import { coldRefusal, filedNumber, jobLine, MERGED, parseReach, standbyRefusal } from './send.ts'
 import { isShellTool, SESSIONS_TOOL, sessionsCall, sessionsText } from './sessionstool.ts'
+import { backupLook, enterPrompt, SEAT_LOOK_SECONDS, seatCheck, seatLook, seatNoticeRead, seatRefusal, seatVerb, turnStarted } from './seatmove.ts'
 import { askTerminal, pollScreenShare, refreshStatusLine, SCREEN_SHARE_HIDDEN } from './sessionview.ts'
 import { refreshesStatusLine } from './statusline.ts'
 import {
-  agreement, budget, copyPage, enginePid, finishedCheck, heavy, notify, nudge, publish, readFable, registerSessionsTool,
+  agreement, budget, copyPage, enginePid, finishedCheck, heavy, notify, nudge, publish, publishEnded, readFable, registerSessionsTool,
   remember, type Step, think, type Tick, tidy, tokens, wake, writeLiveList,
 } from './steps.ts'
 import { parsePrograms } from './toast.ts'
 import { writeUsage } from './usage.ts'
+import { wakeLook, wakeTurnEnded, wakeTurnStarted } from './wakelook.ts'
 export { STATUS_LINE_TIMEOUT_MS } from './run.ts' // tests/register-phone.test.ts reads it
 
 const ROLE_RECHECK_MS = 10 * MIN
@@ -102,7 +106,7 @@ const readTheBoard: Step = async ($, tick) => {
   tick.board = got.board
   if (!tick.cycle) tick.placeChanges = live.placeChanges // a tick's: taken in the advance chain (cycle.ts)
   live.boardReadAt = await $.clock.now()
-  live.jobs = got.board.jobs ?? []
+  live.jobs = got.board.caller.isCoordinator ? (got.board.jobs ?? []).map(({ id, owner }) => ({ id, owner })) : []
   live.pids = pidsOf(got.board.pids)
   live.dayOpen = !!got.board.day?.open
   live.mode = got.board.projectMode?.mode ?? null
@@ -117,9 +121,10 @@ const readTheBoard: Step = async ($, tick) => {
   const wasCoordinator = live.dashboard !== null
   live.roles = got.board.caller.isCoordinator ? `${slashes(got.board.project)}/.claude/session-roles` : null
   live.dashboard = live.roles && `${live.roles}/dashboard`
+  if (!live.dashboard) live.page = null // a whole board, of use to the coordinator's page alone
   if (live.roles && live.claudeSessions === null) live.claudeSessions = `${await configFolder($)}/sessions`
   if (live.dashboard && !wasCoordinator) await phoneAtTakeOver($) // j152: a phone attached before this read
-  await seatCheck($, wasCoordinator)
+  await seatCheck($, got.board.project, wasCoordinator)
   if (live.dashboard && !live.beating) {
     live.beating = true
     $.clock.every(BEAT_MS, () => {
@@ -133,21 +138,12 @@ const readTheBoard: Step = async ($, tick) => {
   return live.dashboard ? undefined : ROLE_RECHECK_MS
 }
 
-// j765 D5: every step in the coordinator's place runs only after a board naming this session its coordinator (the
-// tick stops at readTheBoard otherwise; sessions.py refuses advance and grant to any other caller). The seat gone since
-// the last read: said once, a note and the next prompt's context, until the seat is back. The mod claims nothing back.
-export const SEAT_GONE = 'The coordinator mod: the board does not name this session the coordinator now, so the mod ' +
-  "grants, sends and wakes nothing in the coordinator's place. `sessions.py board` or the sessions tool names who " +
-  'holds the seat; the mod claims nothing back.'
-async function seatCheck($: EngineInterface, wasCoordinator: boolean) {
-  if (live.dashboard) live.seatNotice = null
-  if (live.dashboard || !wasCoordinator) return
-  live.seatNotice = SEAT_GONE
-  await note($, SEAT_GONE)
-}
-
 // The engine traces `$` only through direct calls to named functions, so the steps are called by name.
 const STEP_NAMES = ['agreement', 'enginePid', 'tidy', 'tokens', 'rollTheDay', 'readTheBoard', 'writeLiveList', 'budget', 'readFable', 'copyPage', 'heavy', 'think', 'notify', 'nudge', 'wake', 'remember', 'publish']
+
+// A failed one ends no tick: no later step reads what it gives, or each does without. Every other failure ends the tick:
+// it gives the board or the decision, or must succeed before the memory is kept.
+const DISPENSABLE = new Set(['tidy', 'tokens', 'writeLiveList', 'budget', 'readFable', 'copyPage', 'heavy'])
 
 const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number | undefined> => {
   switch (index) {
@@ -225,8 +221,15 @@ const runTick = ($: EngineInterface) => {
         if (index === 0 && live.firstTickAt === null) live.firstTickAt = live.tickStartedAt
         stop = await runStep($, index, tick)
       } catch (error) {
-        await note($, `${STEP_NAMES[index]} failed: ${String(error).slice(0, 160)}`).catch(() => {})
-        stop = TICK_MS
+        const why = `${STEP_NAMES[index]} failed: ${String(error).slice(0, 160)}`
+        await note($, why).catch(() => {})
+        if (!DISPENSABLE.has(STEP_NAMES[index])) {
+          stop = TICK_MS
+          // The page still goes out: it alone shows why the rounds end.
+          tick.error ??= `the round ended early: ${why}`
+          if (live.tick === number && live.dashboard && index < STEP_NAMES.length - 1)
+            await publishEnded($, tick).catch(lost => note($, `publish failed: ${String(lost).slice(0, 160)}`).catch(() => {}))
+        }
       }
       if (stop !== undefined) finish(stop)
       else if (index + 1 < STEP_NAMES.length) step(index + 1)
@@ -245,7 +248,7 @@ const applyRequests = async ($: EngineInterface) => {
   if (now < live.requestsRetryAt) return
   let waiting = false
   try {
-    waiting = (await $.fs.list(`${live.dashboard}/requests`)).some(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
+    waiting = (await $.fs.list(`${live.dashboard}/requests`)).some(entry => entry.kind === 'file' && REQUEST_NAME.test(entry.name))
   } catch {
     return // no folder: no requests yet
   }
@@ -302,12 +305,21 @@ const beat = async ($: EngineInterface) => {
   live.stamps = stamps
 }
 
+// The tick now; one running goes on, another soon after it.
+const tickNow = async ($: EngineInterface) => {
+  if (live.tickRunning) live.pokedDuringTick = true
+  else await schedule($, 0)
+}
+
 // A message for the coordinator: the board again in a few seconds, its sender's status written by then.
 const poke = async ($: EngineInterface) => {
   if (!live.dashboard) return
   if (live.tickRunning) live.pokedDuringTick = true
   else await schedule($, POKE_MS)
 }
+
+// The side bar's own file names; `requests` leaves any other file alone, so one would be asked about without end.
+const REQUEST_NAME = /^\d{1,16}-[0-9a-f]{4}\.json$/
 
 // A call that may move a job's stage, to `sessions.py job --event-file` (spec J27): written to the project's events
 // folder, then run and awaited (mapped calls only, ~0.3 s). A failed run is tried once more after 2 s unless the
@@ -320,7 +332,7 @@ const sendEvent = async ($: EngineInterface, event: JobEvent, signal?: AbortSign
   const name = `${await $.clock.now()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}.json`
   const path = `${root}/.claude/session-roles/events/${name}`
   try {
-    await $.fs.write(path, JSON.stringify(event))
+    await writeOwn($, path, JSON.stringify(event))
   } catch (error) {
     await note($, `job event not written (${String(error).slice(0, 160)})`)
     return
@@ -377,6 +389,11 @@ const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): P
   const filed = await sendRun($, ['queue', reach.id, `--job=${job}`, '--text-file', '-'], e.text)
   const filing = filedNumber(filed.exitCode, filed.stdout) ??
     (filed.exitCode === 2 ? filedNumber(2, filed.stderr) : null)
+  const standby = filing === null ? standbyRefusal(reach, job) : null
+  if (standby !== null) {
+    await note($, `not filed for ${reach.name ?? reach.id.slice(0, 8)}: its role moved on`).catch(() => {})
+    return standby
+  }
   if (filing === null) {
     await note($, `send not filed (exit ${filed.exitCode}): ${(filed.stdout + filed.stderr).trim().slice(0, 120)}`)
     return null
@@ -393,13 +410,23 @@ const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): P
 const ensureStarted = ($: EngineInterface) => {
   if (live.started) return
   live.started = true
+  $.clock.every(SEAT_LOOK_SECONDS * 1_000, () => lookAround($)) // every chat: the beat runs in the coordinator's alone
   runTick($)
+}
+
+const lookAround = ($: EngineInterface) => {
+  agentsLook($)
+  seatLook($).catch(error => note($, `seat look failed: ${String(error).slice(0, 160)}`).catch(() => {}))
+  backupLook($).catch(error => note($, `look for the backup failed: ${String(error).slice(0, 160)}`).catch(() => {}))
+  wakeLook($).catch(error => note($, `wake look failed: ${String(error).slice(0, 160)}`).catch(() => {}))
 }
 
 // j129: one prompt to this session, in a set-up project only; a failed disk check or submit sends nothing and never throws.
 const tellAgentFailed = async ($: EngineInterface, text: string) => {
   try {
-    if (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)) $.prompt.submit({ text }).catch(() => {})
+    if (await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`)) {
+      submitOwn($, text, await $.clock.now()).catch(() => {})
+    }
   } catch {}
 }
 
@@ -423,6 +450,7 @@ export const register: Register = (on, options) => {
     if ((await $.env.get('SINTER_USAGE_PROBE')) === '1') return next(e)
     if (start === notesStart) notesDue = { state: 'due' } // a slower probe cannot rearm a newer start
     ensureStarted($)
+    lookAround($)
     refreshStatusLine($)
     registerSessionsTool($)
     return next(e)
@@ -434,12 +462,15 @@ export const register: Register = (on, options) => {
     // running spoke (j377 I1) are refused here, as this tool's own refusals are.
     if (answersByAgent(e as never)) return { isError: true as const, result: AGENT_ANSWER_DENY, text: AGENT_ANSWER_DENY }
     if (runsSpoke(e as never)) return { isError: true as const, result: SPOKE_DENY, text: SPOKE_DENY }
+    const seat = await seatRefusal($, e as never)
+    if (seat !== null) return { isError: true as const, result: seat, text: seat }
     const call = sessionsCall(e as never)
     // The engine holds the answer to a registered tool's output schema: `result` is the text, never an object.
     if ('refuse' in call) return { isError: true as const, result: call.refuse, text: call.refuse }
     await readPid($)
     const ran = await runSessions($, call.args, 60_000, call.stdin, 'tool')
     if (e.agentId === undefined) refreshStatusLine($)
+    if (live.dashboard === null && ran.exitCode === 0 && seatVerb(e as never) === 'claim') await tickNow($).catch(() => {})
     const said = sessionsText(ran)
     return ran.exitCode === 0 ? { result: said } : { isError: true as const, result: said, text: said }
   })
@@ -498,6 +529,8 @@ export const register: Register = (on, options) => {
     live.lastActiveMs = now
     live.fableHold = null // j108 D3: each main turn decides its own hold
     live.fableHoldDecided = false
+    turnStarted(e.text, now)
+    wakeTurnStarted()
     ensureStarted($)
     return next(e)
   })
@@ -565,6 +598,8 @@ export const register: Register = (on, options) => {
     live.lastToolMs = await $.clock.now() // every loop's (N1): a subagent's work is no idle time
     if (answersByAgent(e as never)) return { deny: AGENT_ANSWER_DENY }
     if (runsSpoke(e as never)) return { deny: SPOKE_DENY }
+    const seat = await seatRefusal($, e as never)
+    if (seat !== null) return { deny: seat }
     if (e.tool === 'AskUserQuestion') {
       const refusal = await dialogRefusal($, e.agentId !== undefined)
       if (refusal !== null) return { deny: refusal }
@@ -584,10 +619,8 @@ export const register: Register = (on, options) => {
     live.lastToolMs = await $.clock.now()
     const commit = answered(result) && isShellTool(e.tool) && typeof command === 'string' ? committedJob(command, result.text) : null
     if (commit !== null) live.committed = { ...commit, at: await $.clock.now() }
-    if (live.dashboard === null && isShellTool(e.tool) && typeof command === 'string' && SETS_UP.test(command)) {
-      if (live.tickRunning) live.pokedDuringTick = true
-      else await schedule($, 0).catch(() => {})
-    }
+    if (live.dashboard === null && isShellTool(e.tool) && typeof command === 'string'
+      && (SETS_UP.test(command) || (answered(result) && seatVerb(e as never) === 'claim'))) await tickNow($).catch(() => {})
     const event = (answered(result) ? toolEvent(e, live.gates) : null) ?? factEvent(e, result)
     if (event !== null) await sendEvent($, withResult(event, result.text, started), next.signal)
     if (refreshesStatusLine(e)) refreshStatusLine($)
@@ -600,13 +633,13 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       if (live.loopToldAt !== null && now - live.loopToldAt < LOOP_TELL_MS) return { drop: LOOP_DROPPED }
       const ended = await endLoop($)
-      if (ended === 'ended') return next({ ...e, text: LOOP_ENDED })
+      if (ended === 'ended') return enterPrompt($, { ...e, text: LOOP_ENDED }, next)
       if (ended === 'none') return { drop: LOOP_DROPPED } // its loop gone already: no turn, no hold
       // an overlapping tick may have told the model while this one waited behind it
       const after = await $.clock.now()
       if (live.loopToldAt !== null && after - live.loopToldAt < LOOP_TELL_MS) return { drop: LOOP_DROPPED }
       live.loopToldAt = after
-      return next({ ...e, text: LOOP_END })
+      return enterPrompt($, { ...e, text: LOOP_END }, next)
     }
     const caller = due?.state === 'due' && !e.command ? await noteCaller($).catch(() => null) : null
     if (fromThePerson(e)) {
@@ -619,7 +652,7 @@ export const register: Register = (on, options) => {
     // coordinator's session only: the list is the project's, in the store every session of it reads.
     // j116 I7: a main-loop Fable line no tool result carried rides along too; one the prompt did not take waits.
     if (e.command) {
-      const result = await next(e)
+      const result = await enterPrompt($, e, next)
       if (due && due === notesDue && result.drop === undefined && /^\/compact(?:\s|$)/.test(e.text.trim())) {
         notesDue = { state: 'due' }
       }
@@ -639,14 +672,14 @@ export const register: Register = (on, options) => {
     }
     const fable = fableTake(FABLE_MAIN)
     const seat = live.seatNotice // j765 D5: once, till a prompt takes it in
-    if (digest === null && fable.length === 0 && reminder === null && seat === null) return next(e)
+    if (digest === null && fable.length === 0 && reminder === null && seat === null) return enterPrompt($, e, next)
     const keepFable = () => live.fableLines.set(FABLE_MAIN, [...fable, ...(live.fableLines.get(FABLE_MAIN) ?? [])])
     let result: Awaited<ReturnType<typeof next>>
     try {
       const context = [...(e.context ?? []), ...fable, ...(digest === null ? [] : [digest])]
       if (reminder !== null) context.push(reminder)
       if (seat !== null) context.push(seat)
-      result = await next({ ...e, context })
+      result = await enterPrompt($, { ...e, context }, next)
     } catch (error) {
       if (due && reminder !== null) due.state = 'due'
       keepFable()
@@ -657,10 +690,13 @@ export const register: Register = (on, options) => {
       due.state = entered.includes(reminder) ? 'done' : 'due' // dropped or stripped: read afresh next time
     }
     if (!fable.every(line => entered.includes(line))) keepFable()
-    if (seat !== null && entered.includes(seat) && live.seatNotice === seat) live.seatNotice = null
+    if (seat !== null && entered.includes(seat) && live.seatNotice === seat) {
+      live.seatNotice = null
+      live.seatNoticeIn = seat
+    }
     if (digest !== null && entered.includes(digest)) await clearCarried($, held)
     return result
-  }).catch(($, e, next) => next(e))
+  }).catch(($, e, next) => enterPrompt($, e, next))
 
   on('command.run', async ($, e, next) => {
     const result = await next(e)
@@ -703,6 +739,8 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       live.busySince = null
       live.lastActiveMs = now
+      wakeTurnEnded(e.isAborted === true)
+      live.newestPrompt = null
       // j762 T1 M1: the newest main turn wins between ticks: an answer after an error clears the suspicion, an error
       // after an answer clears turnOk.
       if (e.reason === 'answer' && e.isAborted !== true) {
@@ -710,6 +748,7 @@ export const register: Register = (on, options) => {
         live.usageSuspect = false
       }
       if (e.reason === 'error') live.turnOk = false
+      seatNoticeRead(e.reason === 'error')
       if (live.lastWakeAt !== null && now - live.lastWakeAt < SUSPECT_WINDOW_MS) {
         if (e.reason === 'error') live.usageSuspect = true
         live.wakeOk = e.reason !== 'error'

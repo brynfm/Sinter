@@ -127,20 +127,21 @@ def nest(entries: Sequence[BoardEntry[Item]]) -> list[tuple[BoardEntry[Item], in
     return out
 
 
-def unstarted_lines(row: Unstarted) -> list[str]:
+def unstarted_lines(row: Unstarted, with_step: bool = True) -> list[str]:
     """The text board's lines for an opened session that did not start: its name quoted, then the command by its whole
-    id (no pool here for a shorter safe key) on a line of its own (spec G4: no name in a command line)."""
+    id (no pool here for a shorter safe key) on a line of its own (spec G4: no name in a command line). `with_step`
+    False: no command, for a reader it is closed to."""
     shown = f'"{" ".join(row.name.split())}"' if row.name else row.session_id[:ID_START]
-    return [f'{shown}: did not start (opened {_clock(row.opened_at)}, no register in {OPEN_START_MINUTES} min):',
-            f'{INDENT}sessions.py forget {row.session_id} clears it']
+    said = f'{shown}: did not start (opened {_clock(row.opened_at)}, no register in {OPEN_START_MINUTES} min)'
+    return [f'{said}:', f'{INDENT}sessions.py forget {row.session_id} clears it'] if with_step else [f'{said}.']
 
 
 def nested_lines(openings: Openings, blocks: Iterable[tuple[str, list[str]]],
-                 unstarted: Iterable[Unstarted] = ()) -> list[str]:
+                 unstarted: Iterable[Unstarted] = (), with_steps: bool = True) -> list[str]:
     """Each block (conversation id, its board lines) and each unstarted row's line, nested: a child's lines directly
     after its parent's, INDENT deeper per level."""
     entries = [openings.entry(session_id, lines) for session_id, lines in blocks]
-    entries += [BoardEntry(row.session_id, row.parent, DID_NOT_START, unstarted_lines(row)) for row in unstarted]
+    entries += [BoardEntry(row.session_id, row.parent, DID_NOT_START, unstarted_lines(row, with_steps)) for row in unstarted]
     return [INDENT * depth + line for entry, depth in nest(entries) for line in entry.item]
 
 

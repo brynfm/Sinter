@@ -252,7 +252,7 @@ def test_uninstall_harness_flag(tmp_path):
         world.run('uninstall', *more, now=NOW)
     assert {name: snapshot(world.home / name) for name in ('.codex', '.agents')} == before
     code, out = world.run('uninstall', '--harness', 'antigravity', now=NOW)
-    assert code == 1 and config.CLAUDE_ONLY.format(what='uninstall') in out, out
+    assert code == 1 and config.UNINSTALL_ANTIGRAVITY in out, out
 
 
 def codex_section() -> str:
@@ -270,7 +270,7 @@ def test_install_md_codex_lines():
     assert 'uninstall --harness codex' in section
     assert ('a later reinstall of the same hook may run without a new trust prompt (UNCONFIRMED: depends on what '
             "Codex's trust hash covers); remove the trust in Codex if wanted") in section
-    assert 'Set SINTER_ROLE_FENCE in the shell before starting codex; never paste it into a chat.' in section
+    assert 'Set SINTER_ROLE_FENCE' not in section  # no move of a role to a Codex chat prints a token to set
     assert chr(0x2014) not in section and 'C:/Users' not in section
     assert not re.search(r'\bj\d{3}\b', section)
 

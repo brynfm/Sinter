@@ -711,6 +711,8 @@ test('system litter in the fonts folder is never listed in the manifest', t => {
 
 // j308 P7: spacing on the 4px grid. Drawing geometry keeps its literals; each entry says why (key: selector | property).
 const GRID_EXEMPT = {
+  '.standby | padding': 'left: the 26px of .ctl.fold plus one step, so the text starts at one place with or without it',
+  '.standby > .ctl.fold | top': 'its 26px box centred on the first line of text',
   '.graph-box | padding': 'plot: top under the cold line calc, left mirrored by .graph-agents, right 38px for the axis labels',
   '.graph-box::before, .graph-box::after | right': 'axis labels inside the plot',
   '.graph-box::before | top': 'axis label "now"',

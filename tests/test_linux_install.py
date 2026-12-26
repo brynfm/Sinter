@@ -11,11 +11,12 @@ from helpers import ROOT, working_python3
 
 
 def tracked_copy(target):
-    """This tree's tracked files as they are now, without `.git`: install_dirty has no commit to differ from there."""
+    """This tree's tracked files as they are now, less docs and tests (two thirds, and no install reads them), without
+    `.git`: install_dirty has no commit to differ from there."""
     listed = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z'], capture_output=True, check=True).stdout
     for name in listed.decode('utf-8').split('\0'):
         source = ROOT / name
-        if name and source.is_file():
+        if name and not {'docs', 'tests'} & set(name.split('/')[:-1]) and source.is_file():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target / name)
 

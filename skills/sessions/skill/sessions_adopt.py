@@ -15,16 +15,22 @@ from sessions_base import (
 from sessions_transcript import find_transcript, read_title
 from sessions_agreement import _script_path
 from sessions_outside_rows import is_outside
-from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
+import sessions_role_standby as standby
+import sessions_role_work as work
+import sessions_store as store
+from sessions_files import (forget_session_file, last_ask_id, load_session_files, _payload, _reading,
+                            SessionFile, _writing)
 from sessions_ask_items import ASK_NAME, ask_data, ask_stands_for
-from sessions_coordination import project_coordinator, _queued_of
-from sessions_directory import build_directory, Directory, find_caller, _identity, _mine, _session_caller
+from sessions_coordination import Coordinator, project_coordinator, _queued_of
+from sessions_seat import project_seat
+from sessions_directory import build_directory, Caller, Directory, find_caller, _identity, _mine, _session_caller
 from sessions_resolve import resolve_session, UnknownSession
 from sessions_state import OLD_STATE_NAME, state_dir
 from sessions_handover import _write_own
 from sessions_harness import _pool_ids, short_id
 from sessions_opened_store import brief_ids, drop_briefs, forget_unstarted
 
+HOLDS_SEAT = "{name} holds this project's coordinator role: hand the role on first."
 NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)
 
 
@@ -87,6 +93,20 @@ def _carried_wait(payload: dict, source: SessionFile, recipient: SessionFile | N
     payload['status']['stuck'] = line
 
 
+def _role_checks(conn: store.Connection, mine: SessionFile | None, theirs: SessionFile, caller: Caller) -> list[str]:
+    """Refusal when the two chats may not become one: a role each, or this one on standby. The lines to say."""
+    rows = [row for file in (mine, theirs) if file is not None
+            and (row := store.key_of(conn, file.session_id)) is not None]
+    gone = store.key_of(conn, theirs.session_id)
+    closed = () if gone is None else (gone,)  # adopt takes closed chats only
+    if (two_roles := work.join_refusal(conn, rows, closed)) is not None:
+        raise Refusal(two_roles)
+    into = store.key_of(conn, mine.session_id if mine is not None else caller.session_id)
+    if (moved_on := standby.join_refusal(conn, into, closed)) is not None:
+        raise Refusal(moved_on)
+    return work.keep_apart(conn, rows)
+
+
 def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | None,
               state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`adopt`: this conversation takes over a closed session's role, on the user's word only (spec D2): its note,
@@ -110,7 +130,8 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if theirs is None:
         raise Refusal(f'{who.name} has no file in this project to adopt.')
     mine, previous = _mine(caller, files)
-    coordinator = project_coordinator(caller.root)
+    seated = project_seat(caller.root)
+    coordinator = seated.record if seated is not None else None
     day = coordinator.day if coordinator is not None else None
     payload = {**_payload(mine, caller.session_id), **_identity(root, env, caller, now)}
     adopted = _payload(theirs, theirs.session_id)
@@ -158,13 +179,16 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         said.append(_plural(len(starts), 'start') + ' today')
     former = [sid for sid in (*theirs.former_ids, theirs.session_id) if sid != caller.session_id]
     payload['formerIds'] = ([sid for sid in payload['formerIds'] if sid not in former] + former)[-FORMER_IDS_MAX:]
+    with _writing(caller.root) as conn:
+        said += _role_checks(conn, mine, theirs, caller)
     _write_own(caller, payload, previous, f'adopt {who.name}', absorbs=theirs.session_id,
                carried_asks=numbers)
     lines = [f'Adopted {who.name} ({theirs.session_id[:8]}): {"; ".join(said) or "its ids alone"}.']
-    if coordinator is not None and coordinator.holder == theirs.session_id:
+    if isinstance(coordinator, Coordinator) and coordinator.holder == theirs.session_id:
         lines.append("It held this project's coordinator role: register --coordinator takes it, if the user asks.")
     if who.name != theirs.session_id[:8]:
-        lines.append(f'Ask the user to rename this conversation "{who.name}" (/rename).')
+        lines.append(f'Name this chat "{who.name}": the renameSession tool when your list has it (isAskedFor true only if '
+                     'the user said yes to that name here), else ask the user to type /rename.')
     print('\n'.join(lines + rebuild_steps(root, theirs, adopted_role=payload.get('role', ''))))
     return 0
 
@@ -286,10 +310,17 @@ def run_forget(root: Path, env: Mapping[str, str], now: datetime, session: str |
         raise Refusal(f'{who.name} is running{as_now}: forget only a closed session.')
     coordinator = project_coordinator(caller.root)
     if coordinator is not None and coordinator.holder == who.session_id:
-        raise Refusal(f"{who.name} holds this project's coordinator role: hand the role on first.")
+        raise Refusal(HOLDS_SEAT.format(name=who.name))
+    seated = project_seat(caller.root)
+    if seated is not None and seated.seat.chat == who.session_id:  # a holder outside Claude
+        raise Refusal(HOLDS_SEAT.format(name=who.name))
     file = files.get(who.session_id)
     if file is None:
         raise Refusal(f'{who.name} has no file in this project to forget.')
+    with _reading(caller.root) as conn:
+        row = store._key_of(conn, file.session_id, follow_merged=False) if conn is not None else None  # as it deletes
+        if conn is not None and row is not None and (refused := work.forget_refusal(conn, row, who.name)) is not None:
+            raise Refusal(refused)
     briefs = brief_ids(caller.root, file.session_id)  # an opened session's brief copy goes with it (review M4)
     freed = forget_session_file(caller.root, file.session_id, _stamp(now))
     drop_briefs(caller.root, briefs)

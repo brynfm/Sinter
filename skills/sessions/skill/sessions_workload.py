@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import sessions_fold  # beside this script: folded jobs leave the counts (j478 S)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
+import sessions_role_standby as role_standby
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_tagged  # beside this script: untouched jobs tagged to triage leave the counts (j478 B)
 from sessions_base import _parse_stamp, PASSED_OVER_HOURS, TRIAGE_DUE_DAYS, UNBUILT
@@ -21,7 +22,7 @@ from sessions_ask_items import ask_stands_for, asks_on_user, stuck_holds
 from sessions_park import park_of
 
 if TYPE_CHECKING:
-    from sessions_coordination import Coordinator
+    from sessions_coordination import CoordinatorRecord
     from sessions_directory import Directory
 
 
@@ -47,6 +48,7 @@ class Work:
     tagged_at: datetime | None = None
     flagged: int = 0
     user_wait_jobs: tuple[int, ...] = ()  # j501: a pending plan may reopen the question, never clear its work
+    standby: bool = False  # another chat, or nobody, holds its role: never to be opened, for work or for a question
 
     @property
     def keeps_open(self) -> int:
@@ -63,7 +65,7 @@ def _ids_of(directory: Directory, session_id: str) -> set[str]:
     return {former for former, now in directory.aliases.items() if now == current} | {session_id, current}
 
 
-def session_work(project: Path, directory: Directory, coordinator: Coordinator | None, now: datetime,
+def session_work(project: Path, directory: Directory, coordinator: CoordinatorRecord | None, now: datetime,
                  files: Mapping[str, SessionFile] | None = None) -> dict[str, Work]:
     """Each session's Work, keyed by its current conversation id: the running ones (jobs under former ids folded in:
     Review Focus 1) and the closed ones that are no running session's former id. Own project only (`everything`
@@ -113,8 +115,9 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
                                        if number not in held and number not in blocked and row['stage'] not in UNBUILT]
             # A single explicit question may be filed directly or by a matching stuck line. The grant stays held.
             user_wait_jobs: tuple[int, ...] = ()
+            standby = role_standby.is_waiting(conn, keys)
             status = file.status if file is not None else None
-            if not parked and file is not None and file.waiting is None and len(on_user) == 1:
+            if not standby and not parked and file is not None and file.waiting is None and len(on_user) == 1:
                 ask = on_user[0]
                 matches = status is None or not status.stuck or (
                     status.stuck_on == 'user' and ask_stands_for(status, ask) and stuck_holds(status, asks))
@@ -123,7 +126,7 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
                     user_wait_jobs = tuple(n for n, row in jobs.items() if n not in held and row['stage'] not in UNBUILT
                                            and stuck_job in (None, n) and ask.blocks in (None, n))
             out[session_id] = Work(work=len(jobs) + answered, ready=0 if holds else len(ready) + answered,
-                                   user_wait_jobs=user_wait_jobs,
+                                   user_wait_jobs=user_wait_jobs, standby=standby,
                                    top=ready[0]['id'] if ready else None, title=ready[0]['title'] if ready else '',
                                    jobs=tuple(row['id'] for row in ready), parked=parked,
                                    open_jobs=len(jobs) + len(tagged),
@@ -135,7 +138,7 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
 
 
 def _passed_over(ready: Iterable[sqlite3.Row], starts: Iterable[Start], now: datetime) -> int | None:
-    """j161 4a aging (final review I2): whole hours since the later of the session's latest start (`go`: a grant
+    """Aging: whole hours since the later of the session's latest start (`go`: a grant
     spent, a wait freed, an adoption) and its oldest ready job's creation, once over PASSED_OVER_HOURS; None under it,
     or with no ready job (answered asks alone carry no creation). Unreadable stamps are skipped."""
     created = [moment for row in ready if (moment := _parse_stamp(row['created_at'])) is not None]
@@ -147,8 +150,9 @@ def _passed_over(ready: Iterable[sqlite3.Row], starts: Iterable[Start], now: dat
 
 
 def open_me(work: Work, transcript_gone: bool) -> bool:
-    """A closed session to open: ready work, and a transcript to open (gone: `recover-prompt` is the way, j157)."""
-    return work.ready > 0 and not transcript_gone
+    """A closed session to open: ready work, and a transcript to open (gone: `recover-prompt` is the way). Never
+    a chat on standby: its role's work is elsewhere, and its own waits until a person opens it."""
+    return work.ready > 0 and not transcript_gone and not work.standby
 
 
 def ready_text(work: Work) -> str:
@@ -192,7 +196,7 @@ def triage_stamp(data: Mapping, ids: set[str]) -> tuple[str, datetime] | None:
     return max(found, key=lambda stamp: stamp[1], default=None)
 
 
-def triage_due(coordinator: Coordinator | None, ids: set[str], work: Work, now: datetime) -> bool:
+def triage_due(coordinator: CoordinatorRecord | None, ids: set[str], work: Work, now: datetime) -> bool:
     """j478 T: a session holding an open job (asks not counted) triages its own list when it has no stamp, its stamp
     is older than TRIAGE_DUE_DAYS, one of its jobs was tagged after it (B), or a coordinator flag is newer (F1). A job
     still tagged at `triage done` waits for the weekly rule. No coordinator: never (the stamp has no home); closed

@@ -12,13 +12,13 @@ from sinterlib.outside_folder import Folder, printed
 from sinterlib.outside_names import shown
 from sinterlib.outside_ours import bans, is_ours, names_source
 from sinterlib.outside_sources import Row, load, pin, pin_in, read_rows
-from sinterlib.packs import SOURCES
+from sinterlib.packs import REPORTS, SOURCES, report_days
 
 GIT_SECONDS = 60
 
 
 def _git(root: Path, *args: str) -> str:
-    ran = process.run_bounded(['git', '-C', str(root), *args], timeout=GIT_SECONDS, env={**os.environ, **process.NO_PROMPT_ENV})
+    ran = process.run_git(root, *args, timeout=GIT_SECONDS, env={**os.environ, **process.NO_PROMPT_ENV})
     if ran is None or ran.code != 0:
         raise Refusal(f'git {args[0]} did not answer in the Sinter folder')
     return ran.out
@@ -56,6 +56,22 @@ def dropped(root: Path, row: Row) -> dict[tuple[str, int], str]:
     return found
 
 
+def _refuse_first(root: Path, day: str) -> None:
+    """The first batch only reports, and its report is committed before a later one moves anything."""
+    reported = report_days(_git(root, 'ls-tree', '--name-only', '-z', 'HEAD', f'{REPORTS}/').split('\0'))
+    if not reported or min(reported).isoformat() >= day:
+        raise Refusal('the first batch only reports: a later one may move, once its report is committed')
+
+
+def _refuse_others(only: str, rows: dict[str, Row], root: Path) -> None:
+    """One page can hold two pins: another that moved along needs a verdict of its own."""
+    for row in rows.values():
+        now = shown(pin(row, root))
+        if row.name != only and now != shown(_pin_before(row, root)) and (
+                row.held_for or row.verdict not in ('pass', 'limits') or row.verdict_version != now):
+            raise Refusal(f'{only}: the pin of {row.name} moved too, to {printed(now)}, which has no verdict')
+
+
 def run(sinter_dir: Path, folder: str, only: str | None) -> int:
     """The command: 0 = this move may be committed. 2 where there is no list of sources."""
     if not (sinter_dir / SOURCES).is_file():
@@ -66,6 +82,7 @@ def run(sinter_dir: Path, folder: str, only: str | None) -> int:
     if not only:
         raise Refusal('--moved FOLDER goes with --only NAME.')
     batch, rows = Folder(Path(folder)), {row.name: row for row in load(sinter_dir / SOURCES)[1]}
+    _refuse_first(sinter_dir, batch.day)
     if only not in batch.entries or only not in rows:
         raise Refusal(f'--only {only}: nothing of that name in this batch')
     row, source, ruling = rows[only], batch.source(only), batch.ruling(only)
@@ -79,6 +96,7 @@ def run(sinter_dir: Path, folder: str, only: str | None) -> int:
         raise Refusal(f'{only}: its pin says {printed(now)}, the verdict is for {printed(new)}')
     if before != source.result.old or before == now:
         raise Refusal(f'{only}: HEAD does not stand on {printed(source.result.old)}: this check comes before the commit')
+    _refuse_others(only, rows, sinter_dir)
     named = {(entry['path'], entry['line']) for entry in (ruling or {}).get('our_lines', ())}
     left = {place: text for place, text in dropped(sinter_dir, row).items() if place not in named}
     for (path, number), text in left.items():

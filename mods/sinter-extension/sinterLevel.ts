@@ -23,13 +23,13 @@ const LEVEL_BUTTON = 'Change level'
 const LEVEL_TERMINAL = 'Sinter level'
 const CONSEQUENCES = 'Rewrites the rules and settings Sinter installed; replaced files are backed up. Installs Sinter as ' +
   'it now stands in its folder. Open sessions keep the old level until restarted.'
-const NO_CLONE = 'No Sinter folder is recorded for this Claude folder: run python sinter.py install in your Sinter folder.'
+const NO_CLONE = 'No Sinter folder is recorded for this Claude folder: run python sinter.py install --harness claude in your Sinter folder.'
 const OLDER_CLONE = 'The Sinter folder holds an older version without these usage levels: update Sinter first.'
 const NOT_FINISHED = 'The level change did not finish: the Sinter level terminal says why and how to undo.'
 const NOT_FINISHED_CLOSED = 'The level change did not finish. To see the level now, run python sinter.py profile in the ' +
   'Sinter folder.' // its terminal is gone
 const PROBLEM = ' The install reported a problem: see the Sinter level terminal.'
-const PROBLEM_CLOSED = ' The install reported a problem: run python sinter.py install in the Sinter folder to see it.'
+const PROBLEM_CLOSED = ' The install reported a problem: run python sinter.py install --harness claude in the Sinter folder to see it.'
 
 type Env = Record<string, string | undefined>
 type Level = typeof LEVELS[number]

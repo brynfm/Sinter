@@ -19,12 +19,13 @@ EXCLUDE_LINES = (graph_fresh.GRAPH_DIR.encode() + b'/', graph_fresh.IGNORE_FILE.
 
 
 def exclude_file(main: Path) -> Path:
-    name = graph_fresh.git(main, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')
-    if name is None:
+    # Not --git-path: it answers with links already followed.
+    common = graph_fresh.git(main, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if common is None:
         raise SetupError('git did not name its exclude file; nothing changed', 1)
-    path = Path(name.rstrip('\r\n'))
-    if graph_fresh.is_link(path):
-        raise SetupError(f'{path} is a link; nothing changed')
+    path = Path(common.rstrip('\r\n')) / 'info' / 'exclude'
+    if linked := next((place for place in (path.parent, path) if graph_fresh.is_link(place)), None):
+        raise SetupError(f'{linked} is a link; nothing changed')
     return path
 
 

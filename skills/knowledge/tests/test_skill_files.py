@@ -38,12 +38,12 @@ def test_mode_files_name_cli_commands_that_exist():
 
 
 def test_other_skills_name_knowledge_commands_that_exist():
-    """j550 C4: the testing gate texts and the shared guide's gate row call knowledge.py budget."""
+    """j550 C4: the testing gate texts call knowledge.py budget; a new project's guide template names only real ones."""
     import knowledge
     action = next(a for a in knowledge.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
     skills = SKILL.parents[1]
     texts = [skills / 'testing' / 'skill' / 'adopt.md', skills / 'testing' / 'skill' / 'check.md',
-             skills / 'new-project' / 'skill' / 'shared-guide.md']
+             skills / 'new-project' / 'skill' / 'templates' / 'AGENTS.md']
     named = set()
     for path in texts:
         named |= set(re.findall(r'`(?:python "<)?knowledge\.py(?:>")? (\w+)', path.read_text(encoding='utf-8')))
@@ -54,11 +54,11 @@ def test_shared_guide_capture_and_setup_are_read_only():
     def mode(name):
         return ' '.join((SKILL / name).read_text(encoding='utf-8').split())
     skill = mode('SKILL.md')
-    assert 'defaults to CLAUDE.md' in skill and 'AGENTS.md only for an intact, owner-approved' in skill
-    assert 'Never infer consent from an import' in skill and 'never edits either guide' in skill
+    assert "The project's guide: CLAUDE.md with text of its own, else AGENTS.md." in skill
+    assert 'This skill never edits it.' in skill
     assert 'Propose guide changes to the owner' in mode('setup.md')
     assert 'suggest wording only' in mode('capture.md')
-    assert 'default budget reads CLAUDE.md literally' in mode('check.md')
+    assert "default budget counts the project's guide" in mode('check.md')
 
 
 def test_capture_runs_fits_and_names_the_refusal_outcome():

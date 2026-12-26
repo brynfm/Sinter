@@ -15,6 +15,7 @@ from pathlib import Path
 
 from sessions_base import Refusal
 from sessions_batch import _plan_order, _Stop, check_plan
+from sessions_files import once_saved
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, main_tree, no_pending, on_batch_ref,
                                  plan_key, read_record, run_git, snapshot, this_batch, write_record)
@@ -56,6 +57,10 @@ def add_land_parser(commands: argparse._SubParsersAction) -> None:
                          help='with --branch: protected paths allowed, after the owner said yes to each '
                               "(autonomous project: or the coordinator's recorded OK, where its decision allows)")
     landing.add_argument('--ok', help='with a worktree branch: the decided id (d<N>) the coordinator logged for it')
+    landing.add_argument('--allow', nargs=3, metavar=('BRANCH', 'SHA', 'HASH'),
+                         help="VS Code's alone: the user's press answers a landing's question")
+    landing.add_argument('--no', action='store_true', help='with --allow: the user said no')
+    landing.add_argument('--pressed', action='store_true', help="with --allow: the user's press started this")
     landing.add_argument('--tests', choices=('on', 'off'),
                          help='with <plan> <task> or --branch: run the tests at landing or not (default: on for pi/ '
                               'branches, else off: the push batch runs the full tier)')
@@ -67,6 +72,12 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
     mode = next((name for name in MODES if getattr(args, name)), 'lane')
     if args.branch is not None or args.commit is not None or args.protected_ok or args.ok is not None:  # land --branch (j353 T6)
         mode = 'branch' if mode == 'lane' else 'mixed'  # mixed: no form takes both
+    if args.allow is not None or args.no or args.pressed:
+        import sessions_land_press as land_press  # call time: it sits above this part
+        if args.allow is None or mode != 'lane' or args.plan is not None or args.tests is not None or args.given_up:
+            print(land_press.FORM)
+            return 2
+        return land_press.run_pressed(folder, args, env, now)
     number = _usage(mode, args)
     if number is None:
         print(LAND_USAGE)
@@ -74,12 +85,14 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
     try:
         main = main_tree(folder)
         if mode in ('lane', 'branch'):
-            land_power(main, env)  # spec D7: at entry; each route checks again right before its merge
+            land_power(main, env, args.branch)  # spec D7: at entry; each route checks again right before its merge
         if mode == 'status':
             print(status_text(main))
             return 0
         if mode == 'branch':
-            import sessions_land_branch as branch_land  # call time: it sits above this part
+            import sessions_land_branch as branch_land  # call time, both: they sit above this part
+            import sessions_land_press as land_press
+            once_saved(lambda: land_press.close_over(main, now))  # after the landing, however it ends
             print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok,
                                                   ok=args.ok, tests=args.tests)))
             for line in branch_land.worktree_lines(main, args.branch, args.commit, env):  # j548: the lock released

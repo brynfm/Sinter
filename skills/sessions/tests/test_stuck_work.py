@@ -3,7 +3,7 @@ coordinator's to take back or drop, never a Needs you item (j649)."""
 from datetime import datetime, timedelta, timezone
 
 import sessions
-import sessions_roadmap
+import sessions_needs
 import pytest
 
 import sessions_store as store
@@ -118,13 +118,12 @@ def test_the_text_board_lists_stuck_work_once_its_mark_before_the_long_free_text
                                              brief=True).splitlines()  # none overdue: as before
 
 
-def test_the_roadmap_never_counts_overdue_stuck_work_as_needing_you(tmp_path):
+def test_the_count_never_holds_overdue_stuck_work_as_needing_you(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
     due = RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS * STUCK_OVERDUE_TIMES)
-    with sessions._reading(project(tmp_path)) as conn:
-        counts = [sessions_roadmap.roadmap_data(conn, None, 'Acme', directory(tmp_path), now)['needsYou']
-                  for now in (due - MINUTE, due)]
+    files = sessions.load_session_files(project(tmp_path))
+    counts = [sessions_needs.read_needs(tmp_path, directory(tmp_path), files, now).count for now in (due - MINUTE, due)]
     assert counts == [0, 0]
 
 

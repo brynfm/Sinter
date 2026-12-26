@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import time
@@ -22,11 +23,17 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import sessions_next as next_lines
 import sessions_calls
+import sessions_links
+from sessions_store_connection import Connection
+from sqlite_journal import ForeignJournal, Guard, foreign_journal, is_read_only, linked_beside
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
+BACKUP_NAME = re.compile(r'sessions-\d{4}-\d{2}-\d{2}\.db')  # `backup`'s, the only names its pruning deletes
+PARTIAL_NAME = re.compile(r'.+\.db\.[0-9a-f]{8}\.partial')  # `_copy`'s
+HELD: Any = None  # codex_server_store: opens every store of its process, the one it pinned; None anywhere else
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
 STAGES = ('intake', 'spec', 'plan', 'build', 'review', 'gates', 'done')  # a job's ladder (spec stage 2), in order
 # Admin history notes the store's writers use (j478 B): bookkeeping, never a restart of a job's untouched clock
@@ -417,6 +424,13 @@ def _role_chat_member(conn: Connection) -> None:
     sessions_role_store.add_chat_member(conn)
 
 
+def _ask_marks(conn: Connection) -> None:
+    """Schema 26: asks.origin, relayed_answers.kind, both nullable, old rows NULL; in sessions_ask_store. An older
+    writer would lose an origin (it writes a session's asks anew), so this step is not reader safe."""
+    import sessions_ask_store  # lazy: it imports this module
+    sessions_ask_store.add_columns(conn)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 # Older code refuses any newer store (version()); no minimum reader yet. A planned step that is reader safe (only
 # nullable columns or new tables; no table older code writes with INSERT OR REPLACE; no key older merge, forget or
@@ -432,7 +446,7 @@ UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     # 22 -> 23 adds jobs columns: _remake_jobs (16 -> 17) carries them for a test's set-back store
     # (sessions_msg_store.carry_job_columns); a later step adding jobs columns needs the same carry (review T2-M1)
     19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,), 22: (_msg_tables,),
-    23: (_role_chat_member, _pi_roles), 24: (_role_chat_member,)}
+    23: (_role_chat_member, _pi_roles), 24: (_role_chat_member,), 25: (_ask_marks,)}
 
 
 class StoreError(Exception):
@@ -455,15 +469,16 @@ class StoreDamaged(StoreError):
     """Not a database, or malformed: a bare sqlite3.DatabaseError (SQLite's NOTADB, CORRUPT)."""
 
 
+class StoreForeign(StoreError):
+    """`path`: the journal beside it that Sinter did not write. Nothing was opened."""
+
+
+class StoreLinked(StoreError):
+    """`path`: a link among Sinter's own files beside it. Nothing was opened or written."""
+
+
 class StoreNewer(StoreError):
     """Its schema is newer than this script."""
-
-
-class Connection(sqlite3.Connection):
-    """A connection that knows its file, for the errors' words; `pending`: calls for after its commit (after_commit)."""
-
-    path: Path
-    pending: list[Callable[[], None]]
 
 
 @contextlib.contextmanager
@@ -471,20 +486,16 @@ def classified(path: Path | None) -> Iterator[None]:
     """sqlite3's errors as the store's. An IntegrityError and the like (a bug) pass unchanged."""
     try:
         yield
+    except ForeignJournal as error:
+        raise StoreForeign(error.journal, str(error)) from error
     except sqlite3.OperationalError as error:
-        if _read_only(error):
+        if is_read_only(error):
             raise StoreReadOnly(path, str(error)) from error
         raise StoreBusy(path, str(error)) from error
     except sqlite3.DatabaseError as error:
         if type(error) is sqlite3.DatabaseError:
             raise StoreDamaged(path, str(error)) from error
         raise
-
-
-def _read_only(error: sqlite3.OperationalError) -> bool:
-    """SQLITE_READONLY or one of its extended codes (low byte 8); Python 3.10 has no code, so the text."""
-    code = getattr(error, 'sqlite_errorcode', None)
-    return (code & 0xFF) == 8 if isinstance(code, int) else 'readonly' in str(error).lower()
 
 
 # -- outside text (j58): the cleaner, here so every row read can use it ----------------------------------------------
@@ -525,24 +536,75 @@ def _row(cursor: sqlite3.Cursor, values: tuple[Any, ...]) -> sqlite3.Row:
     return sqlite3.Row(cursor, values)
 
 
-def connect(path: Path, read_only: bool = False) -> Connection:
+def _refuse_foreign_journal(path: Path, look: Callable[[Path], Path | None] = foreign_journal) -> None:
+    try:
+        journal = look(path)
+    except OSError as error:
+        raise StoreBusy(path, str(error)) from error
+    if journal is not None:
+        raise StoreForeign(journal, str(ForeignJournal(journal)))
+
+
+def _refuse_linked_entry(path: Path) -> None:
+    """Only below a project's session-roles. The database's side files are sqlite_journal's to look at."""
+    if tuple(os.path.normcase(part) for part in path.parts[-3:]) != (*sessions_links.ROLES_PARTS, DB_NAME):
+        return
+    link = path if sessions_links.is_linked(path) else sessions_links.linked_entry(  # itself first: the walk may stop
+        path.parent, [DB_NAME + end for end in ('', '-journal', '-wal', '-shm')])
+    if link is not None:
+        raise StoreLinked(link, f'{link} is a link')
+
+
+def _refuse_linked_folder(folder: Path) -> None:
+    """Directly before a write or delete in `folder`: it can have changed since the database was opened."""
+    if (link := sessions_links.linked_folder(folder)) is not None:
+        raise StoreLinked(link, f'{link} is a link, or cannot be looked at')
+
+
+def _recovery_folder() -> Path:
+    from sessions_store_undo import recovery_folder
+    return recovery_folder()
+
+
+def _guard(path: Path) -> Guard:
+    from outside_hook_core import read_only_uri
+    return Guard(path, read_only_uri(path.resolve()), BUSY_SECONDS, _recovery_folder)
+
+
+def connect(path: Path, read_only: bool = False, held: Any = None) -> Connection:
     """A connection in autocommit mode (Python issues no BEGIN of its own: spec J8). Read-write sets the journal to
-    DELETE, which a database left in WAL would otherwise keep; read-only opens an existing file only."""
+    DELETE, which a database left in WAL would otherwise keep, and refuses a journal Sinter did not write; read-only
+    opens an existing file only. Both refuse a link among Sinter's own files beside it. `held`: HELD's own call back,
+    once per try."""
+    if HELD is not None and held is None:
+        return HELD.connect(path)
+    _refuse_linked_entry(path)
     with classified(path):
         if read_only:
+            _refuse_foreign_journal(path, linked_beside)
             from outside_hook_core import read_only_uri  # stdlib-only core; a share's URI rule lives there (j570)
             conn = sqlite3.connect(read_only_uri(path.resolve()), uri=True, timeout=BUSY_SECONDS,
                                    isolation_level=None, factory=Connection)
         else:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists() and not os.access(path.parent, os.W_OK):  # SQLite would say CANTOPEN: busy
-                raise StoreReadOnly(path, f'{path.parent} cannot be written')
-            conn = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None, factory=Connection)
+            if held is None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if not path.exists() and not os.access(path.parent, os.W_OK):  # SQLite would say CANTOPEN: busy
+                    raise StoreReadOnly(path, f'{path.parent} cannot be written')
+            _refuse_foreign_journal(path)  # known before anything is made or opened
+            conn = held.open() if held is not None else sqlite3.connect(
+                path, timeout=BUSY_SECONDS, isolation_level=None, factory=Connection)
     conn.path = path
     conn.row_factory = _row
     if not read_only:
-        with classified(path):
-            conn.execute('PRAGMA journal_mode = DELETE')
+        conn.guard = _guard(path) if held is None else held.guard()
+        try:
+            with classified(path):
+                conn.guard.delete_mode(conn)
+                if held is not None:
+                    held.begin(conn)
+        except BaseException:
+            conn.close()
+            raise
     return conn
 
 
@@ -560,7 +622,7 @@ def begin_read(conn: Connection) -> None:
 
 def commit(conn: Connection) -> None:
     with classified(conn.path):
-        if conn.in_transaction:
+        if conn.is_held or conn.in_transaction:
             conn.execute('COMMIT')
     for call in conn.__dict__.pop('pending', ()):
         with contextlib.suppress(Exception):  # after the commit: its result stands
@@ -570,8 +632,7 @@ def commit(conn: Connection) -> None:
 def rollback(conn: Connection) -> None:
     conn.__dict__.pop('pending', None)
     with classified(conn.path):
-        if conn.in_transaction:
-            conn.execute('ROLLBACK')
+        conn.rollback()
 
 
 def after_commit(conn: Connection, call: Callable[[], None]) -> None:
@@ -612,6 +673,7 @@ def create(conn: Connection) -> None:
         _role_tables(conn)
         _role_chat_member(conn)
         _msg_tables(conn)  # its jobs ALTERs after _rebuild_jobs_v17 (spec D1)
+        _ask_marks(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -653,18 +715,25 @@ def raise_job_sequence(conn: Connection, at_least: int) -> None:
 
 def backup(conn: Connection, folder: Path, today: str) -> Path:
     """A consistent copy (sqlite3's backup API, safe while others write) to <folder>/backup/sessions-<today>.db;
-    the newest BACKUPS_KEPT kept. Errors name the source database."""
+    the newest BACKUPS_KEPT kept, and no pair an undo before it kept (sqlite_recovery). Errors name the source
+    database."""
+    began = time.time()
     target_folder = folder / 'backup'
     target_folder.mkdir(parents=True, exist_ok=True)
     target = target_folder / f'sessions-{today}.db'
     _copy(conn, target)
-    for old in sorted(target_folder.glob('sessions-*.db'))[:-BACKUPS_KEPT]:
+    _refuse_linked_folder(target_folder)  # the copy took its time
+    for old in sorted(each for each in target_folder.iterdir() if BACKUP_NAME.fullmatch(each.name))[:-BACKUPS_KEPT]:
         with contextlib.suppress(OSError):
             old.unlink()
+    import sqlite_recovery  # not at every hook's start
+    with contextlib.suppress(OSError):  # no private folder on this machine: nothing was kept
+        sqlite_recovery.forget(conn.path, _recovery_folder(), began)
     return target
 
 
 REPLACE_TRIES = 10
+LEFTOVER_SECONDS = 24 * 3600  # no copy runs that long
 REPLACE_PAUSE_SECONDS = 0.05
 
 
@@ -682,13 +751,21 @@ def replace_with_retries(source: str | Path, target: Path) -> None:
 
 
 def _copy(conn: Connection, target: Path, *, upgrade: bool = False) -> None:
-    """Copy to `<target>.partial` (no backup glob matches it), check it, then rename onto `target`: a copy cut short
-    never stands as a backup (review B-F7). On any failure the partial goes."""
-    partial = target.with_name(target.name + '.partial')
+    """Copy to `<target>.<token>.partial` (no backup glob matches it), check it, then rename onto `target`: a copy cut
+    short never stands as a backup (review B-F7). On any failure the partial goes. The token: two copies at once, or a
+    killed one's rest, never share a file."""
+    partial = target.with_name(f'{target.name}.{secrets.token_hex(4)}.partial')
+    _refuse_linked_folder(target.parent)
+    for old in target.parent.glob('*.partial'):
+        with contextlib.suppress(OSError):
+            if PARTIAL_NAME.fullmatch(old.name) and time.time() - old.stat().st_mtime > LEFTOVER_SECONDS:
+                old.unlink()
     try:
+        _refuse_foreign_journal(partial)
         with classified(conn.path):
-            copy = sqlite3.connect(partial)
+            copy, guard = sqlite3.connect(partial), _guard(partial)
             try:
+                guard.keep_copy(copy)
                 conn.backup(copy)
                 verdict = copy.execute('PRAGMA quick_check').fetchone()[0]
                 if upgrade and verdict == 'ok':
@@ -696,6 +773,7 @@ def _copy(conn: Connection, target: Path, *, upgrade: bool = False) -> None:
                         raise StoreDamaged(conn.path, 'its pre-upgrade copy has the wrong schema version')
                     verdict = copy.execute('PRAGMA integrity_check').fetchone()[0]
             finally:
+                guard.close()
                 copy.close()
         if verdict != 'ok':
             raise StoreDamaged(conn.path, f'its copy failed the check: {verdict}')
@@ -807,6 +885,14 @@ def merged_name(conn: Connection, name: str) -> tuple[int, str] | None:
     with classified(conn.path):
         row = conn.execute('SELECT target, name FROM merged_sessions WHERE name_key = ?', (name.casefold(),)).fetchone()
     return (row['target'], row['name']) if row is not None else None
+
+
+def merged_from(conn: Connection, name: str) -> tuple[int, str, str] | None:
+    """The merge that retired `name`: its id, when, and the merged session's name then; casefold match."""
+    with classified(conn.path):
+        row = conn.execute('SELECT merges.id, merges.at, merges.new_name FROM merged_sessions JOIN merges ON merges.id = '
+                           'merge_id WHERE name_key = ?', (name.casefold(),)).fetchone()
+    return (row['id'], row['at'], row['new_name']) if row is not None else None
 
 
 def _well_formed(sources: object) -> list[dict] | None:
@@ -1091,11 +1177,11 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
             if ask['id'] in seen:
                 continue  # a hand-edited record: the first ask under an id stands (final review M3)
             seen.add(ask['id'])
-            conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, blocks, later) '
-                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, blocks, later, origin) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                          (key, ask['id'], ask.get('run') or '', ask.get('why') or '', ask.get('at') or '',
                           ask.get('job'), TURN_DIALOG if ask.get('dialog') else 1 if ask.get('turn') else 0, ask.get('detail') or '',
-                          1 if ask.get('atPc') else 0, ask.get('blocks'), 1 if ask.get('later') else 0))
+                          1 if ask.get('atPc') else 0, ask.get('blocks'), 1 if ask.get('later') else 0, ask.get('origin')))
         kept = ', '.join('?' * len(seen))  # an answer outlives the session's rewrites, not its ask
         conn.execute(f'DELETE FROM ask_answers WHERE session = ? AND id NOT IN ({kept})', (key, *seen))
         _write_backlog(conn, key, payload.get('backlog') or [], stamp, closed)
@@ -1126,7 +1212,7 @@ def _status_payload(row: sqlite3.Row | None, titles: list[str], listed_at: str) 
 
 def _answer_of(row: sqlite3.Row | None) -> dict:
     """The answer fields of an ask's payload: none while unanswered."""
-    return {} if row is None else {'answer': row['text'], 'answeredAt': row['at']}
+    return {} if row is None else {'answer': row['text'], 'answeredAt': row['at'], 'by': row['by']}
 
 
 def read_sessions(conn: Connection) -> list[dict]:
@@ -1176,6 +1262,7 @@ def read_sessions(conn: Connection) -> list[dict]:
                       **({'atPc': True} if ask['at_pc'] else {}),
                       **({'blocks': ask['blocks']} if ask['blocks'] is not None else {}),
                       **({'later': True} if ask['later'] else {}),
+                      **({'origin': ask['origin']} if 'origin' in ask.keys() and ask['origin'] else {}),  # older: `all`
                       **_answer_of(answers.get((key, ask['id'])))}
                      for ask in asks.get(key, [])],
             'askLast': row['ask_last'],
@@ -1219,10 +1306,10 @@ def add_ask(conn: Connection, conversation_id: str, ask: Mapping) -> int:
         if key is None:
             raise StoreError(conn.path, f'No session record for {conversation_id}: nothing to put the ask on.')
         number = last_ask_id(conn) + 1
-        conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, later) '
-                     'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
+        conn.execute('INSERT INTO asks (session, id, run, why, at, job, turn, detail, at_pc, later, origin) '
+                     'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
                      (key, number, ask.get('run') or '', ask['why'], ask['at'], ask.get('job'),
-                      ask.get('detail', ''), 1 if ask.get('atPc', False) else 0, 1 if ask.get('later') else 0))
+                      ask.get('detail', ''), 1 if ask.get('atPc', False) else 0, 1 if ask.get('later') else 0, ask.get('origin')))
         conn.execute('UPDATE sessions SET ask_last = MAX(ask_last, ?) WHERE id = ?', (number, key))
     return number
 
@@ -1575,8 +1662,8 @@ def set_fields(conn: Connection, number: int, **fields: object) -> None:
 
 
 def close_job(conn: Connection, number: int, how: str, stamp: str, by: str, note: str = '') -> None:
-    """Closed `how` (done | dropped | merged): done sets stage done, the others keep theirs (J36); a current job's
-    place goes to its owner's newest set-aside job (J12)."""
+    """Closed `how` (done | dropped | merged): done alone sets stage done (J36); a current one's place goes to the newest set aside (J12)."""
+    from sessions_coordinator_store import note_close  # lazy: it imports this module
     with classified(conn.path):
         found = conn.execute('SELECT owner, stage, current, closed_at FROM jobs WHERE id = ?', (number,)).fetchone()
         if found is None or found['closed_at'] is not None:
@@ -1587,6 +1674,7 @@ def close_job(conn: Connection, number: int, how: str, stamp: str, by: str, note
         _history(conn, number, stage, stamp, by, note or how)
         if found['current']:
             _promote(conn, found['owner'], stamp)
+        note_close(conn, number, found['owner'])
 
 
 def reopen_job(conn: Connection, number: int, stamp: str, by: str, make_current: bool = True,
@@ -1605,6 +1693,11 @@ def reopen_job(conn: Connection, number: int, stamp: str, by: str, make_current:
         conn.execute('UPDATE jobs SET closed_at = NULL, closed_how = NULL, stage = ?, stage_at = ? WHERE id = ?',
                      (stage, stamp, number))
         _history(conn, number, stage, stamp, by, note)
+        for row in conn.execute('SELECT id, queue_done FROM sessions').fetchall():
+            done = json.loads(row['queue_done'])
+            if isinstance(done, list) and number in done:  # a job listed as finished closes again at its chat's next write
+                conn.execute('UPDATE sessions SET queue_done = ? WHERE id = ?',
+                             (json.dumps([each for each in done if each != number]), row['id']))
         if make_current and found is not None:  # closed, so never current: the one before set aside
             _set_current_aside(conn, found['owner'], stamp)
             _make_current_row(conn, number, stamp)
@@ -1877,16 +1970,6 @@ def done_jobs_since(conn: Connection, since: str) -> list[sqlite3.Row]:
                             (since,)).fetchall()
 
 
-def asks_logged_since(conn: Connection, since: str) -> list[sqlite3.Row]:
-    """j171 D5: every ask the log holds asked at or after `since` (a stamp), oldest first; `session` = the asking
-    session's conversation id. Answered, done or dropped since: still there."""
-    with classified(conn.path):
-        return conn.execute('SELECT sessions.conversation_id AS session, ask_log.id, ask_log.at, ask_log.run, '
-                            'ask_log.why FROM ask_log JOIN sessions ON sessions.id = ask_log.session '
-                            'WHERE ask_log.at >= ? ORDER BY ask_log.at, ask_log.session, ask_log.id',
-                            (since,)).fetchall()
-
-
 def open_asks(conn: Connection) -> list[sqlite3.Row]:
     """Every session's asks with no answer recorded, oldest first; `owner_id` = the asking session's id."""
     with classified(conn.path):
@@ -1896,11 +1979,10 @@ def open_asks(conn: Connection) -> list[sqlite3.Row]:
                             'ORDER BY asks.at, asks.session, asks.id').fetchall()
 
 
-# The coordinator's record and outside work live in their own modules (j478: this file's line budget); re-exported
-# here so every caller keeps `store.<name>`. Loaded at first use (module __getattr__), so either module may load
-# first (ledger M-T1-2): they import this module's names. TYPE_CHECKING: same names, for mypy.
+# The coordinator's record and outside work live in their own modules (this file's line budget); re-exported here, at first
+# use (module __getattr__) as they import this module's names, so either may load first. TYPE_CHECKING: same names, for mypy.
 _REEXPORTS = {name: module for module, names in (
-    ('sessions_coordinator_store', ('_drop_queued', 'delete_coordinator', 'queue_work', 'read_coordinator',
+    ('sessions_coordinator_store', ('_drop_queued', 'delete_coordinator', 'queue_work', 'queued_by', 'read_coordinator',
                                     'set_triage_stamp', 'write_coordinator')),
     ('sessions_external_store', ('add_external', 'clear_external', 'drop_external', 'external_job', 'externals',
                                  'file_external', 'mark_read', 'open_external_count', 'post_outbox', 'remove_external',
@@ -1909,7 +1991,7 @@ _REEXPORTS = {name: module for module, names in (
 
 if TYPE_CHECKING:
     from sessions_coordinator_store import (  # noqa: F401
-        _drop_queued, delete_coordinator, queue_work, read_coordinator, set_triage_stamp, write_coordinator)
+        _drop_queued, delete_coordinator, queue_work, queued_by, read_coordinator, set_triage_stamp, write_coordinator)
     from sessions_external_store import (  # noqa: F401
         add_external, clear_external, drop_external, external_job, externals, file_external, mark_read,
         open_external_count, post_outbox, remove_external, uncleared_externals, unread_outbox)

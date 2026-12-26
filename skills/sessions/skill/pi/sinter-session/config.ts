@@ -1,11 +1,16 @@
 // session-command.json beside this file = {python, prefix, sessions} (sinter.py install writes it) and the two env
 // values Pi's shells and the hook read: SINTER_PI_PID, SINTER_PI_VERSION. Plumbing only; the hook owns every rule.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BARE_PREFIX = "sessions.py"; // sessions_outside.BARE_PREFIX: no prefix in the config
-const CONFIG = join(dirname(fileURLToPath(import.meta.url)), "session-command.json");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CONFIG = join(HERE, "session-command.json");
+// Pi's own install record (sessions_pi_session_install PI_RECORD, a test pins it): while there, plain `install` leaves
+// this extension alone
+const PI_RECORD = join(HERE, "..", "..", "sinter", "installed.json");
+export const INSTALL = existsSync(PI_RECORD) ? "sinter.py install --harness pi --apply" : "sinter.py install --apply";
 const SESSIONS_NAME = "sessions.py"; // the script `sessions` must name
 // outside_hook_core PI_PID_ENV / PI_VERSION_ENV (a test pins them)
 const PID_ENV = "SINTER_PI_PID";

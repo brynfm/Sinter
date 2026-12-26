@@ -347,11 +347,16 @@ def _cmd_programs(rest):
 
 # --- G5 on Windows: recursive listings and Windows paths (ported from mods/guard/hooks/drivesearch.ts) ---
 # Blind, as the mod (drivesearch.ts header): commands built at run time, aliases or functions set in a profile,
-# PowerShell splatting (`gci @options`).
+# PowerShell splatting (`gci @options`); a link to a drive or home, a cd to a share or a device path.
 WINDOWS_SEARCHES = {'ls', 'dir', 'gci', 'get-childitem', 'where', 'tree', 'find'}
 HOME_OR_DRIVE_VARIABLE = re.compile(
     r'^(\$\{?(env:)?(HOME|USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)\}?|%(USERPROFILE|HOMEDRIVE|SYSTEMDRIVE)%)$', re.I)
+# A drive typed as its administrative share (`//localhost/C$/x`) or a device path (`//?/C:/x`)
+SHARE_DRIVE = re.compile(r'^//[^/]+/([A-Za-z])\$(?=/|$)')
+DEVICE_DRIVE = re.compile(r'^//[?.]/(?=[A-Za-z]:)')
+HOMES_LINK = re.compile(r'^([a-z]:)/documents and settings(?=/|$)')  # on every Windows, to Users
 GIT_BASH_DRIVE = re.compile(r'^/(cygdrive/|mnt/)?[a-z]/*$', re.I)  # /c, /cygdrive/c, /mnt/c: a whole drive
+GIT_BASH_ROOTED = re.compile(r'^/(?:cygdrive/|mnt/)?([a-z])/', re.I)  # /c/x = c:/x
 RECURSE = re.compile(r'^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$', re.I)  # -Recurse:$true too (j396 M2)
 DEPTH = re.compile(r'^-de(p(t(h)?)?)?(:.*)?$', re.I)  # `-Depth:N` too (j439 M1)
 # Every prefix of -Path, -PSPath, -LiteralPath; ambiguous -p, -l count too: over-refusing is safe (j439 R1)
@@ -494,7 +499,7 @@ def _rooted(text, cwd, home):
 
 
 def _comparable(path):
-    return ntpath.normpath(path).replace(ntpath.sep, '/').rstrip('/').lower()
+    return HOMES_LINK.sub(r'\1/users', ntpath.normpath(path).replace(ntpath.sep, '/').rstrip('/').lower())
 
 
 def windows_drive_path(path, cwd, home, posix=True):
@@ -504,13 +509,16 @@ def windows_drive_path(path, cwd, home, posix=True):
     dialect); PowerShell/cmd read `/d` as the folder `/d` on the cwd's drive (M3). Other variables: unknown, allowed."""
     if path == '':
         return False
-    text = re.sub(r'/[^/]*[*?].*$', '/', _slashed(path))
+    text = SHARE_DRIVE.sub(r'\1:', DEVICE_DRIVE.sub('', _slashed(path)))
+    text = re.sub(r'/[^/]*[*?].*$', '/', text)
     if HOME_OR_DRIVE_VARIABLE.match(text.rstrip('/')):
         return True
     if re.match(r'^/+$', text) or (posix and GIT_BASH_DRIVE.match(text)):
         return True
     if re.search(r'[$`*?%]', text):
         return False
+    if posix:
+        text = GIT_BASH_ROOTED.sub(r'\1:/', text)
     full = _rooted(text, cwd, home)
     if full is None:
         return False

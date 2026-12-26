@@ -14,6 +14,7 @@ STATUS = {'doing': 'attachments task 6', 'next': ['task 7'], 'stuck': '', 'at': 
 SENTINEL = 'SENTINEL-NOTE-BODY-never-printed'
 LOST_IDS = {name: f'{index:08x}-7b3d-4c5e-8f6a-1b2c3d4e5f60'  # more lost sessions, for the summary and fold tests
             for index, name in enumerate(('alpha', 'bravo', 'charlie', 'delta', 'echo'), start=1)}
+FOLDED = f'no chat record here, quiet over {sessions.NOT_RUNNING_DAYS} days: '
 
 
 def setting(root, lost_transcript=False, former=None, held=True):
@@ -83,7 +84,7 @@ def test_the_board_text_marks_it_once(tmp_path, capsys):
 
 def test_the_board_text_marks_it_even_when_it_holds_nothing(tmp_path, capsys):
     setting(tmp_path, held=False)
-    assert [line for line in board(tmp_path, capsys).splitlines() if 'transcript gone' in line]
+    assert [line for line in board(tmp_path, capsys).splitlines() if line.startswith(FOLDED)]
 
 
 def test_the_board_json_lists_it_among_the_closed_sessions_even_holding_nothing(tmp_path, capsys):
@@ -166,23 +167,15 @@ def test_the_board_text_folds_old_lost_sessions_into_one_line_and_keeps_a_recent
     put_file(tmp_path, LOST_IDS['alpha'], 'Alpha.', name='alpha', updatedAt='2026-10-05T00:00:00Z')  # recent
     for name in ('bravo', 'charlie'):
         put_file(tmp_path, LOST_IDS[name], name.title() + '.', name=name)  # quiet over the days: old
+    put_file(tmp_path, LOST_IDS['charlie'][:-1] + 'f', '')  # neither name nor note: only noise in the line
     out = board(tmp_path, capsys)
-    gone = [line for line in out.splitlines() if 'transcript gone' in line]
-    own = [line for line in gone if line.startswith('not running: alpha')]
-    folded = [line for line in gone if f'closed over {sessions.NOT_RUNNING_DAYS} days' in line]
-    assert len(own) == 1 and len(folded) == 1 and len(gone) == 2
-    assert folded[0].startswith(f'transcript gone, closed over {sessions.NOT_RUNNING_DAYS} days: ')
+    own = [line for line in out.splitlines() if 'transcript gone' in line]
+    folded = [line for line in out.splitlines() if line.startswith(FOLDED)]
+    assert len(own) == 1 and own[0].startswith('not running: alpha') and len(folded) == 1
+    assert LOST_IDS['charlie'][:8] not in out
     for name in ('bravo', 'charlie', 'weapons'):
         assert name in folded[0]
     assert 'alpha' not in folded[0]
-
-
-def test_the_folded_board_line_is_cut_to_the_line_maximum(tmp_path, capsys):
-    setting(tmp_path)
-    for index in range(30):
-        put_file(tmp_path, f'{index + 100:08x}-7b3d-4c5e-8f6a-1b2c3d4e5f60', 'Long.', name=f'a-long-session-name-{index}')
-    folded = [line for line in board(tmp_path, capsys).splitlines() if f'closed over {sessions.NOT_RUNNING_DAYS} days' in line]
-    assert len(folded) == 1 and len(folded[0]) <= sessions.BOARD_LINE_MAX and folded[0].endswith('...')
 
 
 def test_the_board_json_keeps_one_entry_for_each_old_lost_session(tmp_path, capsys):

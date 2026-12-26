@@ -99,6 +99,13 @@ def titled_later(root, name, pid=104):
 
 def test_check_clean_after_apply_exit_0(tmp_path, monkeypatch, capsys):
     merged(tmp_path, monkeypatch, capsys)
+    seen = []
+    for statement in ('SELECT 1', "UPDATE merges SET counts = json_remove(counts, '$.copy')"):
+        with sessions._writing(project(tmp_path)) as conn:  # the merge's row numbers are no party's counts
+            conn.execute(statement)
+        code = cli(tmp_path, 'export', '--json', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
+        seen.append((code, json.loads(capsys.readouterr().out)['merges'], check(tmp_path, capsys)))
+    assert seen[0] == seen[1] and seen[0][0] == 0 and len(seen[0][1][0]['counts']) == 3
     before = files_of(tmp_path)
     refuse_database(monkeypatch)  # --check never opens a write transaction
     code, lines = check(tmp_path, capsys)

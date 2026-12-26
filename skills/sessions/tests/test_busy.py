@@ -1,6 +1,7 @@
 """Tests for `busy` (j208): is the machine free for costly work? A heavy program running (the coordinator mod's
 `heavyPrograms` option), or CPU, memory or GPU loaded, says busy (exit 75)."""
 import os
+import subprocess
 import sys
 import json
 from types import SimpleNamespace
@@ -59,6 +60,32 @@ def test_no_heavy_programs_named_reads_no_process_list(tmp_path):
                              load=lambda: dict(LOW), machine=lambda: ([], None), processes_top=dict) == 0
 
 
+def test_a_process_list_that_comes_too_late_is_busy_never_free(tmp_path, capsys, monkeypatch):
+    settings(tmp_path, 'blender')
+
+    def late(*args, **given):
+        raise subprocess.TimeoutExpired('tasklist', 15)
+
+    monkeypatch.setattr(sessions_busy, 'snapshot', dict)  # the system call failed: the slow program is asked
+    monkeypatch.setattr(sessions_busy.subprocess, 'run', late)
+    for as_json in (False, True):
+        assert sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, as_json, load=lambda: dict(LOW),
+                                 machine=lambda: ([], None), headroom=lambda: (None, None)) == sessions.MACHINE_BUSY
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f'Busy: {sessions_busy.LATE_LIST} runs.')
+    assert json.loads(out[-1])['running'] == [sessions_busy.LATE_LIST]  # what the test runner holds on
+
+
+def test_json_starts_no_program_for_what_no_caller_reads(tmp_path, capsys, monkeypatch):
+    """j964: strays, handles and the GPU cost PowerShell and nvidia-smi at every test the runner starts."""
+    settings(tmp_path, 'blender')
+    monkeypatch.setattr(sessions_busy, '_gpu_load', lambda: pytest.fail('the GPU was asked'))
+    sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, True, processes=lambda: [], processes_top=dict,
+                      machine=lambda: pytest.fail('strays were looked for'), headroom=lambda: (None, None))
+    found = json.loads(capsys.readouterr().out)
+    assert found['gpu'] is None and not {'strays', 'handles'} & set(found)
+
+
 def test_unreadable_settings_or_load_unknown_still_answer(tmp_path, capsys):
     settings(tmp_path, text='{not json')
     assert busy(tmp_path, load={'cpu': None, 'memory': None, 'gpu': None}) == 0
@@ -73,7 +100,7 @@ def test_json_says_why(tmp_path, capsys):
                 headroom=(6.5, 12.0)) == 75
     assert json.loads(capsys.readouterr().out) == {
         'busy': True, 'running': ['blender'], 'cpu': 91.0, 'memory': 40.0, 'gpu': None,
-        'reasons': ['blender runs'], 'top': [], 'strays': [], 'handles': None,
+        'reasons': ['blender runs'], 'top': [],
         'avail_gib': 6.5, 'commit_avail_gib': 12.0, 'busy_at': sessions_busy.BUSY_AT,
         'disks': []}
 

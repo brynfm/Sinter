@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test, NOW, MIN, SESSIONS_PY, session, board, engine, turnDone, published, logged, typed, coordinatorUp,
-  peer } from './world.ts'
+  peer, typed as prompt } from './world.ts'
+import { SEAT_AGENT_DENY, SEAT_WORD_DENY } from '../hooks/seatmove.ts'
 
 // -- a question to the person reaches Needs you (j54, Robin 2026-10-15) ---------------------------------------------
 
@@ -94,7 +95,7 @@ test("the person's prompt runs spoke; a peer's, a plugin's or a meta prompt does
 const DIALOG = {
   tool: 'AskUserQuestion', questions: [{ question: 'Which map?', header: 'Map', options: [], multiSelect: false }],
 }
-const AGENT_DENY = "Only the coordinator's own conversation records the user's answer: tell your caller."
+const AGENT_DENY = "Only the coordinator's own conversation records the user's answer or decides for the user: tell your caller."
 const REMOTE_DENY = 'Remote mode: no question dialog. Put it on the board: sessions.py ask --why "<the question>".'
 const remoteChecks = (w: { runs: { argv: string[] }[] }) =>
   w.runs.filter(r => r.argv[0].startsWith('python') && r.argv[2] === 'remote').map(r => r.argv.slice(2))
@@ -290,4 +291,98 @@ test('a typed prompt whose spoke switched nothing notes nothing', async ($, on) 
   await w.clock.advance(2 * MIN)
   expect(spokeRuns(w)).toEqual([['spoke', '--typed']])
   expect(logged(w, 'remote ended')).toBe(false)
+})
+
+test("the coordinator's seat goes on the user's word alone, never by an agent, in a shell or the sessions tool", async ($, on) => {
+  const w = engine(on, { board: () => board([], false) })
+  const refusal = async (call: object) => {
+    const answer = await $.tool.call(call as never) as { deny?: string; isError?: boolean; result?: unknown }
+    return answer.deny ?? (answer.isError ? answer.result : null)
+  }
+  const shell = (command: string, over: object = {}) => refusal({ tool: 'Bash', command, ...over })
+  const byTool = (args: string[], over: object = {}) => refusal({ tool: 'mcp__coordinator__sessions', args, ...over })
+  const RELEASE = `python ${SESSIONS_PY} role release coordinator --to codex`
+  const both = async () => [await shell(RELEASE), await byTool(['role', 'release', '--to=codex', 'coordinator'])]
+  const REFUSED = [SEAT_WORD_DENY, SEAT_WORD_DENY]
+
+  expect(await both()).toEqual(REFUSED) // no prompt known
+  for (const kind of ['composer', 'sdk', 'bridge']) {
+    await $.prompt.submit(prompt(kind))
+    await $.turn.complete({ ...turnDone('answer'), agentId: 'a1' }) // an agent's end is not the turn's
+    expect([kind, ...await both()]).toEqual([kind, null, null])
+    await $.turn.complete(turnDone('answer'))
+    expect([kind, ...await both()]).toEqual([kind, ...REFUSED])
+    await $.prompt.submit(prompt(kind, true))
+    expect([kind, ...await both()]).toEqual([kind, ...REFUSED])
+    await $.turn.complete(turnDone('answer'))
+  }
+  for (const kind of ['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'projects-relay', 'channel',
+    'coordinator', 'observer', 'observer-activity', 'auto-continuation', 'unclassified', 'slack-ping', 'plugin']) {
+    await $.prompt.submit(prompt(kind)) // it begins the turn
+    expect([kind, ...await both()]).toEqual([kind, ...REFUSED])
+    await $.turn.complete(turnDone('answer'))
+  }
+  await $.prompt.submit({ text: '/model', wait: false, origin: { kind: 'composer' }, command: { name: 'model', args: '' } } as never)
+  expect(await both()).toEqual(REFUSED) // no turn began with it
+  await $.turn.start({ text: '/model', turnId: 't1' })
+  expect(await both()).toEqual([null, null])
+  await $.turn.complete(turnDone('answer'))
+
+  // Typed over a running turn, it counts for the turn it starts, once; one that did not enter counts for none.
+  const typedOver = (text: string) => ({ text, wait: false, origin: { kind: 'composer' }, turnId: 't1' }) as never
+  const nextTurn = async (text: string) => {
+    await $.turn.complete(turnDone('answer'))
+    await $.turn.start({ text, turnId: 't2' })
+    return both()
+  }
+  await $.prompt.submit(typedOver('Hand the seat to Codex.'))
+  await $.prompt.submit(typedOver('Go'))
+  expect(await nextTurn('Google says so')).toEqual(REFUSED)
+  expect(await nextTurn('Hand the seat to Codex.')).toEqual([null, null])
+  expect(await nextTurn('Hand the seat to Codex.')).toEqual(REFUSED)
+  expect(await nextTurn('Go\nand rest')).toEqual([null, null])
+  await $.prompt.submit(typedOver('Carry on.')) // the running turn takes it in
+  await w.clock.advance(61 * MIN)
+  expect(await nextTurn('Carry on.')).toEqual(REFUSED)
+  await $.turn.complete(turnDone('answer'))
+  w.world.promptDrop = 'blocked'
+  await $.prompt.submit(typedOver('Now, please.'))
+  expect(await both()).toEqual(REFUSED)
+  expect(await nextTurn('Now, please.')).toEqual(REFUSED)
+  w.world.promptDrop = undefined
+
+  // A peer's message after the user's word takes it back only once that word is old.
+  await $.prompt.submit(prompt('composer'))
+  await $.prompt.submit(prompt('peer'))
+  expect(await both()).toEqual([null, null])
+  await w.clock.advance(11 * MIN)
+  expect(await both()).toEqual(REFUSED)
+  await $.turn.complete(turnDone('answer'))
+
+  // Each form a shell takes; the neighbours of these words run.
+  const BACKSLASH = String.fromCharCode(92)
+  for (const command of [
+    'cd /x && python3 ~/.claude/skills/sessions/sessions.py role   release --to codex coordinator; echo ok',
+    `& "C:${BACKSLASH}A b${BACKSLASH}sessions.py" "role" 'release' "coordinator" --to claude`,
+    `python sessions.py role release --text "the tester's note; more" --dry-run coordinator`,
+    `python sessions.py role release ${BACKSLASH}\n  coordinator --to codex`,
+    'S=~/.claude/skills/sessions/sessions.py; python "$S" role release coordinator',
+    'bash -lc "python sessions.py role release coordinator --to codex"',
+    '(python sessions.py role release coordinator)',
+    'python sessions.py role claim coordinator && python sessions.py role release coordinator --to codex',
+  ]) expect([command, await shell(command, { tool: 'PowerShell' })]).toEqual([command, SEAT_WORD_DENY])
+  for (const command of [
+    'python sessions.py role claim coordinator', // the mod's own prompt asks for it, and no hook of the mod sees that one
+    'python sessions.py role release tester --to ships --text "coordinator said so"',
+    'python sessions.py role show coordinator; echo role release coordinator',
+    'git commit -m "say sessions.py role release coordinator"',
+  ]) expect([command, await shell(command)]).toEqual([command, null])
+  expect(await byTool(['role', 'claim', 'coordinator'])).toBe(null)
+
+  await $.prompt.submit(prompt('composer'))
+  for (const verb of ['release', 'claim']) {
+    for (const tool of ['Bash', 'PowerShell', 'Monitor'])
+      expect(await shell(`python sessions.py role ${verb} coordinator`, { tool, agentId: 'a1' })).toBe(SEAT_AGENT_DENY)
+    expect(await byTool(['role', verb, 'coordinator'], { agentId: 'a1' })).toBe(SEAT_AGENT_DENY)
+  }
 })

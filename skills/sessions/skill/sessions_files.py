@@ -18,14 +18,16 @@ from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_upgrade_log as upgrade_log
-from outside_hook_core import ROW_ID as OUTSIDE_ROW_ID
+from outside_hook_core import ROLE_PATTERN, ROW_ID as OUTSIDE_ROW_ID
 from sessions_base import (
-    AGREEMENT, COORDINATOR_FILE, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
-    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, _parse_stamp, QUEUE_DONE_MAX, _queue_items,
-    read_text_file, _real, Record, Refusal, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
-    _text)
+    AGREEMENT, CODEX_CHAT_ID, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home,
+    is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, _parse_stamp,
+    QUEUE_DONE_MAX, read_text_file, _real, Record, Refusal, _same_start, SESSION_ID, SHELF_PREFIX,
+    SID_SHAPE, _stamp, STUCK_ON_WORDS, _text)
 from sessions_ask_items import _ask, Ask, ask_data
 from sessions_foreign_store import foreign_reading
+from sessions_links import linked_folder
+from sessions_own_folder import refuse_linked
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
@@ -58,7 +60,7 @@ class Entry:
     job: str
     text: str
     received: str
-    id: int | None = None  # its job's id in the database (j<id>); None before import
+    id: int | None = None  # its job's id in the database (j<id>); None until it is saved
 
 
 @dataclasses.dataclass(frozen=True)
@@ -89,9 +91,11 @@ class Start:
     task: str
     at: str
     by: str  # 'grant': it spent clearance; 'wait': it unblocked a session waiting on this one; 'adopted': another
-    # session's start today, taken over by `adopt` (counts for the day, never against a grant: S19)
+    # session's start today, taken over by `adopt`; 'unpaced': a chat outside Claude held the seat, so nobody granted
+    # it (these three count for the day, never against a grant: S19)
     grant: str  # for 'grant', the stamp of the grant it spent; '' otherwise
     pi_job: int | None = None  # typed Pi start; None for title-only history and other harnesses
+    job: int | None = None  # a Claude chat's: its job's number, which a new title does not change; None: it named none
 
 
 @dataclasses.dataclass(frozen=True)
@@ -146,8 +150,8 @@ def _status(item: object) -> Status | None:
     stuck = _text(item.get('stuck'))[:LINE_MAX]
     on = _text(item.get('stuckOn'))  # missing (an older file) or unknown: the user's
     status = Status(doing=_text(item.get('doing'))[:LINE_MAX], next=lines, stuck=stuck, at=_text(item.get('at')),
-                    stuck_on=(on if on in STUCK_ON_WORDS or _whole_id(on) or _outside_row_id(on) else 'user')
-                    if stuck else '',
+                    stuck_on=(on if on in STUCK_ON_WORDS or _whole_id(on) or _outside_row_id(on) or _shelf_id(on)
+                              or CODEX_CHAT_ID.fullmatch(on) else 'user') if stuck else '',
                     stuck_job=_number(item.get('stuckJob')) if stuck else None)
     return status if status.doing or status.next or status.stuck else None
 
@@ -163,8 +167,20 @@ def _outside_row_id(text: str) -> bool:
     return OUTSIDE_ROW_ID.fullmatch(text) is not None
 
 
+def _shelf_id(text: str) -> bool:
+    """The shelf of a role nobody holds: a chat stuck on its last holder waits there for the next one."""
+    return text.startswith(SHELF_PREFIX) and ROLE_PATTERN.fullmatch(text.removeprefix(SHELF_PREFIX)) is not None
+
+
+def _start_jobs(rows: object) -> dict[tuple[str, str], int]:
+    """`startJobs`, [at, task, job] each: by the start, as one that names no job has none here. An older sessions.py drops the
+    list with its first write: those starts are known by their titles again."""
+    return {(row[0], row[1]): row[2] for row in (rows if isinstance(rows, list) else ()) if isinstance(row, list)
+            and len(row) == 3 and isinstance(row[0], str) and isinstance(row[1], str) and _number(row[2]) is not None}
+
+
 def _start(item: object) -> Start | None:
-    if not isinstance(item, dict) or item.get('by') not in ('grant', 'wait', 'adopted'):
+    if not isinstance(item, dict) or item.get('by') not in ('grant', 'wait', 'adopted', 'unpaced'):
         return None
     return Start(day=_text(item.get('day')), task=_text(item.get('task'))[:LINE_MAX], at=_text(item.get('at')),
                  by=item['by'], grant=_text(item.get('grant')) if item['by'] == 'grant' else '',
@@ -189,6 +205,7 @@ def _session_file(data: object, path: Path) -> SessionFile | None:
     status = _status(data.get('status'))
     raw = data.get('nextJobs') if isinstance(data.get('nextJobs'), list) else []
     ids = tuple(number for number in map(_number, raw) if number is not None)
+    jobs = _start_jobs(data.get('startJobs'))
     return SessionFile(
         session_id=session_id,
         note=_text(note) or None,
@@ -200,7 +217,8 @@ def _session_file(data: object, path: Path) -> SessionFile | None:
         backlog=tuple(entry for entry in map(_entry, backlog) if entry is not None),
         waiting=_wait(data.get('waiting')),
         status=status,
-        starts=tuple(start for start in map(_start, starts) if start is not None),
+        starts=tuple(dataclasses.replace(start, job=jobs.get((start.at, start.task))) for start in map(_start, starts)
+                     if start is not None),
         former_ids=tuple(item for item in former
                          if isinstance(item, str) and SESSION_ID.fullmatch(item))[-FORMER_IDS_MAX:],
         queue_done=tuple(number for number in map(_number, done) if number is not None)[-QUEUE_DONE_MAX:],
@@ -214,41 +232,46 @@ def _session_file(data: object, path: Path) -> SessionFile | None:
     )
 
 
-def _json_session_files(project: Path) -> dict[str, SessionFile]:
-    """The session files of a project with no database yet (read as before until its first write imports them).
-    A damaged file is skipped; its session writes it again."""
-    files: dict[str, SessionFile] = {}
-    folder = project / FILES_DIR
-    if not folder.is_dir():
-        return files
-    for path in folder.glob('*.json'):
-        if path.name.startswith('_'):
-            continue  # the coordinator's own files (_coordinator.json, _usage.json), never a session's
-        try:
-            file = _session_file(json.loads(path.read_text(encoding='utf-8')), path)
-        except (OSError, ValueError):
-            continue
-        if file is not None:
-            files[file.session_id] = file
-    return files
-
-
 def load_session_files(project: Path, foreign: bool = False) -> dict[str, SessionFile]:
-    """Every session's record in a project, by conversation id: its database's rows, else its JSON files.
+    """Every session's record in a project, by conversation id: its database's rows; none with no database yet.
     `foreign`: as _reading's."""
     with _reading(project, foreign) as conn:
         if conn is None:
-            return _json_session_files(project)
-        payloads = store.read_sessions(conn)
+            return {}
+        payloads, labels = store.read_sessions(conn), _unlisted_labels(conn)
     folder = project / FILES_DIR
     files = (_session_file(data, folder / f"{data['sessionId']}.json") for data in payloads)
-    return {file.session_id: file for file in files if file is not None}
+    return {file.session_id: _wait_named(file, labels) for file in files if file is not None}
+
+
+def unlisted_labels(project: Path) -> dict[str, str]:
+    """The shelves of the project's roles and its Codex chats, by conversation id, as people read them
+    (sessions_role_shelf)."""
+    with _reading(project) as conn:
+        return _unlisted_labels(conn) if conn is not None else {}
+
+
+def _unlisted_labels(conn: store.Connection) -> dict[str, str]:
+    with store.classified(conn.path):
+        found = conn.execute("SELECT 1 FROM sessions WHERE conversation_id GLOB ? OR conversation_id GLOB 'codex-*'",
+                             (SHELF_PREFIX + '*',)).fetchone()
+    if found is None:
+        return {}
+    from sessions_role_shelf import unlisted_labels as labels  # call time: above this part, needed by few projects
+    return labels(conn)
+
+
+def _wait_named(file: SessionFile, labels: Mapping[str, str]) -> SessionFile:
+    """A wait on a shelf under its label now, `_payload` writes the bare role back; one on a Codex chat likewise."""
+    if file.waiting is None or file.waiting.on_id not in labels:
+        return file
+    return dataclasses.replace(file, waiting=dataclasses.replace(file.waiting, on_name=labels[file.waiting.on_id]))
 
 
 @dataclasses.dataclass(frozen=True)
 class MergeLookup:
     """A project's merge records as the resolver reads them (j219 M7), by conversation id: `names` retired name key
-    (casefold) -> (target, name as recorded); `ids` every source conversation id -> target; `new_names` a merge's new
+    (casefold) -> (target, name as recorded); `ids` every source conversation id -> target; `new_names` a standing merge's new
     name key -> target."""
     names: dict[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
     ids: dict[str, str] = dataclasses.field(default_factory=dict)
@@ -279,7 +302,7 @@ def merge_lookup(project: Path, strict: bool = False) -> MergeLookup:
             continue
         names.update((name.casefold(), (target, name)) for name in record.names if _is_name(name))
         ids.update((sid, target) for source in record.sources for sid in source['ids'])
-        if _is_name(record.new_name):
+        if record.sources and _is_name(record.new_name):  # none: undone, its new name is the target's no more
             new_names[record.new_name.casefold()] = target
     return MergeLookup(names=names, ids=ids, new_names=new_names)
 
@@ -303,8 +326,11 @@ def write_atomic(target: Path, text: str) -> Path:
 
     On Windows os.replace onto a file another process is reading at that instant raises PermissionError
     (Python opens files without FILE_SHARE_DELETE; measured 2026-10-06), so the replace is retried briefly.
+    Below session-roles only into a folder of Sinter's own, else Refusal.
     """
+    refuse_linked(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
+    refuse_linked(target.parent)
     descriptor, temp = tempfile.mkstemp(prefix=target.name + '.', suffix='.tmp', dir=target.parent)
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8', newline='\n') as handle:
@@ -358,10 +384,7 @@ def last_ask_id(project: Path) -> int:
     """The highest ask id the project holds or held (d111): a new ask's id passes it. Race-free only inside
     sessions.main (its claim, spec J8): read on the command's write transaction, the one its ask is stored on."""
     with _reading(project) as conn:
-        if conn is not None:
-            return store.last_ask_id(conn)
-    return max([0, *(number for file in _json_session_files(project).values()
-                     for number in (file.ask_last, *(item.id for item in file.asks)))])
+        return store.last_ask_id(conn) if conn is not None else 0
 
 
 @dataclasses.dataclass
@@ -373,12 +396,23 @@ class _Writes:
     project: str | None = None
     folder: Path | None = None
     conn: store.Connection | None = None
-    imported: list[Path] = dataclasses.field(default_factory=list)
     after_commit: list[Path] = dataclasses.field(default_factory=list)
     later: list[Callable[[], None]] = dataclasses.field(default_factory=list)
 
 
 _WRITES: _Writes | None = None  # set by _in_scope for one command
+_saved = False
+_ran_in: Path | None = None
+
+
+def scope_ran_in() -> Path | None:
+    """scope_folder of the last command, which has ended."""
+    return _ran_in
+
+
+def scope_saved() -> bool:
+    """Whether the last command's write transaction was committed, whatever failed after it."""
+    return _saved
 
 
 def scope_folder() -> Path | None:
@@ -413,7 +447,7 @@ def _scope_connection(project: Path) -> store.Connection | None:
     if _WRITES is None or _WRITES.project != _key(project):
         return None
     if _WRITES.conn is None:
-        _WRITES.conn, _WRITES.imported = _open_write(project)
+        _WRITES.conn = _open_write(project)
     return _WRITES.conn
 
 
@@ -445,8 +479,13 @@ def _unlink_once_saved(path: Path) -> None:
     if _WRITES is not None and _WRITES.conn is not None:
         _WRITES.after_commit.append(path)
         return
+    _unlink_consumed(path)
+
+
+def _unlink_consumed(path: Path) -> None:
     with contextlib.suppress(OSError):
-        path.unlink()
+        if linked_folder(path.parent) is None:  # the look before the read is old by now
+            path.unlink()
 
 
 def _unlink_text_file_once_saved(path: Path) -> None:
@@ -460,11 +499,40 @@ def _unlink_text_file_once_saved(path: Path) -> None:
     _unlink_once_saved(path)
 
 
+class StoreGone(store.StoreError):
+    """No database, or one never filled, though a backup shows there was one. Its text is the whole answer."""
+
+
+GONE = ('The sessions database is gone: {path} is missing or empty. Its newest {kind} is {newest}. Nothing was made. '
+        'A chat tells the user, and stops: it copies nothing itself. The user, with every chat of this project idle: '
+        '{first}copy that backup to {path}. To begin anew instead, move the folder {folder} away.')
+LEFT_BESIDE = ('first move {names} out of {folder} (keep, do not delete: left there, they would be mixed into the '
+               'backup), then ')
+DAILY = 'daily backup'
+OTHER = 'backup is not a daily one but a copy made before an upgrade, a merge or a change of roles, which'
+BESIDE = ('-journal', '-wal', '-shm')  # SQLite's own files: a killed writer's are played into whatever lies there next
+
+
+def refuse_gone(path: Path) -> None:
+    """For a missing or unfilled database: an empty answer, or a new one, would hide that the jobs are lost."""
+    newest, kind = store.newest_backup(path.parent), DAILY
+    if newest is None:
+        # by time: a name sorts v9 after v10; an empty one is a copy cut off at its start
+        copies = [copy for copy in (path.parent / 'backup').glob('pre-*.db') if copy.stat().st_size]
+        newest, kind = max(copies, key=os.path.getmtime, default=None), OTHER
+    if newest is None:
+        return
+    left = [path.name + end for end in BESIDE if os.path.lexists(f'{path}{end}')]
+    first = LEFT_BESIDE.format(names=', '.join(left), folder=path.parent.as_posix()) if left else ''
+    raise StoreGone(path, GONE.format(path=path.as_posix(), newest=newest.as_posix(), kind=kind, first=first,
+                                      folder=newest.parent.as_posix()))
+
+
 @contextlib.contextmanager
 def _reading(project: Path, foreign: bool = False) -> Iterator[store.Connection | None]:
     """The project's database to read: the command's write transaction when it is on this project; else its own
     read transaction (one moment's rows), on a read-write connection so a journal left by a killed writer is
-    rolled back, not refused (plan P7); None (read its JSON files) when the project has no database yet, or one
+    rolled back, not refused (plan P7); None when the project has no database yet, or one
     never filled. A read never makes the database; an older one is upgraded first. `foreign`: not the caller's
     project (`all`, the board): read only, as it is (foreign_reading, j552)."""
     if foreign:
@@ -476,13 +544,15 @@ def _reading(project: Path, foreign: bool = False) -> Iterator[store.Connection 
         yield conn
         return
     path = project / DATABASE
-    if not path.is_file():
+    if store.HELD is None and not path.is_file():  # held: the open refuses, no JSON records read by path
+        refuse_gone(path)
         yield None
         return
     conn = store.connect(path)
     try:
         found = store.version(conn)
         if found == 0:
+            refuse_gone(path)
             yield None
             return
         if found < store.SCHEMA_VERSION:
@@ -505,7 +575,7 @@ def _writing(project: Path) -> Iterator[store.Connection]:
     if conn is not None:
         yield conn
         return
-    conn, imported = _open_write(project)
+    conn = _open_write(project)
     try:
         yield conn
         store.commit(conn)
@@ -515,7 +585,6 @@ def _writing(project: Path) -> Iterator[store.Connection]:
         raise
     finally:
         conn.close()
-    _move_imported(project, imported)
 
 
 WORKING_TREE = (Path(__file__).resolve().parents[3] / 'sinter.py').is_file()  # Sinter repo, not the installed skill
@@ -532,23 +601,25 @@ def _refuse_working_tree_schema(conn: store.Connection, project: Path) -> None:
                                       'database schema; use the installed sessions.py (install the change first)')
 
 
-def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
-    """A write transaction on the project's database (BEGIN IMMEDIATE): made and filled from the project's JSON
-    files the first time (version 0), brought up to this script's schema when older. Returns the JSON files to
-    move aside once it commits."""
-    conn = store.connect(project / DATABASE)
+def _open_write(project: Path) -> store.Connection:
+    """A write transaction on the project's database (BEGIN IMMEDIATE): made the first
+    time (version 0), brought up to this script's schema when older. Files lying beside it are never read into
+    it or moved."""
+    path = project / DATABASE
+    if store.HELD is None and not path.is_file():  # before the open, which makes the file
+        refuse_gone(path)
+    conn = store.connect(path)
     try:
         _refuse_working_tree_schema(conn, project)
         store.begin_write(conn)
         found = store.version(conn)  # read again inside: another process may have upgraded meanwhile
-        imported: list[Path] = []
         if found == 0:
+            refuse_gone(path)
             upgrade_log.refuse_changed_code(conn)  # j727 D3: code rolled back under this process: no make
             store.create(conn)
-            imported = _import_json(conn, project)
         elif found < store.SCHEMA_VERSION:  # its pre-upgrade copy (R43), j727 D3 check and D4 log: upgrade_log
             upgrade_log.upgrade(conn, found)
-        return conn, imported
+        return conn
     except BaseException:
         with contextlib.suppress(store.StoreError):
             store.rollback(conn)
@@ -556,97 +627,31 @@ def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
         raise
 
 
-def _json_records(project: Path) -> tuple[Path | None, dict | None, list[tuple[Path, SessionFile]], list[str]]:
-    """What a project's JSON files hold: the coordinator's file and data, each session's file and record (file-name
-    order), and the files that are no record (by name)."""
-    folder, skipped = project / FILES_DIR, []
-    path, data = folder / COORDINATOR_FILE, None
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            data = None
-        if not isinstance(data, dict):
-            skipped.append(path.name)
-            data = None
-    files = []
-    for found in sorted(folder.glob('*.json')) if folder.is_dir() else []:
-        if found.name.startswith('_'):
-            continue
-        try:
-            file = _session_file(json.loads(found.read_text(encoding='utf-8')), found)
-        except (OSError, ValueError):
-            file = None
-        if file is None:
-            skipped.append(found.name)
-        else:
-            files.append((found, file))
-    return (path if data is not None else None), data, files, skipped
-
-
-def _import_json(conn: store.Connection, project: Path) -> list[Path]:
-    """The project's JSON records into its new database, in the open transaction: the coordinator's (queued items
-    keep their ids), then job ids past every queue id ever given, then each session's in file-name order. A file
-    that is no record is skipped and named (stderr; setting import_skipped)."""
-    coordinator_path, data, files, skipped = _json_records(project)
-    stamp = _stamp(datetime.now(timezone.utc))
-    moved: list[Path] = []
-    if data is not None:
-        store.write_coordinator(conn, data, stamp)
-        moved.append(coordinator_path)
-    held = [item.id for _, items in _queue_items(data or {}).values() for item in items]
-    finished = [number for _, file in files for number in file.queue_done]
-    store.raise_job_sequence(conn, max([_number((data or {}).get('queueLast')) or 0, *held, *finished]))
-    for path, file in files:
-        store.write_session(conn, {**_payload(file, file.session_id), 'formerIds': list(file.former_ids)}, stamp)
-        if file.status is not None and file.status.next:  # R50: its next lines onto its list
-            key = store.key_of(conn, file.session_id)
-            for said in store.import_next(conn, key, file.status.next, file.status.at, stamp):
-                print(f'{file.name or file.session_id[:8]}: {said}', file=sys.stderr)
-        moved.append(path)
-    if skipped:
-        store.set_setting(conn, 'import_skipped', skipped)
-        print(f'Not imported (not a session record): {", ".join(skipped)}', file=sys.stderr)
-    return moved
-
-
-def _move_imported(project: Path, paths: list[Path]) -> None:
-    """The imported JSON files, moved to session-roles/imported-<date>/ once the import is committed: the fallback
-    copy, never read again (the database's version says so). One that cannot move stays, unread."""
-    if not paths:
-        return
-    target = project / FILES_DIR / f'{IMPORTED_PREFIX}{datetime.now().astimezone().date().isoformat()}'
-    target.mkdir(parents=True, exist_ok=True)
-    for path in paths:
-        with contextlib.suppress(OSError):
-            os.replace(path, target / path.name)
-
-
 def _finish(writes: _Writes, commit: bool) -> None:
     conn, writes.conn = writes.conn, None
     if conn is None:
         return
+    global _saved
     try:
         if commit:
             store.commit(conn)
+            _saved = True
         else:
             store.rollback(conn)
     finally:
         conn.close()
     if not commit:
         return
-    if writes.folder is not None:
-        _move_imported(writes.folder, writes.imported)
     for path in writes.after_commit:
-        with contextlib.suppress(OSError):
-            path.unlink()
+        _unlink_consumed(path)
 
 
 def _in_scope(run: Callable[[], int]) -> int:
     """One command as one write transaction on its own project's database (spec J8), its output held until the
     commit so nothing says done that was not saved. A Refusal keeps what was written before it (as files did) and
     its output; any other exception rolls back and drops the output (final review I2), as a failed commit does."""
-    global _WRITES
+    global _WRITES, _saved, _ran_in
+    _saved, _ran_in = False, None
     writes, buffer, show, saved = _Writes(), io.StringIO(), False, False
     _WRITES = writes
     try:
@@ -664,7 +669,7 @@ def _in_scope(run: Callable[[], int]) -> int:
         show = saved = True
         return code
     finally:
-        _WRITES = None
+        _WRITES, _ran_in = None, writes.folder
         if show:
             sys.stdout.write(buffer.getvalue())
         for call in writes.later if saved else ():
@@ -696,7 +701,9 @@ def _payload(file: SessionFile | None, session_id: str) -> dict:
         'backlog': [{'from': e.from_name, 'fromId': e.from_id, 'job': e.job, 'text': e.text, 'received': e.received,
                      **({'id': e.id} if e.id is not None else {})} for e in file.backlog],
         'waiting': None if file.waiting is None else {
-            'on': file.waiting.on_name, 'onId': file.waiting.on_id, 'job': file.waiting.job,
+            'on': file.waiting.on_id.removeprefix(SHELF_PREFIX) if _shelf_id(file.waiting.on_id)
+            else file.waiting.on_name,  # a shelf's label is made at each read
+            'onId': file.waiting.on_id, 'job': file.waiting.job,
             'then': file.waiting.then, 'since': file.waiting.since},
         'status': None if file.status is None else {
             'doing': file.status.doing, 'next': list(file.status.next), 'stuck': file.status.stuck,
@@ -706,6 +713,7 @@ def _payload(file: SessionFile | None, session_id: str) -> dict:
         'starts': [{'day': s.day, 'task': s.task, 'at': s.at, 'by': s.by,
                     **({'grant': s.grant} if s.by == 'grant' else {}),
                     **({'piJob': s.pi_job} if s.pi_job is not None else {})} for s in file.starts],
+        **({'startJobs': jobs} if (jobs := [[s.at, s.task, s.job] for s in file.starts if s.job is not None]) else {}),
         'formerIds': _former_ids(file, session_id),
         'queueDone': list(file.queue_done),
         'asks': [ask_data(item) for item in file.asks],
@@ -761,9 +769,13 @@ def project_limits(project: Path) -> dict[str, str]:
     latest such reset, as saved, by conversation id. The coordinator mod sends it Carry on then (j279); a session on
     another account resets at its own time."""
     with _reading(project) as conn:
-        rows = store.usage_readings(conn) if conn is not None else []
+        return limits_in(conn) if conn is not None else {}
+
+
+def limits_in(conn: store.Connection) -> dict[str, str]:
+    """project_limits, on a connection that is open."""
     limits = {}
-    for row in rows:
+    for row in store.usage_readings(conn):
         taken = _parse_moment(row['at'])
         resets = [(moment, text) for used, text in ((row['five_hour'], row['five_hour_resets']),
                                                     (row['seven_day'], row['seven_day_resets']))

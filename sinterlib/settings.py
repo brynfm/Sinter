@@ -14,6 +14,27 @@ SESSION_PATHS = {('permissions', 'additionalDirectories')}
 _SCRATCHPAD = re.compile(r'(^|/)claude(-\d+)?/[^/]+/[^/]+/scratchpad/?$')
 
 
+# Lists a person fills too: `<name>[<item>]` as the last key is one item of Sinter's there, the rest is never touched.
+ITEM_LISTS = {('sandbox', 'filesystem', 'allowWrite'), ('permissions', 'additionalDirectories')}
+
+
+def _listed_item(path: tuple) -> tuple[tuple, str] | None:
+    """(the list's own path, Sinter's item) of a `<name>[<item>]` path, else None."""
+    name, bracket, item = str(path[-1]).partition('[')
+    listed = (*path[:-1], name)
+    return (listed, item[:-1]) if bracket and item.endswith(']') and listed in ITEM_LISTS else None
+
+
+def is_shared_list(path: tuple) -> bool:
+    return tuple(path) in ITEM_LISTS
+
+
+def whole_list(path: tuple) -> str | None:
+    """The entry id of the list a `<name>[<item>]` path is one item of, else None."""
+    one = _listed_item(tuple(path))
+    return '.'.join(one[0]) if one else None
+
+
 def _scratchpad(item) -> bool:
     return isinstance(item, str) and bool(_SCRATCHPAD.search(item.replace('\\', '/')))
 
@@ -71,11 +92,14 @@ def read(settings: dict, entry: Entry):
         group = _group(settings, entry.path[1], entry.path[2], False)
         hooks = group.get('hooks', []) if group else []
         return next((hook for hook in hooks if hook.get('command') == entry.path[3]), MISSING)
+    one = _listed_item(entry.path)
     node = settings
-    for key in entry.path:
+    for key in one[0] if one else entry.path:
         if not isinstance(node, dict) or key not in node:
             return MISSING
         node = node[key]
+    if one:
+        return one[1] if isinstance(node, list) and one[1] in node else MISSING
     if entry.path in SESSION_PATHS and isinstance(node, list):
         return [item for item in node if not _scratchpad(item)]
     return node
@@ -95,6 +119,11 @@ def write(settings: dict, entry: Entry, value):
         if not isinstance(node.get(key), dict):
             node[key] = {}
         node = node[key]
+    if one := _listed_item(entry.path):
+        held = node.get(one[0][-1])
+        held = held if isinstance(held, list) else []
+        node[one[0][-1]] = held if one[1] in held else [*held, one[1]]
+        return
     if entry.path in SESSION_PATHS and isinstance(value, list) and isinstance(node.get(entry.path[-1]), list):
         value = value + [item for item in node[entry.path[-1]] if _scratchpad(item) and item not in value]
     node[entry.path[-1]] = value
@@ -119,7 +148,13 @@ def remove(settings: dict, entry: Entry):
         if not isinstance(node, dict):
             return
         chain.append(node)
-    chain[-1].pop(entry.path[-1], None)
+    one = _listed_item(entry.path)
+    if one is None:
+        chain[-1].pop(entry.path[-1], None)
+    elif isinstance(held := chain[-1].get(one[0][-1]), list):
+        chain[-1][one[0][-1]] = [item for item in held if item != one[1]]
+        if not chain[-1][one[0][-1]]:
+            del chain[-1][one[0][-1]]
     for depth in range(len(chain) - 1, 0, -1):  # prune objects left empty
         if not chain[depth]:
             del chain[depth - 1][entry.path[depth - 1]]

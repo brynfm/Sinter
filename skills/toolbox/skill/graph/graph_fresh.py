@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import git_start
 from graph_run import find_git
 
 GRAPH_DIR = 'graphify-out'
@@ -33,14 +34,15 @@ HASH = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 
 
 def git(cwd: Path, *args: str) -> str | None:
-    """Git's stdout, or None when git fails or is missing. --no-optional-locks: never contend for index.lock."""
+    """Git's stdout, or None when git fails or is missing. Its own folder or the
+    main tree: a chat reads the code it works on. find_git's folder goes first on PATH: git_start looks it up there."""
     try:
         program = find_git(os.environ.get('PATH', ''), os.getcwd())
         if program is None:
             return None
-        done = subprocess.run([program, '--no-optional-locks', '-C', str(cwd), *args], capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
+        path = os.pathsep.join([os.path.dirname(program), os.environ.get('PATH', '')])
+        done = git_start.git(cwd, *args, seconds=60, env={**os.environ, 'PATH': path}, own=True)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return done.stdout.decode('utf-8', errors='replace') if done.returncode == 0 else None
 
@@ -76,23 +78,41 @@ def recorded_roots(state: Path) -> list[str]:
 def is_link(path: Path) -> bool:
     """A symlink, or a Windows junction (Path.is_junction needs 3.12)."""
     try:
-        info = os.lstat(path)
+        return _links(os.lstat(path))
     except FileNotFoundError:
         return False
     except OSError:
         return True
+
+
+def _links(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or (
         os.name == 'nt' and info.st_reparse_tag in (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT))
 
 
 def graph_tracked(main: Path) -> bool:
     # icase: on a case-insensitive disk a tracked Graphify-Out/ is the same folder. Git failing counts as tracked.
-    return git(main, '--icase-pathspecs', 'ls-files', '-z', '--', GRAPH_DIR) != ''
+    return git(main, 'ls-files', '-z', '--', f':(icase){GRAPH_DIR}') != ''
 
 
 def graph_linked(main: Path) -> bool:
-    folder = graph_dir(main)
-    return any(is_link(path) for path in (folder, folder / GRAPH_FILE, folder / STAMP_FILE))
+    """The folder, or anything in it: Graphify writes more files there than Sinter names."""
+    folders = [graph_dir(main)]
+    if is_link(folders[0]):
+        return True
+    for folder in folders:  # grows as it goes
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if _links(entry.stat(follow_symlinks=False)):
+                        return True
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(Path(entry.path))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
 
 
 def set_up_here(main: Path, state: Path) -> bool:

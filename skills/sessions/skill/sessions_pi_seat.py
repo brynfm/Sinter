@@ -17,6 +17,7 @@ from typing import TypeGuard
 import outside_hook_core as core
 import sessions_outside_rows as outside_rows
 import sessions_role_store as roles
+import sessions_role_work as work
 import sessions_store as store
 import sessions_wake_file as wake_file
 from role_fence import ROLE_POWERS
@@ -41,6 +42,7 @@ class Seen:
     seat: roles.Binding | None
     named: roles.Member | None  # the holder's member row, else the reserved one's
     gone: bool  # the holder is another tool's and its process is gone (holder_gone) as judged on the join's read
+    carries_work: bool = False  # its jobs move with the seat: no Pi chat takes it yet
 
 
 def is_pi(member_id: str | None) -> TypeGuard[str]:
@@ -53,17 +55,18 @@ def read(conn: store.Connection, role: str, row: str, env: Mapping[str, str], ju
     """The seat as `conn` holds it. `judged` (the join's write): the read's gone verdict kept only for the same holder
     at the same revision, and then judged again (review N1: a holder may resume during make_tree); none: holder_gone
     asked now. `records`: Claude's records, read once for many roles (the pick list); None -> read here."""
-    seat = roles.binding(conn, role)
+    seat, carries = roles.binding(conn, role), work.carries_work(conn, role)
     who = (seat.holder or seat.reserved_for) if seat is not None else None
     named = roles.member(conn, role, who) if who else None
     if seat is None or seat.holder is None or seat.holder == row or is_pi(seat.holder):
-        return Seen(seat, named, False)
+        return Seen(seat, named, False, carries)
     if judged is not None:  # review N1: a gone verdict is judged again here, never carried across make_tree
         same = judged.seat is not None and (judged.seat.holder, judged.seat.revision) == (seat.holder, seat.revision)
         if not (judged.gone and same):
-            return Seen(seat, named, False)
+            return Seen(seat, named, False, carries)
     import sessions_role_seat as role_seat  # call time: it sits above this part; tests replace holder_gone
-    return Seen(seat, named, role_seat.holder_gone(conn, seat, records() if records else _records(env), state_of))
+    return Seen(seat, named, role_seat.holder_gone(conn, seat, records() if records else _records(env), state_of),
+                carries)
 
 
 def _records(env: Mapping[str, str]) -> list | None:
@@ -87,6 +90,8 @@ def refusal(role: str, row: str, seen: Seen | None, prefix: str) -> str | None:
         return POWER_ROLE.format(role=role)
     if seen is None or seen.seat is None:
         return None
+    if seen.carries_work:
+        return work.WORK_LATER.format(role=role, harness='Pi')
     seat = seen.seat
     if seat.holder == row or is_pi(seat.holder) or (seat.holder is not None and seen.gone):
         return None

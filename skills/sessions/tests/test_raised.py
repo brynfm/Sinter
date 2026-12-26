@@ -9,9 +9,10 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import sessions_caller_proof
 import sessions_directory
 import sessions_raised as raised
-from helpers import NOW, cli
+from helpers import NOW, SID_A, SID_D, cli, crew, me, project, write_record
 from sessions_base import Refusal
 from sessions_strays import Process
 
@@ -19,7 +20,7 @@ TERMINAL_ONLY = 'Run it in your own terminal; a session hands it over with sessi
 
 
 def installed(claude: Path, sinter: Path) -> Path:
-    (claude / 'sinter').mkdir(parents=True)
+    (claude / 'sinter').mkdir(parents=True, exist_ok=True)
     (claude / 'sinter' / 'installed.json').write_text(json.dumps({'sinter': str(sinter)}), encoding='utf-8')
     sinter.mkdir(exist_ok=True)
     return sinter
@@ -68,10 +69,12 @@ def test_a_machine_without_sinter_installed_is_told_where_to_write_it_up(tmp_pat
         raised.run_raise(tmp_path, NOW, 'Title', str(body_file(tmp_path)))
 
 
-def test_a_title_must_be_one_line_of_something(tmp_path):
+def test_a_title_must_be_one_line_of_something_and_the_detail_readable(tmp_path):
     installed(tmp_path / 'claude', tmp_path / 'Sinter')
     with pytest.raises(Refusal, match='title'):
         raised.run_raise(tmp_path / 'claude', NOW, '  \n ', str(body_file(tmp_path)))
+    with pytest.raises(Refusal, match='Could not read'):
+        raised.run_raise(tmp_path / 'claude', NOW, 'A title', str(tmp_path / 'none.md'))
 
 
 def test_only_sinters_own_board_shows_what_was_raised(tmp_path):
@@ -309,3 +312,88 @@ def test_gh_gets_the_scanned_text_never_gh_repo_and_the_user_hears_no_list(tmp_p
     assert command[command.index('--body-file') + 1] == '-' and given['input'] == text
     assert 'GH_REPO' not in given['env']
     assert 'No private-names list here' in capsys.readouterr().out
+
+
+# -- raised --done ----------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def reported(tmp_path):
+    """The Acme project is this machine's Sinter; guns runs there. A report waits."""
+    crew(tmp_path)
+    sinter = installed(tmp_path, project(tmp_path))
+    raised.run_raise(tmp_path, NOW, 'Same', str(body_file(tmp_path)))
+    return next((sinter / 'issues').glob('*.md'))
+
+
+def close(root, given, why='made j12', env=None):
+    return raised.close_report(root, env or me(root), NOW, given, why)
+
+
+def test_a_closed_report_moves_whole_with_its_reason_and_never_over_an_older_one(tmp_path, reported):
+    text, done = reported.read_text(encoding='utf-8'), reported.parent / 'done'
+    assert close(tmp_path, reported.name) == 0
+    day = NOW.astimezone().date().isoformat()
+    assert (done / reported.name).read_text(encoding='utf-8') == f'{text}\nClosed {day}: made j12\n'
+    assert raised.raised_data(tmp_path, project(tmp_path), []) == []
+    reported.write_text('# Again\n', encoding='utf-8')
+    assert close(tmp_path, str(reported), 'a repeat') == 0
+    assert 'made j12' in (done / reported.name).read_text(encoding='utf-8')
+    assert (done / f'{reported.stem}-2.md').read_text(encoding='utf-8').startswith('# Again\n')
+
+
+def test_a_report_gone_in_the_meantime_is_said_and_nothing_written(tmp_path, reported, monkeypatch):
+    monkeypatch.setattr(raised.os, 'replace', lambda source, target: (_ for _ in ()).throw(FileNotFoundError(source)))
+    with pytest.raises(Refusal, match='not there any more'):
+        close(tmp_path, reported.name)
+    assert list((reported.parent / 'done').iterdir()) == []
+
+
+def test_a_folder_or_a_reason_that_cannot_be_written_is_said_with_where_the_report_lies(tmp_path, reported, monkeypatch):
+    done = reported.parent / 'done'
+    done.write_text('a file in the way', encoding='utf-8')
+    with pytest.raises(Refusal, match='not moved'):
+        close(tmp_path, reported.name)
+    assert reported.is_file()
+    done.unlink()
+    real = Path.open
+
+    def full(path, mode='r', *args, **options):
+        if mode == 'a':
+            raise OSError(28, 'No space left on device')
+        return real(path, mode, *args, **options)
+
+    monkeypatch.setattr(Path, 'open', full)
+    with pytest.raises(Refusal) as refused:
+        close(tmp_path, reported.name)
+    assert str(done / reported.name) in str(refused.value) and (done / reported.name).is_file()
+
+
+@pytest.mark.parametrize('given, why, said', [
+    ('#24', 'x', 'gh issue close 24'), ('2026-01-01-none.md', 'x', 'not there any more'), ('.github-open.json', 'x', 'Only a report'),
+    ('../CLAUDE.md', 'x', 'Only a report'), ('other/2026-01-01-none.md', 'x', 'Only a report'), (None, ' ', '--why')])
+def test_only_a_report_with_a_reason_is_closed(tmp_path, reported, given, why, said):
+    with pytest.raises(Refusal, match=said):
+        close(tmp_path, given or reported.name, why)
+    assert reported.is_file()
+
+
+@pytest.mark.parametrize('name', ['issues', 'done', 'file'])
+def test_nothing_is_moved_through_a_link(tmp_path, reported, monkeypatch, name):
+    place = {'issues': reported.parent, 'done': reported.parent / 'done', 'file': reported}[name]
+    monkeypatch.setattr(raised, 'is_linked', lambda path: path == place)
+    with pytest.raises(Refusal, match='is a link'):
+        close(tmp_path, reported.name)
+    assert reported.is_file()
+
+
+def test_a_chat_of_another_project_an_unproven_one_and_another_tool_close_nothing(tmp_path, reported, monkeypatch):
+    write_record(tmp_path, 105, SID_D, cwd=str(project(tmp_path, 'Other')))
+    with pytest.raises(Refusal, match='in the Sinter project'):
+        close(tmp_path, reported.name, env=me(tmp_path, SID_D, 105))
+    monkeypatch.setattr(sessions_caller_proof, 'PROVE', lambda env, *_, **__: sessions_caller_proof.Proof(SID_A, True, None))
+    with pytest.raises(Refusal, match='needs a proven Claude Code session'):
+        close(tmp_path, reported.name)
+    monkeypatch.setattr(sessions_directory, '_terminal_only', lambda env: (_ for _ in ()).throw(Refusal('terminal')))
+    with pytest.raises(Refusal, match='terminal'):
+        close(tmp_path, reported.name, env={'CLAUDE_CONFIG_DIR': str(tmp_path)})
+    assert reported.is_file()

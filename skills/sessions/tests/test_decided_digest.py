@@ -9,9 +9,11 @@ import pytest
 
 import sessions
 import sessions_accounts
+import sessions_board
 import sessions_digest
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, alive, cli, crew, me, project
+import sessions_user_view
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project
 from sessions_base import State
 
 DIGESTS = ('.claude', 'session-roles', 'digest')
@@ -157,9 +159,9 @@ def test_digest_to_try_holds_try_asks_and_waits_holds_the_rest(jobs, capsys):
     text = digest(jobs, capsys, None)
     assert section(text, 'To try') == ['- the new recoil in the range (guns)']
     waits = section(text, 'Waits on you')
-    assert len(waits) == 2
-    assert 'Which recoil curve?' in waits[0]
-    assert 'python build.py --ship' in waits[1]
+    assert waits[0] == 'Needs you: 3 (2 questions, 1 at the PC).' and waits[3:] == ['- 1 to try, above']
+    assert 'Which recoil curve?' in waits[1]
+    assert 'python build.py --ship' in waits[2]
 
 
 def test_digest_empty_sections_say_none(jobs, capsys):
@@ -209,22 +211,16 @@ def test_two_digests_the_same_day_are_both_kept(jobs, capsys):
                                                               local_name(NOW + timedelta(minutes=30))]
 
 
-def test_since_last_starts_at_the_newest_digest_files_stamp(jobs, capsys):
+def test_since_last_with_no_mark_never_starts_at_another_chats_file(jobs, capsys):
+    """A decision the board counted, older than another chat's digest file, would be left out and marked shown."""
     folder = project(jobs).joinpath(*DIGESTS)
     folder.mkdir(parents=True)
-    (folder / local_name(NOW - timedelta(days=3))).write_text('old\n', encoding='utf-8')
-    (folder / local_name(NOW - timedelta(hours=2))).write_text('newest\n', encoding='utf-8')
-    decide(jobs, 'Before the last digest', 'a.md', at=NOW - timedelta(hours=3))
-    decide(jobs, 'After the last digest', 'b.md', at=NOW - timedelta(hours=1))
-    text = digest(jobs, capsys, 'last')
-    decided = section(text, 'Decided for you')
-    assert any('After the last digest' in line for line in decided)
-    assert not any('Before the last digest' in line for line in decided)
-    since = (NOW - timedelta(hours=2)).astimezone()
-    assert f'since {since:%Y-%m-%d %H:%M}' in text.splitlines()[0]
+    (folder / local_name(NOW - timedelta(hours=2))).write_text('another chat\n', encoding='utf-8')
+    decide(jobs, 'Before that file', 'a.md', at=NOW - timedelta(hours=3))
+    assert any('Before that file' in line for line in section(digest(jobs, capsys, 'last'), 'Decided for you'))
 
 
-def test_since_last_with_no_digest_yet_starts_seven_days_back(jobs, capsys):
+def test_since_last_with_no_mark_starts_seven_days_back(jobs, capsys):
     decide(jobs, 'Six days ago', 'a.md', at=NOW - timedelta(days=6))
     decide(jobs, 'Eight days ago', 'b.md', at=NOW - timedelta(days=8))
     decided = section(digest(jobs, capsys, 'last'), 'Decided for you')
@@ -250,7 +246,7 @@ def test_digest_runs_from_the_terminal(jobs, capsys):
     assert '## Done by session' in capsys.readouterr().out
 
 
-def test_digest_waits_on_you_leaves_out_a_closed_sessions_asks(jobs, capsys):  # T6-M1
+def test_digest_waits_on_you_keeps_a_closed_chats_asks(jobs, capsys):
     sessions.run_ask(jobs, me(jobs), NOW, None, 'Which recoil curve?', None, state_of=alive)
     sessions.run_ask(jobs, me(jobs, sid=SID_B, pid=101), NOW, None, 'Which hull?', None, state_of=alive)
 
@@ -258,7 +254,8 @@ def test_digest_waits_on_you_leaves_out_a_closed_sessions_asks(jobs, capsys):  #
         return State.RUNNING if pid != 100 else State.GONE
 
     waits = section(digest(jobs, capsys, None, state_of=guns_closed), 'Waits on you')
-    assert waits == ['- ships asks: Which hull?']
+    assert waits[0].startswith('Needs you: 2 (')
+    assert waits[1:] == ['- ships asks: Which hull?', '- guns asks: Which recoil curve?']
 
 
 def test_digest_refuses_a_project_not_set_up(jobs, capsys):  # T6-M5
@@ -301,6 +298,87 @@ def test_a_non_ascii_decision_round_trips_to_the_list_and_the_digest(jobs, capsy
     text = digest(jobs, capsys, None)
     assert any(what in line and where in line for line in section(text, 'Decided for you'))
     assert what in project(jobs).joinpath(*DIGESTS, local_name(NOW)).read_text(encoding='utf-8')
+
+
+# -- what no digest of the coordinator has shown ----------------------------------------------------
+
+@pytest.fixture
+def held(jobs):
+    """`jobs`, with terrain (SID_C, 102) the coordinator."""
+    coordinated(jobs)
+    coordinator_file(jobs, SID_C, 102, START + 102)
+    return jobs
+
+
+def holder_digest(root, capsys, since=None, now=NOW):
+    return digest(root, capsys, since, now=now, env=me(root, sid=SID_C, pid=102))
+
+
+def mark(root):
+    with sessions._reading(project(root)) as conn:
+        return store.get_setting(conn, 'digestShown')
+
+
+def board(root, capsys, **options):
+    capsys.readouterr()
+    assert sessions_board.run_board(root, me(root), NOW, state_of=alive, **options) == 0
+    return capsys.readouterr().out
+
+
+def test_another_chats_digest_hides_nothing_from_the_coordinators_next_one(held, capsys):
+    holder_digest(held, capsys, now=NOW - timedelta(hours=2))
+    decide(held, 'Picked Postgres', 'docs/x.md', at=NOW - timedelta(hours=1))
+    digest(held, capsys, None)  # guns: a newer digest file, and no mark
+    assert mark(held) == {'at': stamp(NOW - timedelta(hours=2))}
+    lines = section(holder_digest(held, capsys, now=NOW + timedelta(minutes=5)), 'Decided for you')
+    assert any('Picked Postgres' in line for line in lines)
+
+
+@pytest.mark.parametrize('days_back, moves', [(0, False), (5, True)])
+def test_a_since_later_than_the_mark_does_not_hide_the_gap(held, capsys, days_back, moves):
+    before = NOW - timedelta(days=2)
+    holder_digest(held, capsys, now=before)
+    holder_digest(held, capsys, since=f'{(NOW - timedelta(days=days_back)).astimezone():%Y-%m-%d}')
+    assert mark(held) == {'at': stamp(NOW if moves else before)}
+
+
+def test_digest_lists_taste_then_the_rest_and_counts_the_ok_lines(held, capsys):
+    for hours, text, taste in ((5, 'land-ok guns abc', False), (4, 'Kept the old API', False), (3, 'push-ok abc', False),
+                               (2, 'Warm palette', True), (1, 'land-ok ships def', False)):
+        decide(held, text, 'a.md', taste=taste, at=NOW - timedelta(hours=hours), sid=SID_C)
+    lines = section(digest(held, capsys, None), 'Decided for you')[1:]
+    assert ['Warm palette' in lines[0], 'Kept the old API' in lines[1], lines[2:]] == [
+        True, True, ['- 2 land-ok, 1 push-ok']]
+
+
+def test_the_board_counts_what_was_decided_until_the_coordinators_digest(held, capsys):
+    decide(held, 'Too old', 'a.md', at=NOW - timedelta(days=8))
+    decide(held, 'land-ok guns abc', 'a.md', at=NOW - timedelta(hours=3))
+    decide(held, 'Warm palette', 'a.md', taste=True, at=NOW - timedelta(hours=2))
+    decide(held, 'Kept the old API', 'a.md', at=NOW - timedelta(hours=1))
+    since = NOW - timedelta(days=7)
+    line = f'Decided for you since {since.astimezone():%Y-%m-%d %H:%M}: 2, taste 1: digest'
+    assert line in board(held, capsys).splitlines() and line in board(held, capsys, brief=True).splitlines()
+    assert json.loads(board(held, capsys, as_json=True))['decidedSince'] == {
+        'since': stamp(since), 'count': 2, 'taste': 1}
+    holder_digest(held, capsys, now=NOW - timedelta(minutes=1))
+    assert 'Decided for you' not in board(held, capsys)
+    assert 'decidedSince' not in json.loads(board(held, capsys, as_json=True))
+
+
+def test_the_board_of_an_outside_caller_has_no_decided_line(held, capsys, monkeypatch):
+    decide(held, 'Picked Postgres', 'docs/x.md', at=NOW - timedelta(hours=1))
+    monkeypatch.chdir(project(held))
+    env = {'CLAUDE_CONFIG_DIR': str(held)}  # no session id
+
+    def page(walk):
+        monkeypatch.setattr(sessions_user_view, 'process_walk', lambda: walk)
+        capsys.readouterr()
+        assert sessions_board.run_board(held, env, NOW, state_of=alive) == 0
+        return capsys.readouterr().out
+
+    assert 'Decided for you' in page([])  # the user's own terminal
+    assert 'Decided for you' not in page(None)  # nobody can say who asks
 
 
 # -- the store --------------------------------------------------------------------------------------

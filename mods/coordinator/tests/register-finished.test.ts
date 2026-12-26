@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test, MIN, session, board, engine, START, turnDone, FINISHED_JOB, finishing, FINISHED_NOTICE,
+import { test, MIN, PROJECT, session, board, engine, START, turnDone, FINISHED_JOB, finishing, FINISHED_NOTICE,
   commitTurn } from './world.ts'
 
 test('a (jN) commit then idle past closeIdleMinutes notices once', async ($, on) => {
@@ -79,4 +79,17 @@ test('a job the board does not name finished gets no notice, whatever its histor
   await commitTurn($, w, 'abc1234', 't1')
   await w.clock.advance(45 * MIN)
   expect(w.prompts).toEqual([])
+})
+
+test('j964: the short board sessions.py answers a chat beside the coordinator brings the notice too', async ($, on) => {
+  const short = {
+    project: PROJECT, projectName: 'Acme', caller: { id: 'co-id', isCoordinator: false }, projectMode: { mode: 'attended' },
+    gates: [], closeIdleMinutes: 30, sessions: [{ id: 'co-id', status: { doing: '' } }],
+    jobs: [{ id: 7, owner: { id: 'co-id' }, current: true, closedAt: null, finishedAt: null }],
+  }
+  const w = engine(on, { board: () => short })
+  await $.session.start(START)
+  await commitTurn($, w, 'abc1234', 't1')
+  await w.clock.advance(45 * MIN)
+  expect(w.prompts).toEqual([FINISHED_NOTICE])
 })

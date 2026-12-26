@@ -4,11 +4,13 @@ change to the gated config keys needs `--config-changed` from the user's own ter
 user list too (P4). Repos and remotes under tmp only; names invented; the lists folder a temp one."""
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
 import socket
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -115,6 +117,16 @@ def role_allowed(monkeypatch):
             return process.Ran(0, '', '')
         return real(args, **kwargs)
     monkeypatch.setattr(process, 'run_bounded', runner)
+
+
+@pytest.fixture(autouse=True)
+def no_process_list(monkeypatch):
+    """--config-changed's terminal gate reads an empty process list (no harness above), never the machine's; a test sets
+    its own rows. Here, not in conftest.py: a module conftest names picks every test of the folder when it changes."""
+    folder = str(helpers.ROOT / 'skills' / 'sessions' / 'skill')  # last, as the publish loader puts it: one module object
+    if folder not in sys.path:
+        sys.path.append(folder)
+    monkeypatch.setattr(importlib.import_module('sessions_directory'), '_process_rows', list)
 
 
 @pytest.fixture

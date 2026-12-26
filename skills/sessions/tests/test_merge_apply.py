@@ -15,12 +15,16 @@ import sessions_merge
 import sessions_merge_apply
 import sessions_merge_fold
 import sessions_merge_proof
+import sessions_msg_store as msg_store
+import sessions_role_standby as standby
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, jsonl, patch_all, project, title, wait_on,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, jsonl, link_folder, patch_all, project, title, wait_on,
                      with_spaces, write_record, write_transcript)
 from sessions import Space
 from sessions_agreement import project_spaces
 from test_merge_plan import AT, NOTE, SID_F, board, merged_before
+import sessions_role_store as roles
+import sessions_role_work as role_work
 
 FROM = ('--from', 'SFX', '--from', 'VFX', '--note', NOTE)
 AGAIN = ('--from', 'SFX', '--from', 'VFX')  # the re-run: names only
@@ -51,8 +55,14 @@ def apply(root, capsys, *words, sid=SID_A):
 
 
 def files_of(root):
-    """Every file under the test's root, byte for byte: the database, the rules, the backups."""
-    return {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
+    """Every file under the test's root, byte for byte: the rules, the backups, the database less its change counters."""
+    return {path: _uncounted(path.read_bytes()) if path.suffix == '.db' else path.read_bytes()
+            for path in root.rglob('*') if path.is_file()}
+
+
+def _uncounted(database):
+    """SQLite's header counts commits at bytes 24 and 92, and an undone write ends in an empty one (sqlite_journal)."""
+    return database[:24] + database[28:92] + database[96:]
 
 
 def sessions_folder(root):
@@ -147,7 +157,9 @@ def test_apply_end_to_end_counts_and_note(tmp_path, monkeypatch, capsys):
         records = store.merge_records(conn)
     assert query(tmp_path, 'SELECT note FROM sessions WHERE id = ?', target) == [(f'{NOTE} (was SFX, VFX)',)]
     assert claude.read_bytes() == b'Mixing goes to the effects session.\n'
-    assert len(records) == 1 and records[0].counts == before and records[0].target == target
+    assert len(records) == 1 and records[0].target == target
+    marks = records[0].counts.pop('copy')
+    assert records[0].counts == before and marks['jobs'] == [11, 11] and marks['job_history'][0] < marks['job_history'][1]
     assert records[0].snapshot == f'backup/pre-merge-{target}-{STAMP}.db'
     assert {'SFX', 'VFX'} <= set(records[0].names)
     shot = sessions_folder(tmp_path) / records[0].snapshot
@@ -401,6 +413,54 @@ def test_rerun_keeps_the_preimage_of_a_file_the_first_apply_wrote_unchanged(tmp_
         'path': 'CLAUDE.md', 'pre': sha(MIXING), 'post': sha(first.encode()), 'planned': sha(second.encode())}
 
 
+def test_no_file_is_saved_outside_the_backup_folder_by_a_records_name_or_a_link(tmp_path, monkeypatch, capsys):
+    """A project's files may have come from elsewhere: neither its merge record nor a link names where its files' text
+    is saved. The first merge, the re-run, its dry run and the undo each say why and write nothing; beside a link the
+    store does not even open."""
+    board(tmp_path, monkeypatch)
+    _, audio = two_files(tmp_path)
+    backup, outside = sessions_folder(tmp_path) / 'backup', tmp_path / 'outside'
+    (outside / '.claude' / 'rules').mkdir(parents=True)
+    for private in ('CLAUDE.md', '.claude/rules/audio.md', 'manifest.json'):
+        (outside / private).write_bytes(b'[]')
+
+    def refused(said):
+        before = files_of(tmp_path)
+        code, lines = run(tmp_path, capsys, *names)
+        assert code == 1 and lines[0] == 'readiness: refused' and said in lines[1], lines
+        assert lines[1].startswith('  snapshot failed, nothing written: ') and 'plan id: none until' in lines[-1]
+        code, lines = run(tmp_path, capsys, *names, '--apply', '--plan', again)
+        assert code == 1 and any(said in line for line in lines), lines
+        assert files_of(tmp_path) == before
+
+    def linked(place):
+        kept = place.with_name('kept') if place.exists() else None
+        if kept is not None:
+            place.rename(kept)
+        link_folder(place, outside)
+        before = files_of(tmp_path)
+        for words in (names, (*names, '--apply', '--plan', again), ('--undo', '1')):
+            code, lines = run(tmp_path, capsys, *words)
+            assert code == 1 and f'{place} is a link' in lines[0], lines
+        assert files_of(tmp_path) == before
+        os.rmdir(place) if os.name == 'nt' else place.unlink()
+        if kept is not None:
+            kept.rename(place)
+
+    names, again = FROM, dry(tmp_path, capsys, *FROM)
+    linked(backup)
+    first = first_apply_misses_audio(tmp_path, monkeypatch, capsys, audio)
+    images, names = backup / Path(first[0]).stem, AGAIN
+    again = dry(tmp_path, capsys, *names)
+    for place in (backup, images, images / '.claude'):
+        linked(place)
+    for name in (f'{outside.as_posix()}.db', '../../../../outside.db', 'backup/../../../../outside.db'):
+        with sessions._writing(project(tmp_path)) as conn:
+            conn.execute('UPDATE merges SET snapshot = ?', (name,))
+        refused('names a database copy that is no file of the backup folder')
+    assert audio.read_bytes() == OWNER
+
+
 def test_undo_after_a_rerun_keeps_another_sessions_edit(tmp_path, monkeypatch, capsys):
     """The first apply fails to write audio.md, another session edits it, the re-run writes it: undo step 3 puts back
     the edited text, never the text from before the edit (review I2)."""
@@ -617,7 +677,7 @@ def test_rerun_with_no_file_left_still_names_the_preimages(tmp_path, monkeypatch
     code, lines = apply(tmp_path, capsys, *AGAIN)
     assert code == 0 and 'no file left to write' in lines, lines
     backup = (sessions_folder(tmp_path) / 'backup').as_posix()
-    assert any(line.startswith(f'  3. copy each file in {backup}/pre-merge-{target}-{STAMP}/ back')
+    assert any(f'{backup}/pre-merge-{target}-{STAMP}/ (manifest.json' in line
                for line in lines), lines
 
 
@@ -634,8 +694,8 @@ def test_rerun_by_id_starts_finds_its_own_merge_record(tmp_path, monkeypatch, ca
     assert audio.read_bytes() == b'Owner: `effects`.\n'
     assert backups(tmp_path) == first
     assert manifest(tmp_path, target)['.claude/rules/audio.md']['post'] == sha(audio.read_bytes())
-    backup = (sessions_folder(tmp_path) / 'backup').as_posix()
-    assert any(line.startswith(f'  2. copy {backup}/pre-merge-{target}-{STAMP}.db over ') for line in lines), lines
+    number, = query(tmp_path, 'SELECT id FROM merges WHERE snapshot = ?', f'backup/pre-merge-{target}-{STAMP}.db')[0]
+    assert any(line.startswith(f'undo: sessions.py merge --undo {number} ') for line in lines), lines
 
 
 def test_agreement_held_by_another_write_is_not_written(tmp_path, monkeypatch, capsys):
@@ -672,9 +732,12 @@ def test_rerun_after_success_is_already_merged(tmp_path, monkeypatch, capsys):
     before = files_of(tmp_path)
     code, lines = run(tmp_path, capsys, *AGAIN)
     assert code == 0 and '  already merged into this session: SFX, VFX (files only)' in lines
+    marks = query(tmp_path, "SELECT json_extract(counts, '$.copy.jobs') FROM merges")
+    assert marks != [(None,)]
     code, lines = run(tmp_path, capsys, *AGAIN, '--apply', '--plan', lines[-2].split()[1])
     assert code == 0, lines
-    assert files_of(tmp_path) == before
+    assert files_of(tmp_path) == before and query(
+        tmp_path, "SELECT json_extract(counts, '$.copy.jobs') FROM merges") == marks
 
 
 def test_manifest_and_undo_text(tmp_path, monkeypatch, capsys):
@@ -690,12 +753,9 @@ def test_manifest_and_undo_text(tmp_path, monkeypatch, capsys):
         '.claude/rules/audio.md': {'path': '.claude/rules/audio.md', 'pre': sha(OWNER), 'post': sha(audio.read_bytes()),
                                    'planned': sha(audio.read_bytes())}}
     backup = (sessions_folder(tmp_path) / 'backup').as_posix()
-    undo = lines[lines.index('undo, by hand:') + 1:]
-    assert undo[0] == '  1. close every session of this project'
-    assert undo[1].startswith(f'  2. copy {backup}/pre-merge-{target}-{STAMP}.db over ')
-    assert 'database writes made after the merge are lost' in undo[1]
-    assert undo[2].startswith(f'  3. copy each file in {backup}/pre-merge-{target}-{STAMP}/ back')
-    assert 'manifest' in undo[2] and 'post' in undo[2]
+    at = next(at for at, line in enumerate(lines) if line.startswith('undo: '))
+    assert 'sessions.py merge --undo 1 ' in lines[at]
+    assert f'{backup}/pre-merge-{target}-{STAMP}/' in lines[at + 1] and 'manifest.json' in lines[at + 1]
     commit = lines[lines.index('commit the changed files (the merge commits none):') + 1]
     assert commit == f'  {project(tmp_path).as_posix()}: .claude/rules/audio.md, CLAUDE.md'  # no repository
 
@@ -929,3 +989,129 @@ def test_workspace_merge_across_spaces_and_repos(tmp_path, monkeypatch, capsys):
     commit = lines[lines.index('commit the changed files (the merge commits none):') + 1:]
     assert f'  {folder.as_posix()}: .claude/rules/sessions.md' in commit
     assert f'  {engine.as_posix()}: CLAUDE.md' in commit
+
+
+@pytest.mark.parametrize('both', [False, True])
+def test_a_merge_keeps_a_plain_chats_jobs_out_of_the_role_and_never_joins_two_roles(tmp_path, monkeypatch, capsys, both):
+    board(tmp_path, monkeypatch)
+    into, gone = row_of(tmp_path, SID_A), row_of(tmp_path, SID_B)
+    with sessions._writing(project(tmp_path)) as conn:
+        for role, row in (('sounds', gone), *((('visuals', into),) if both else ())):
+            roles.add_member(conn, roles.Member(role, str(row), row, 'claude', None, None, 'x', AT, 'session', None))
+            roles.move_seat(conn, role, None, holder=str(row), reserved_for=None, fence_hash=None, claim_tip=None,
+                            since=AT)
+        plain = {row: set(role_work.open_ids(conn, row)) for row in (into, row_of(tmp_path, SID_C))}
+        theirs = set(role_work.open_ids(conn, gone))
+    if both:
+        code, lines = run(tmp_path, capsys, *FROM)
+        assert code == 1 and any('visuals' in line and 'sounds' in line for line in lines)
+        return
+    assert apply(tmp_path, capsys, *FROM)[0] == 0
+    with sessions._reading(project(tmp_path)) as conn:
+        assert role_work.building_seats(conn, into) == ['sounds']
+        assert role_work.own_jobs(conn, into) == set.union(*plain.values())
+        assert set(role_work.open_ids(conn, into)) >= theirs
+
+
+def in_role(conn, role, *rows, holder=None):
+    """The chats `rows` join `role`; `holder`: one of them, or a Codex chat's member id; None: nobody holds it."""
+    for row in rows:
+        roles.add_member(conn, roles.Member(role, str(row), row, 'claude', None, None, 'x', AT, 'session', None))
+    if isinstance(holder, str):
+        roles.add_member(conn, roles.Member(role, holder, None, 'codex', None, None, 'Reviewer', AT, 'owner', None))
+    roles.move_seat(conn, role, None, holder=None if holder is None else str(holder), reserved_for=None,
+                    fence_hash=None, claim_tip=None, since=AT)
+
+
+@pytest.mark.parametrize('party', [SID_A, SID_B])
+def test_a_role_another_tools_chat_holds_stands_against_the_merge_of_any_member(tmp_path, monkeypatch, capsys, party):
+    board(tmp_path, monkeypatch)
+    row = row_of(tmp_path, party)
+    with sessions._writing(project(tmp_path)) as conn:
+        in_role(conn, 'sounds', row, holder='codex-0000aaaa')  # no shelf: no chat is on standby for it
+    before = files_of(tmp_path)
+    for words in ((), ('--apply', '--plan', '0' * 12)):
+        code, lines = run(tmp_path, capsys, *FROM, *words)
+        assert code == 1 and any('the Codex chat codex-0000aaaa' in line and 'role leave sounds' in line
+                                 for line in lines), lines
+    assert files_of(tmp_path) == before
+
+
+@pytest.mark.parametrize('holder', [SID_D, None, SID_C])
+def test_a_sources_standby_ends_with_a_line_unless_a_party_holds_the_role(tmp_path, monkeypatch, capsys, holder):
+    board(tmp_path, monkeypatch)
+    into, gone = row_of(tmp_path, SID_A), row_of(tmp_path, SID_B)
+    held_by = row_of(tmp_path, holder) if holder else None
+    with sessions._writing(project(tmp_path)) as conn:
+        in_role(conn, 'sounds', *{gone, held_by} - {None}, holder=held_by)
+        role_work.make_shelf(conn, 'sounds')
+        if holder == SID_C:  # a holder that waits for another role too
+            in_role(conn, 'visuals', held_by, row_of(tmp_path, SID_D), holder=row_of(tmp_path, SID_D))
+            role_work.make_shelf(conn, 'visuals')
+    before = files_of(tmp_path)
+    code, planned = run(tmp_path, capsys, *FROM)
+    assert code == 0 and files_of(tmp_path) == before
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    said = [[line.strip() for line in shown if 'on standby for sounds' in line] for shown in (planned, lines)]
+    logged = query(tmp_path, "SELECT member_id, detail FROM role_log WHERE action = 'leave'")
+    with sessions._reading(project(tmp_path)) as conn:
+        assert standby.refusal_for(conn, SID_A, 'effects') is None  # it takes new work
+        mine = roles.member(conn, 'sounds', str(into))
+        if holder == SID_C:
+            assert said == [[], []] and not logged and mine.left_at is None
+            assert role_work.building_seats(conn, into) == ['sounds']
+            assert [[line.strip() for line in shown if 'sounds:' in line or 'visuals:' in line]
+                    for shown in (planned, lines)] == [[
+                        'SFX is a member of sounds: effects takes that place',
+                        'VFX holds sounds: effects holds it from now on',
+                        'VFX is a member of visuals: effects takes that place, and once it holds no role itself, it '
+                        'gets no new work until it leaves visuals or holds it']] * 2
+            return
+        assert mine.left_at is not None
+    assert said[0] == said[1] and len(said[0]) == 1 and said[0][0].startswith('SFX: ')
+    assert ('terrain' if holder else 'nobody') in said[0][0]
+    assert [(member, json.loads(detail)['from']) for member, detail in logged] == [(str(into), str(gone))]
+
+
+@pytest.mark.parametrize('case', ['holds another role', 'target is a member', 'left', 'on standby'])
+def test_a_vacant_role_kept_for_a_source_is_said_to_be_kept_for_the_target(tmp_path, monkeypatch, capsys, case):
+    """A reservation that changes hands unsaid."""
+    board(tmp_path, monkeypatch)
+    into, gone = row_of(tmp_path, SID_A), row_of(tmp_path, SID_B)
+    with sessions._writing(project(tmp_path)) as conn:
+        in_role(conn, 'sounds', gone, *([into] if case == 'target is a member' else []), holder=gone)
+        if case != 'target is a member':  # without a shelf nobody is on standby
+            role_work.make_shelf(conn, 'sounds')
+        roles.move_seat(conn, 'sounds', 1, holder=None, reserved_for=str(gone), fence_hash=None, claim_tip=None, since=AT)
+        if case == 'holds another role':
+            in_role(conn, 'visuals', gone, holder=gone)
+        if case == 'left':
+            roles.set_left(conn, 'sounds', str(gone), AT)
+    shown = [run(tmp_path, capsys, *FROM), apply(tmp_path, capsys, *FROM)]
+    said = [[line.strip() for line in lines if 'kept for effects' in line] for code, lines in shown if code == 0]
+    steps = 'sessions.py role claim sounds'
+    if case in ('left', 'on standby'):
+        steps = f'sessions.py role join sounds, then {steps}'
+    assert said == [[
+        f'SFX: on standby for sounds, which is kept for it; that membership ends, and sounds is kept for effects. To '
+        f'take it, there: {steps}' if case == 'on standby' else
+        f'sounds is kept for SFX: it is kept for effects from now on. To take it, there: {steps}']] * 2, shown
+    assert query(tmp_path, "SELECT reserved_for FROM role_bindings WHERE role = 'sounds'") == [(str(into),)]
+
+
+def test_another_tools_chat_of_the_same_name_is_shown_beside_the_plan_never_in_its_id(tmp_path, monkeypatch, capsys):
+    board(tmp_path, monkeypatch)
+    code, lines = run(tmp_path, capsys, *FROM)
+    assert code == 0 and not any('another tool' in line for line in lines)
+    with sessions._writing(project(tmp_path)) as conn:
+        msg_store.insert_pending(conn, msg_store.ChatMember('codex-0a1b2c3d', 'codex', 'sfx', 'd' * 64, 'pending',
+                                                            'c' * 64, AT, AT, None, None, None, None))
+        store.party(conn, 'pi-0001', 'pi:VFX')
+        store.party(conn, 'pi-0002', 'pi:marsh')
+    code, again = run(tmp_path, capsys, *FROM)
+    at = again.index('same name in another tool:')
+    assert code == 0 and again[-2] == lines[-2]
+    assert 'SFX' in again[at + 1] and 'codex-0a1b2c3d' in again[at + 1]
+    assert 'VFX' in again[at + 2] and 'pi-0001' in again[at + 2]
+    assert not any('pi-0002' in line for line in again)

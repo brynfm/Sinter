@@ -20,9 +20,10 @@ from outside_hook_core import ROLE_PATTERN  # one source for a role's shape
 from role_fence import (GRANT_ID, GRANT_REF, PUSH_GRANT_MINUTES, PUSH_GRANTS_KEY, PUSH_ROLES_KEY, ROLE_PREFIX, Grant,
                         grant_live, utc_stamp)
 from sessions_base import _stamp, DATABASE, Refusal
-from sessions_files import _reading, _writing
+from sessions_files import _reading, _writing, refuse_gone
 from sessions_msg_send import _session_row  # send --to's own session lookup: name, id start or row
 from sessions_outside_rows import harness_of
+from sessions_relayed import is_user_press, TAKEN_NAME
 from sessions_store import Connection, sanitize
 
 PRUNE_AFTER = timedelta(days=1)  # a used or expired grant kept this long, then dropped on the next write
@@ -40,6 +41,7 @@ BAD_GRANT_ID = '--revoke takes a grant id like g3, not {id}'
 NO_GRANT = 'no grant {id} here (push-rights lists the live ones). Nothing written.'
 ROLE_NAMED = "{to} is a role: use role:{to} as the grant's TO (it follows the seat). Nothing written."
 NOT_CLAUDE = "{to} is not a Claude session of this project: use role:{role} as the grant's TO. Nothing written."
+ROLE_GRANTS_END = 'Push grants to this role that end with the move: {grants}'
 SHORT = 12  # a sha shown cut so
 NOT_TIP = 'a grant names main\'s tip: {sha} is not it ({tip}).'
 ON_ORIGIN = '{sha} is on origin already: nothing to grant.'
@@ -72,6 +74,7 @@ def run_push_rights(folder: Path, env: Mapping[str, str], now: datetime, role: l
     if role is None and grant is None and revoke is None:
         return _list(project, now)
     if not (project / DATABASE).is_file():
+        refuse_gone(project / DATABASE)
         raise Refusal(NO_STORE)
     if role is not None:
         name, state = role
@@ -90,6 +93,8 @@ def run_push_rights(folder: Path, env: Mapping[str, str], now: datetime, role: l
     recorder = _writer(project, env)  # before any write: a Refusal still commits the command's writes
     if grant is not None:
         _grant_checks(folder, env, sha, ok, unproven)
+    if is_user_press(recorder):
+        raise Refusal(TAKEN_NAME.format(name=sanitize(recorder)))
     project = sessions_role._scope_spelling(project)
     with _writing(project) as conn:  # one scope: read, change, write, log
         if role is not None:
@@ -205,6 +210,27 @@ def _mark(conn: Connection, grant_id: str, now: datetime) -> bool | None:
         dataclasses.asdict(dataclasses.replace(grant, used=utc_stamp(now)) if grant.id == grant_id else grant)
         for grant in grants])
     return True
+
+
+def role_grants_end(conn: Connection, role: str, now: datetime | None = None) -> list[str]:
+    """The line naming the live grants to `role`, none without any; `now` None: the clock."""
+    ids = [grant.id for grant in _role_grants(conn, role, now)]
+    return [ROLE_GRANTS_END.format(grants=', '.join(ids))] if ids else []
+
+
+def _role_grants(conn: Connection, role: str, now: datetime | None) -> list[Grant]:
+    return [grant for grant in role_fence.push_grants(conn)
+            if grant.to_kind == 'role' and grant.to == role and grant_live(grant, now)]
+
+
+def drop_role_grants(conn: Connection, role: str, stamp: str) -> list[str]:
+    """The role's work leaves its chat, in the open write: a grant given while that chat had it is not the next one's.
+    The line to print."""
+    now = datetime.strptime(stamp, '%Y-%m-%dT%H:%M:%S%z')
+    lines, live = role_grants_end(conn, role, now), _role_grants(conn, role, now)
+    for grant in live:
+        _mark(conn, grant.id, now)
+    return lines
 
 
 def _revoke(conn: Connection, grant_id: str, now: datetime) -> str | None:

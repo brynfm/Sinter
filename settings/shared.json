@@ -11,7 +11,12 @@
   },
   "permissions": {
     "allow": [
-      "Edit(~/.claude/sinter/handoffs/**)"
+      "Edit(~/.claude/sinter/handoffs/**)",
+      "Bash(python \"$HOME/.claude/skills/knowledge/knowledge.py\" decide *)",
+      "Bash(python3 \"$HOME/.claude/skills/knowledge/knowledge.py\" decide *)",
+      "PowerShell(python \"$HOME/.claude/skills/knowledge/knowledge.py\" decide *)",
+      "Bash(python ~/.claude/skills/knowledge/knowledge.py decide *)",
+      "Bash(python3 ~/.claude/skills/knowledge/knowledge.py decide *)"
     ]
   },
   "hooks": {

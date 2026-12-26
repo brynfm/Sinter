@@ -9,7 +9,8 @@ Stdlib only, never imports a sessions module: the Pi hook loads this file from P
 (harness/antigravity/ag_hook.py, j361: no copy of its own left) from the plugin's scripts/ (`python -I`); not a
 sessions.py part (`sessions._PARTS`), sessions modules import it like any module beside them.
 Copied rules, each kept equal by a test: state_dir, env_value and their constants (sessions_state;
-tests/test_sinter_data_dir.py); pi_state_dir (sessions_pi_state.state_dir), row_id (sessions_ag.row_id):
+tests/test_sinter_data_dir.py); has_record to config_root
+(sinterlib/roots.py; the same test); pi_state_dir (sessions_pi_state.state_dir), row_id (sessions_ag.row_id):
 tests/test_outside_hook_core.py."""
 
 from __future__ import annotations
@@ -21,11 +22,13 @@ import ntpath
 import os
 import re
 import sqlite3
+import stat
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.parse
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -88,6 +91,35 @@ SPEND_LEVEL_FILE = 'spend-level.json'  # in the pi state root: sessions_pi_spend
 WAKE_SUFFIX = '.wake'  # <pi state>/sessions/<row id>.wake, empty: the row's wake (spec D4; ruling T4c-a)
 SCRATCH_FOLDER = 'sinter-pi'  # under the OS temp folder: a bound Pi row's second write root (Pi spec D6)
 
+# -- protected names: the one check of the Pi and Antigravity write fences ---------------------------------------------
+HASHED_SHORT = re.compile(r'(..)[0-9a-f]{4}~[0-9]+(?:\.|$)')
+
+
+def opened_name(name: str) -> str:
+    """The name Windows opens for a path part: a `:stream` suffix, trailing dots and spaces cut (`CLAUDE.md::$DATA`)."""
+    return name.split(':', 1)[0].rstrip('. ')
+
+
+def protected_forms(entries: Iterable[str]) -> tuple[frozenset[str], frozenset[str]]:
+    """(casefolded names, the starts of their 8.3 aliases: `claude~`) of a protected list (`CLAUDE.md`, `.claude/`)."""
+    names = frozenset(entry.rstrip('/').casefold() for entry in entries)
+    return names, frozenset(name.lstrip('.').split('.')[0][:6] + '~' for name in names)
+
+
+def protected_component(name: str, names: frozenset[str], short_stems: Iterable[str]) -> bool:
+    """`name` is one of `names` (casefolded) by any alias, every platform (macOS folds case too): as opened_name, case
+    and NFKC folds, an 8.3 form `<stem><digits>[.<ext>]` (AGENTS~1.MD), or the one Windows gives once four such are
+    taken: two letters, four hex digits (AG1B2C~1.MD)."""
+    base = opened_name(name)
+    forms = {base.casefold(), base.lower(), base.upper().lower(),
+             unicodedata.normalize('NFKC', base).casefold().rstrip('. ')}
+    if forms & names:
+        return True
+    hashed = {match[1] for form in forms if (match := HASHED_SHORT.match(form))}
+    return any(stem[:2] in hashed or any(form.startswith(stem) and form[len(stem):].split('.', 1)[0].isdigit()
+                                         for form in forms) for stem in short_stems)
+
+
 # -- lock and write: the values spec D5 proposed for ag_hook, which imports them (j361) -------------------------------
 LOCK_WAIT_S = 0.2
 LOCK_STALE_S = 10.0  # > either hook's timeout: a killed hook's lock clears soon
@@ -140,6 +172,55 @@ def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -
         return current
     previous = parent / old
     return previous if previous.is_dir() else current
+
+
+def has_record(folder: Path) -> bool:
+    """Whether config folder `folder` holds an install record: `sinter`'s, or an old install's in `cide` until the state
+    move marked it left. Unreadable, or a link whose target is away -> OSError: never read as "no record", which would
+    move the root."""
+    def there(*parts: str) -> bool:
+        try:
+            os.stat(folder.joinpath(*parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    if there('sinter', 'installed.json') or (there('cide', 'installed.json') and not there('sinter', '.migrated')):
+        return True
+    if os.path.lexists(folder) and not os.path.exists(folder):
+        raise OSError(f'{folder} is a link whose target cannot be reached')
+    return False
+
+
+def account_folders(home: Path) -> list[Path]:
+    """Each account's `.claude-<name>` in the home folder with a record, by name. Lists it; unreadable -> OSError."""
+    names = sorted(name for name in os.listdir(home) if os.path.normcase(name).startswith('.claude-'))
+    return [home / name for name in names if has_record(home / name)]
+
+
+def own_root(home: Path) -> Path | None:
+    """Home's `.sinter` when Sinter is recorded there and in no Claude folder, else None."""
+    own = home / '.sinter'
+    return own if config_root({}, home) == own else None
+
+
+def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """The folder Sinter works from: CLAUDE_CONFIG_DIR; home's `.sinter` when only it has a record; else home's
+    `.claude`, also when an account's `.claude-<name>` has a record (it may be a hand copy: never picked here) or a
+    folder is unreadable. Copied into every script that runs alone (source: sinterlib/roots.py);
+    tests/test_sinter_data_dir.py keeps the copies equal."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value is None and os.name == 'nt' and env is not os.environ:  # a plain dict may hold the name in another case
+        value = next((found for name, found in env.items() if name.upper() == 'CLAUDE_CONFIG_DIR'), None)
+    if value:
+        return Path(value)
+    home = Path.home() if home is None else home
+    claude, own = home / '.claude', home / '.sinter'
+    try:  # the home folder is listed last: only a machine with an own record pays for it
+        alone = not has_record(claude) and has_record(own) and not account_folders(home)
+    except OSError:
+        return claude
+    return own if alone else claude
 
 
 def env_value(env: Mapping[str, str], suffix: str, prefix: str = ENV_PREFIX, old: str = OLD_ENV_PREFIX) -> str | None:
@@ -402,7 +483,7 @@ def kept_keys(keys: list[str], pending_keys: set[str]) -> list[str]:
 
 
 # -- the database read: once ag_hook's layer (ruling R1); ag_hook imports it since j361 ----------------------------
-SCHEMA_OLDEST, SCHEMA_EXPECTED = 21, 25  # 21 (no role tables) up to sessions_store.SCHEMA_VERSION; else none read
+SCHEMA_OLDEST, SCHEMA_EXPECTED = 21, 26  # 21 (no role tables) up to sessions_store.SCHEMA_VERSION; else none read
 DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the hook never waits on it)
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
 AG_HARNESS = 'antigravity:'  # sessions_outside.AG.name_prefix: a bound Antigravity row's name starts so
@@ -413,7 +494,7 @@ ROLE_PATTERN = re.compile(r'[a-z0-9-]{1,32}')  # sessions_pi_state.NAME (parity 
 PI_BRANCH = 'pi/{role}'  # sessions_outside.PI_BRANCH (parity tested)
 PI_VERSION_ENV = 'SINTER_PI_VERSION'  # sinter-session index.ts sets it at load: Pi's own version
 PI_TESTED_FROM = (1, 10, 0)  # Pi versions proven with the board lines, wake and the write fence: [FROM, BELOW)
-PI_TESTED_BELOW = (1, 11, 0)
+PI_TESTED_BELOW = (1, 12, 0)
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # sessions_base.SESSION_ID: the coordinator's holder
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
 # Keep in sync with sessions_store._VISIBLE_JOB, including calendar validation.
@@ -443,10 +524,27 @@ def read_only_uri(db: Path) -> str:
     return uri + '?mode=ro'
 
 
+def _refuse_linked(db: Path) -> None:
+    """sqlite_journal.linked_beside's rule, here because the core loads no other module: once the header says WAL a
+    read-only open too writes its index into `-shm`, through a link or a second name."""
+    for place in {os.path.abspath(db), os.path.realpath(db)}:
+        for name in (place + '-wal', place + '-shm'):
+            try:
+                found = os.lstat(name)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise sqlite3.OperationalError(f'{name} could not be looked at: {error}') from error
+            if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+                raise sqlite3.OperationalError(f'{name} is a link or has a second name')
+
+
 @contextlib.contextmanager
 def snapshot(db: Path, timeout_s: float = DB_TIMEOUT_S) -> Iterator[sqlite3.Connection]:
     """One read transaction on a read-only connection (`mode=ro`: never creates or writes the file); the schema checked
-    first (Unreadable). A hot journal or a writer past `timeout_s` fails the open (sqlite3.Error)."""
+    first (Unreadable). A hot journal, a writer past `timeout_s` or a WAL side name that is a link fails the open
+    (sqlite3.Error)."""
+    _refuse_linked(db)
     conn = sqlite3.connect(read_only_uri(db), uri=True, timeout=timeout_s, isolation_level=None)
     try:
         conn.execute('BEGIN')
@@ -530,7 +628,7 @@ def pi_start_ids(conn: sqlite3.Connection, owner: int, starts: list[tuple[str, i
 
 def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime) -> list[tuple[str, str]]:
     """Notify keys for the briefing, unread messages, open unstarted jobs and the first job the grant clears
-    (named order, else oldest). Skip the current job and today's starts by Pi job id or Antigravity title."""
+    (named order, else oldest; none under the user's halt). Skip the current job and today's starts by Pi job id or Antigravity title."""
     keys = [(f'briefing:{bound.name}', 'briefing')]
     keys += [(f'message:{found[0]}', 'new') for found in conn.execute(
         'SELECT id FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id', (bound.name,))]
@@ -553,7 +651,7 @@ def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime
                                              (bound.row, day_id or ''))}
         unstarted = [number for number, (line, current) in jobs.items() if not current and line not in started]
     keys += [(f'job:{number}', 'new') for number in unstarted]
-    if day_id is None or _text(day.get('closed')) or paused(day, now):
+    if day_id is None or _text(day.get('closed')) or paused(day, now) or is_halted(conn):  # go stops on each
         return keys
     grant = grant_of(data, row)
     if grant is None:
@@ -569,10 +667,29 @@ def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime
     return keys + [(f'grant:{granted}:j{first}', 'work')] if first is not None else keys
 
 
+def is_halted(conn: sqlite3.Connection) -> bool:
+    """The user's stop, pause or wrap-up stands, one nobody can read too (sessions_halt.standing_in)."""
+    found = conn.execute("SELECT value FROM settings WHERE key = 'user_halt'").fetchone()
+    try:
+        halt = json.loads(found[0]) if found is not None else None
+    except (TypeError, ValueError):
+        return True
+    return halt is not None and not (isinstance(halt, dict) and halt.get('state') is None)
+
+
+def standing_roles(conn: sqlite3.Connection) -> set[str]:
+    """The roles a Pi chat may join without the externals list. Left out: vacant, and every member a Pi chat that left.
+    Off that list, such a role was removed; its rows stay so that a seat's revision never repeats."""
+    return {found[0] for found in conn.execute(
+        'SELECT role FROM role_bindings WHERE holder IS NOT NULL OR reserved_for IS NOT NULL '
+        'UNION SELECT role FROM role_members WHERE left_at IS NULL OR substr(member_id, 1, ?) != ?',
+        (len(PI_PREFIX), PI_PREFIX))}
+
+
 def free_roles_in(conn: sqlite3.Connection, harness: str) -> list[str]:
     """Roles a join can take, sorted. Antigravity, and Pi below PI_SEATS_FROM: the `externals` names starting `harness`
-    that no sessions row holds. Pi from PI_SEATS_FROM (j614 S2b T8): the project's roles (role_bindings, role_members,
-    `pi:` externals: sessions_pi_session.known_roles) whose seat is absent or vacant and unreserved, no sessions row named
+    that no sessions row holds. Pi from PI_SEATS_FROM: the project's roles (standing_roles and the `pi:`
+    externals, as sessions_pi_session.known_roles) whose seat is absent or vacant and unreserved, no sessions row named
     so, POWER_ROLES left out. No process check (1 s budget): a seat whose holder is gone is the pick list's alone."""
     taken = {found[0] for found in conn.execute('SELECT name FROM sessions WHERE name IS NOT NULL')}
     named = (found[0] for found in conn.execute('SELECT name FROM externals ORDER BY name'))
@@ -580,21 +697,37 @@ def free_roles_in(conn: sqlite3.Connection, harness: str) -> list[str]:
     if harness != PI_HARNESS or not _seats_hold_pi(conn):
         return sorted({role for role in listed if harness + role not in taken and ROLE_PATTERN.fullmatch(role)})
     seats = {found[0]: found[1:] for found in conn.execute('SELECT role, holder, reserved_for FROM role_bindings')}
-    members = {found[0] for found in conn.execute('SELECT DISTINCT role FROM role_members')}
-    return sorted({role for role in listed | set(seats) | members
+    return sorted({role for role in listed | standing_roles(conn)
                    if isinstance(role, str) and ROLE_PATTERN.fullmatch(role) and role not in POWER_ROLES
                    and harness + role not in taken and seats.get(role, (None, None)) == (None, None)})
 
 
 def coordinator_data(conn: sqlite3.Connection) -> dict[str, Any]:
-    """The coordinator's record ({} when none, damaged, or no valid holder: sessions_coordination._coordinator_from)."""
+    """The project's record while somebody holds the coordinator's seat (sessions_seat.record_in); {} when nobody does,
+    or it is damaged."""
     found = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
     try:
         data = json.loads(found[0]) if found is not None else None
     except (TypeError, ValueError):
         return {}
     holder = data.get('holder') if isinstance(data, dict) else None
-    return data if isinstance(data, dict) and isinstance(holder, str) and SESSION_ID.fullmatch(holder) else {}
+    if not isinstance(data, dict):
+        return {}
+    return data if (isinstance(holder, str) and SESSION_ID.fullmatch(holder)) or _held_outside(conn) else {}
+
+
+def _held_outside(conn: sqlite3.Connection) -> bool:
+    """A chat outside Claude holds the coordinator's seat: its binding alone names it, never the record."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'role_bindings'").fetchone() is None:
+        return False  # a store from before the role tables
+    return conn.execute(
+        'SELECT 1 FROM role_bindings AS b JOIN role_members AS m ON m.role = b.role AND m.member_id = b.holder '
+        "WHERE b.role = 'coordinator' AND m.harness != 'claude'").fetchone() is not None
+
+
+def has_coordinator(conn: sqlite3.Connection) -> bool:
+    """Somebody holds the seat: one outside Claude may have taken it before any record was written."""
+    return coordinator_data(conn) != {} or _held_outside(conn)
 
 
 def grant_of(data: Mapping[str, Any], row: str) -> tuple[int, str, str] | None:

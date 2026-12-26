@@ -30,9 +30,9 @@ SKILL.md step 1's question, after Detect, default no. No -> nothing here. Yes:
 - Offered after Detect, before Apply: one line, skippable.
 - Knowledge core first, on that yes (`knowledge.py setup`); Apply's knowledge item then does the project part only.
 - Short form drafted from what exists (README, their docs and design documents, build files, top-level layout): one page, or a companion when a design document is found. `design-phase.md` beside this file holds the steps; the draft is played back, gaps asked.
-- An existing `docs/design/design.md` is theirs: the brought-document path; the companion goes to `docs/design/companion.md`, and CLAUDE.md's What it is and `## Names` point there.
+- An existing `docs/design/design.md` is theirs: the brought-document path; the companion goes to `docs/design/companion.md`, and the guide's What it is and `## Names` point there.
 - Names: code name = the name the code uses now; product name = what users see now. One word today is fine; they part at the first product rename.
-- The phase's CLAUDE.md, README and licence file changes join Apply's one shown diff, never written alone.
+- The phase's guide, README and licence file changes join Apply's one shown diff, never written alone.
 - Nothing renamed.
 - Folder of repos: no folder-level design document; per repo, on the user's word only.
 
@@ -49,7 +49,7 @@ Runs after step 6: the roles are known then.
 
 ## Apply
 One list shown. Tests, backup, security and sessions (step 6) always, not on yes: the standard set, other roles planned. The user may decline a piece; a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended; never the coordinator. Look: on yes.
-- CLAUDE.md: theirs kept; missing template sections appended (`## Names` among them); diff shown. One pointer line to the other agents' rule files when present.
+- Guide: the file `sessions.py instructions` names, theirs kept; missing sections of `templates/AGENTS.md` appended there (`## Names` among them); diff shown. No guide yet: AGENTS.md from the template. It says AGENTS.md is hidden: `sessions.py instructions --link` too. Never a new CLAUDE.md with text beside an AGENTS.md: Claude Code would then skip theirs. One pointer line to the other agents' rule files when present.
 - Knowledge: the project part (the core ran before the design phase, or runs now when the phase was skipped); existing docs indexed in place.
 - Licence: none found and the user says it is shared (no check of the remote's visibility): the Licence question once (the design document's Licence line when the phase ran; phase skipped and no licence found: Apply's list asks once whether it will be shared); files and the README section as `design-phase.md`'s End of phase writes them, shown in this diff; never written unasked. Work or client project: no licence question. History with other authors: say relicensing their code needs their consent; no `LICENSE` written.
 - Tests: step 8's gates where none exist, then adopt mode of the test map on the test command.
@@ -60,7 +60,7 @@ One list shown. Tests, backup, security and sessions (step 6) always, not on yes
 
 ## Never
 - Move, rename, reformat or delete code.
-- Touch other agents' rule files (`AGENTS.md`, `.cursor/rules`, `GEMINI.md`, `.github/copilot-instructions.md`) beyond reading them.
+- Touch other agents' rule files (`.cursor/rules`, `GEMINI.md`, `.github/copilot-instructions.md`) beyond reading them.
 - Delete a transcript.
 - Read a transcript's messages: title, date, size and folder only; a session with no title is picked by date, size, folder, or left closed.
 - Act in another session's window: give the user a prompt to paste.

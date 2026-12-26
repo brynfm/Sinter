@@ -119,7 +119,7 @@ becomes
 ## The gate
 
 `check_record.py` (step 9) checks what a regex can: the word budgets, the sections and their order, the Executive
-Summary first and at most three sentences, the verdict line, the em-dash rate (0.4 per 100 words), labelled
+Summary first and at most three sentences, the verdict line, em-dashes, labelled
 paragraphs over two sentences, a four-word phrase restated in three or more sections, more than one "X, not Y"; it
 warns on an argued counterfactual. Given the runbook, it checks that every step running a script says what the
 script does (runbook.md).

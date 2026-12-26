@@ -272,6 +272,14 @@ def test_the_sandbox_linux_list_is_remote_and_reads_the_claude_folder():
     assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}']
     # Security unit 7 F1: {claude} is a working folder, so the Read tool could open the login file.
     assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)',
+                                                          'Read(~/.claude-accounts/*/.credentials*)',
+                                                          'Read(~/.claude-accounts/*/history*)',
+                                                          'Read(~/.claude-accounts/*/.claude.json*)',
+                                                          'Read(~/.claude-accounts/*/backups/**)',
+                                                          'Read(~/.claude-*/.credentials*)',
+                                                          'Read(~/.claude-*/history*)',
+                                                          'Read(~/.claude-*/.claude.json*)',
+                                                          'Read(~/.claude-*/backups/**)',
                                                           'Read({pi_state_rule}/private/**)',
                                                           'Read(~/.pi/agent/sessions/**)',
                                                           'Read({handoff_rule}/**)',

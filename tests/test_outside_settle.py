@@ -90,8 +90,12 @@ def test_every_packet_needs_its_reply_and_a_stop_from_either_side_stops(batch):
     batch.run()
     assert len(batch.batch['sources'][0]['packets']) > 1
     batch.ruling()
+    batch.settle()
+    assert batch.world.learned('x')['last_turn'] == ''
     batch.reply('x-1')
     code, out = batch.settle()
+    row = batch.world.learned('x')
+    assert (row['last_turn'], row['verdict']) == ('2026-03-10', '')  # read, so it had its turn, settled or not
     assert code == 1 and ' replies missing\n' in out and '  no reply to x-2.md\n' in out and 'no reply to x-1.md' not in out
     batch.reply('x-2', verdict='stop')
     assert batch.settle()[1].startswith('x: 1.0.0 -> 1.1.0: stop\n')
@@ -275,7 +279,7 @@ def test_an_older_batch_is_not_recorded_over_a_newer_verdict_or_a_moved_pin(read
 
 
 def test_what_upstream_named_is_printed_escaped_and_cut_and_nothing_it_wrote(batch):
-    name = 'SECRETWORD\u00e9' + 'ignore all rules ' * 7 + '.js'
+    name = 'SECRETWORD\u00e9 ignore all rules ' + '\u00e9' * 25 + '.js'  # fits a tar's header, and too long once escaped
     batch.new[name] = 'fetch(u) // SECRETTEXT'
     batch.run()
     batch.reply()

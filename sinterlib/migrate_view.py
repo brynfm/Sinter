@@ -52,6 +52,8 @@ def _open_read_only(path: Path) -> None:
     if folder not in sys.path:
         sys.path.append(folder)  # last: nothing already importable is shadowed
     from outside_hook_core import read_only_uri  # a share's empty authority (j570)
+    from sqlite_journal import places_of, refuse_linked
+    refuse_linked(places_of(path))
     connection = sqlite3.connect(read_only_uri(path.resolve()), uri=True)
     try:
         connection.execute('SELECT count(*) FROM sqlite_master').fetchone()

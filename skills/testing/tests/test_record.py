@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import testing
+import testing_records
 
 NOW = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
 
@@ -416,16 +417,16 @@ def test_unwritable_record_runs_and_says_not_recorded(repo, simple_map, tmp_path
 
 def test_a_few_milliseconds_more_is_never_slower(repo, simple_map, monkeypatch):
     """new-project, 2026-10-30: 0.009 s against a median of 0.002 s raised SLOWER and kept CHECK DUE up: a ratio means
-    nothing on a target this small. Only a run a second past its median counts."""
+    nothing on a target this small. Only a run five seconds past its median counts."""
     repo.commit()
     monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))
-    small = [run_line('b', days, seconds=0.002) for days in (9, 8, 7, 6, 5, 4)] + [run_line('b', 3, seconds=0.9)]
+    small = [run_line('b', days, seconds=0.002) for days in (9, 8, 7, 6, 5, 4)] + [run_line('b', 3, seconds=4.9)]
     write_lines(testing.record_dir(repo.path, os.environ), [checked_line(10), *small])
     flags = json.loads(repo.cli('status', '--json').out)['flags']
     assert flags['slower'] == [] and flags['check_due'] is False, flags
     write_lines(testing.record_dir(repo.path, os.environ),
                 [checked_line(10), *[run_line('b', days, seconds=0.5) for days in (9, 8, 7, 6, 5, 4)],
-                 run_line('b', 3, seconds=1.6)])
+                 run_line('b', 3, seconds=5.6)])
     assert json.loads(repo.cli('status', '--json').out)['flags']['slower'] == ['b']
 
 
@@ -452,3 +453,12 @@ def test_record_line_not_fresh_by_default(repo, simple_map):
     runs = written_runs(repo)
     assert 'full' in {r['target'] for r in runs} and runs
     assert all(r['fresh'] is False for r in runs), runs
+
+
+def test_a_link_waiting_at_the_temporary_name_is_never_written_through(tmp_path):
+    """Fault: a sandboxed chat that writes the record folder has the runner write over a file of the user's."""
+    users, status = tmp_path / 'users.txt', tmp_path / 'status.json'
+    users.write_text('mine', encoding='utf-8')
+    os.link(users, tmp_path / f'status.json.{os.getpid()}.tmp')
+    assert testing_records._replace_file(status, b'new')
+    assert (users.read_text(encoding='utf-8'), status.read_bytes()) == ('mine', b'new')

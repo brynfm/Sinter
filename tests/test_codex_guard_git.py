@@ -403,7 +403,7 @@ def test_parity_texts_verbatim(tmp_path):
     assert g4.startswith('guard G4: `git checkout HEAD -- a` can overwrite or discard')
     for words in ('.claude/rules/sessions.md', 'this repository or a folder above it', 'touch', 'git diff -- <path>'):
         assert words in g4
-    assert 'git merge --ff-only <branch>' in judge_line('git merge x', False, posix(tmp_path))
+    assert 'git merge --ff-only --no-overwrite-ignore <branch>' in judge_line('git merge x', False, posix(tmp_path))
     assert 'wildcard' in judge_line("git commit -m x -- 'src/*'", False, posix(tmp_path))
     assert judge_line('git add -A', False, posix(tmp_path)).startswith(
         'guard G2: `git add -A` stages every change in the shared working tree')
@@ -416,9 +416,9 @@ SHARED_DENIED = [
     ('G2', 'git add -A'), ('G2', 'git add .'), ('G3', 'git commit --amend -m x'), ('G3', 'git commit -am x'),
     ('G3', 'git commit -m x'), ('G4', 'git stash'), ('G4', 'git reset --hard'), ('G4', 'git checkout -- f'),
     ('G4', 'git switch main'), ('G4', 'git rebase main'), ('G4', 'git pull'), ('G4', 'git clean -fdx'),
-    ('G4', 'git merge --abort'), ('G4', 'git.exe stash'), ('G4', 'git -c alias.s=stash s'),
+    ('G4', 'git merge --abort'), ('G4', 'git merge --ff-only x'), ('G4', 'git.exe stash'), ('G4', 'git -c alias.s=stash s'),
 ]
-SHARED_ALLOWED = ['git stash push -- a b', 'git stash list', 'git clean -n', 'git merge --ff-only x',
+SHARED_ALLOWED = ['git stash push -- a b', 'git stash list', 'git clean -n', 'git merge --ff-only --no-overwrite-ignore x',
                   'git restore --staged a', 'git commit -m x -- a.txt', 'git status']
 
 
@@ -430,6 +430,28 @@ def test_shared_tree_cases(repos):
     for text in SHARED_ALLOWED:
         for line, windows in ((text, False), (text, True), (stop_parsing(text), True)):
             assert judge_line(line, windows, repos.main) is None, (line, windows)
+
+
+@pytest.mark.parametrize('security', [True, False])  # False: Antigravity's rules
+def test_a_cd_to_a_folder_that_is_not_there_is_judged_where_the_shell_stays(repos, tmp_path, temp_elsewhere, security):
+    (repos.main / '.claude' / 'rules').mkdir(parents=True, exist_ok=True)
+    (repos.main / '.claude' / 'rules' / 'sessions.md').write_text('x')
+    gone = posix(temp_elsewhere / 'gone')
+    before = [['cd', gone]]
+
+    def said(*earlier, argv=('git', 'checkout', '-b', 'gone', 'start'), cwd=repos.main):
+        return guard_git.git_rule(list(argv), False, posix(cwd), earlier, posix(tmp_path / 'home'), security=security)
+    a_file = temp_elsewhere / 'a.txt'
+    a_file.write_text('x')
+    slips = [before, [*before, ['git', 'status', '--short'], ['head']], [['rm', '-rf', gone], *before], [['cat', f'{gone}/x'], *before], [['git', 'worktree', 'remove', gone], *before],
+             [['python', 'x.py', 'agone-2'], *before], [['cd', posix(a_file)]], [['tar', 'czf', 'b.tgz', 'src'], *before],
+             [['set', '-e'], *before]]
+    for earlier in slips:
+        assert said(*earlier).startswith('guard G4:') and 'is not there' in said(*earlier), earlier
+    assert said(*before, argv=['git', '-C', 'src', 'add', '-A']).startswith('guard G2:')
+    for maker in (['mkdir', gone], ['git', 'clone', 'https://example.invalid/gone.git'], ['tar', 'xzf', 'p.tgz']):
+        assert said(maker, *before) is None, maker
+    assert said(['cd', posix(temp_elsewhere)], *before) is None  # it stays where no repository is
 
 
 def test_no_tree_rules_on(tmp_path):
@@ -630,25 +652,6 @@ def make_link():
     yield link
     for at in made:
         os.rmdir(at) if sys.platform == 'win32' else os.unlink(at)
-
-
-def test_inside_project(repos, tmp_path, make_link):
-    home, cwd = str(repos.home), str(repos.a)
-    assert guard_git.inside_project(str(repos.a / 'a.txt'), cwd, home)
-    assert guard_git.inside_project('new/file.txt', cwd, home)
-    assert guard_git.inside_project(str(repos.main / 'a.txt'), cwd, home)
-    for outside in (repos.c / 'a.txt', repos.c, repos.plain / 'f.txt', repos.b / 'a.txt', repos.other / 'a.txt'):
-        assert not guard_git.inside_project(str(outside), cwd, home), outside
-    assert not guard_git.inside_project(str(repos.a / '..' / 'b' / 'a.txt'), cwd, home)
-    assert not guard_git.inside_project('$X/a.txt', cwd, home)
-    assert not guard_git.inside_project(str(repos.a / 'a.txt'), str(tmp_path), home)  # no tree at cwd
-    link = tmp_path / 'link'
-    make_link(link, repos.a)
-    assert not guard_git.inside_project(str(link / 'a.txt'), str(link), home)  # cwd through a link
-    assert not guard_git.inside_project(str(link / 'a.txt'), cwd, home)  # path through a link
-    inner = repos.a / 'inner-link'
-    make_link(inner, tmp_path)
-    assert not guard_git.inside_project(str(inner / 'x.txt'), cwd, home)
 
 
 def test_own_codex_worktree(repos, tmp_path, make_link):

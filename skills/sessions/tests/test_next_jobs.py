@@ -6,8 +6,8 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, START, add, alive, cli, coordinated, coordinator_file, crew,
-                     event_file, jobs_of, me, project, put_file, put_json_file, read_file, triaged)
+from helpers import (NOW, SID_A, SID_C, START, add, alive, cli, coordinated, coordinator_file, crew,
+                     event_file, jobs_of, me, project, put_file, read_file, triaged)
 
 STATUS = {'doing': 'attachments plan, task 5', 'next': ['task 6 [delivers]', 'task 7'], 'stuck': '',
           'at': '2026-10-08T21:30:00Z'}
@@ -32,14 +32,6 @@ def test_a_record_with_next_lines_reads_them_back_from_its_jobs(tmp_path):
     assert read_file(tmp_path)['nextJobs'] == [1, 2]
     file = sessions.load_session_files(project(tmp_path))[SID_A]
     assert file.next_jobs == (1, 2) and file.current_job is None
-
-
-def test_a_json_project_imports_its_next_lines_as_jobs(tmp_path, capsys):  # R50
-    crew(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.', status={**STATUS, 'next': ['task 6', 'nothing else']})
-    assert status(tmp_path, doing='x') == 0  # the first write imports
-    assert listed(tmp_path) == [(1, 'task 6')]
-    assert 'nothing else' in capsys.readouterr().err
 
 
 def _version_3(tmp_path, lines):

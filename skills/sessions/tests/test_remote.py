@@ -267,12 +267,21 @@ def test_hold_opens_in_a_project_not_set_up_without_reading_the_coordinator(crew
     assert looked == []
 
 
-def test_hold_opens_when_the_check_itself_fails(crewed, capsys):
-    """T6-m2: a check never blocks: an error inside the hold gate (here the process probe) opens the dialog."""
+def test_hold_opens_when_the_check_itself_fails(crewed, capsys, monkeypatch):
+    """T6-m2: a check never blocks: an error inside the hold gate (here the process probe) opens the dialog, by an
+    exit of its own (the mod notes it), never as "typed lately". One that passes at the second try changes nothing."""
     def broken(pid, start):
         raise OSError('process table unreadable')
-    assert hold(crewed, typed_at=typed(15), state_of=broken) == 1
-    assert capsys.readouterr().out == HOLD_OPEN
+    assert hold(crewed, typed_at=typed(15), state_of=broken) == 2
+    assert capsys.readouterr().out == sessions_remote.HOLD_FAILED.format(error='process table unreadable') + '\n'
+    real, tries = sessions_remote._hold_denial, []
+
+    def once_broken(*args):
+        tries.append(args)
+        return broken(0, 0) if len(tries) == 1 else real(*args)
+    monkeypatch.setattr(sessions_remote, '_hold_denial', once_broken)
+    assert hold(crewed, typed_at=typed(15)) == 0 and len(tries) == 2
+    assert capsys.readouterr().out == sessions_remote.DENY_SESSION + '\n'
 
 
 def test_hold_flags_go_with_check(crewed):
@@ -447,7 +456,7 @@ def buzzed(root, capsys, minutes=0):
 
 def test_phone_list_heads_with_day_working_and_count(crewed, capsys):
     assert listed(crewed, capsys) == ['Remote is off.', 'Day: none open.', 'Working: nobody.',
-                                      'Waiting on you: 0 (0 blocking; 0 at the PC).']
+                                      'Waiting on you: 0 (0 questions, 0 at the PC).']
     remote(crewed, 'on')
     open_day(crewed)
     put_file(crewed, SID_A, 'Guns.', starts=[start('sights')])
@@ -456,7 +465,7 @@ def test_phone_list_heads_with_day_working_and_count(crewed, capsys):
     write_record(crewed, 102, SID_C, status='busy')  # the coordinator reading its own list is not "working"
     assert listed(crewed, capsys) == [
         'Day: normal day, 3 working at once, unlimited tasks; 1 of no limit started.', 'Working: guns, ships.',
-        'Waiting on you: 0 (0 blocking; 0 at the PC).']
+        'Waiting on you: 0 (0 questions, 0 at the PC).']
     open_day(crewed, total=4)
     assert listed(crewed, capsys)[0] == 'Day: normal day, 3 working at once, at most 4 tasks; 1 of 4 started.'
     open_day(crewed, pausedUntil='2026-10-07T00:00:00Z', pauseReason='the user sleeps')
@@ -469,14 +478,14 @@ def test_phone_list_ranks_blocking_asks_first(crewed, capsys):
     say(crewed, SID_A, 100, 'Zoom level?', minutes=1)
     cli(crewed, 'job', 'new', 'Sights', **me(crewed, sid=SID_A, pid=100))
     say(crewed, SID_A, 100, SIGHT, minutes=2)  # asked in its current job: it blocks that job
-    assert listed(crewed, capsys)[2:] == ['Waiting on you: 3 (3 blocking; 0 at the PC).', f'guns a3: {SIGHT}',  # d111 ids
+    assert listed(crewed, capsys)[2:] == ['Waiting on you: 3 (3 questions, 0 at the PC).', f'guns a3: {SIGHT}',  # d111 ids
                                           'ships a1: Paint it red?', '  Red', '  Grey', 'guns a2: Zoom level?']
 
 
 def test_phone_list_shows_a_run_ask_with_its_command(crewed, capsys):
     remote(crewed, 'on')
     sessions.run_ask(crewed, me(crewed), NOW, 'git push origin main', 'Push the sights?', None, state_of=alive)
-    assert listed(crewed, capsys)[3:] == ['guns a1 (run): Push the sights?: git push origin main']
+    assert listed(crewed, capsys)[3:] == ['At the PC:', 'guns a1 (run): Push the sights?: git push origin main']
 
 
 def test_phone_list_puts_at_pc_asks_and_permission_prompts_last(crewed, capsys):
@@ -485,7 +494,7 @@ def test_phone_list_puts_at_pc_asks_and_permission_prompts_last(crewed, capsys):
     say(crewed, SID_B, 101, SIGHT, minutes=1)
     write_record(crewed, 100, SID_A, status='waiting', waitingFor='approve Bash')
     assert listed(crewed, capsys)[2:] == [
-        'Waiting on you: 3 (1 blocking; 2 at the PC).', f'ships a2: {SIGHT}', 'At the PC:', 'guns a1: Playtest the recoil?',
+        'Waiting on you: 3 (1 question, 2 at the PC).', f'ships a2: {SIGHT}', 'At the PC:', 'guns a1: Playtest the recoil?',
         'guns: waiting for approve Bash.']
 
 
@@ -494,7 +503,7 @@ def test_phone_list_skips_an_answered_ask(crewed, capsys):
     say(crewed, SID_A, 100, SIGHT)
     sessions.run_ask(crewed, me(crewed, sid=SID_C, pid=102), NOW, None, None, None, state_of=alive, for_session='guns',
                      answer='a1', text='B.')
-    assert listed(crewed, capsys)[2:] == ['Waiting on you: 0 (0 blocking; 0 at the PC).']
+    assert listed(crewed, capsys)[2:] == ['Waiting on you: 0 (0 questions, 0 at the PC).']
 
 
 def test_phone_list_lines_fit_and_name_no_path(crewed, capsys):
@@ -697,7 +706,7 @@ def test_remote_on_with_no_open_dialog_lists_none(crewed, capsys):
 def test_phone_list_and_buzz_mark_an_open_dialog(crewed, capsys):
     remote(crewed, 'on')
     dialog(crewed, SID_A, 100)
-    assert listed(crewed, capsys)[3:] == [f'guns a1 (dialog open: answer at the PC): {SIGHT}']
+    assert listed(crewed, capsys)[3:] == ['At the PC:', f'guns a1 (dialog open: answer at the PC): {SIGHT}']
     assert buzzed(crewed, capsys)[:2] == ['1 new for you:', f'guns (dialog open: answer at the PC): {SIGHT}']
 
 

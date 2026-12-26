@@ -13,15 +13,18 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sinterlib import config, join_lines, plan, process, proven
+from sinterlib import config, git_start, join_lines, main_tool, plan, process, proven
+from sinterlib.own_command import sinter_command
 
 INCOMING = 'refs/sinter/update/incoming'
 INCOMING_MAIN, INCOMING_GOOD = f'{INCOMING}/main', f'{INCOMING}/good'
 BRANCHES = ('main', 'good')
+SETTINGS = r'^(remote\.origin\.fetch|branch\.(main|good)\.remote)$'  # keys classify reads
 READ_TIMEOUT = 10.0
 MOVE_TIMEOUT = 600.0  # a move (switch, merge, branch, remote, update-ref) is never killed: past this, reported
 STILL_RUNNING = 'git is still running (pid {pid}); wait for it, then run git status'
-FETCH_CONFIG = ('-c', 'gc.auto=0', '-c', 'maintenance.auto=false')  # a fetch here starts no gc, no maintenance
+# A fetch here starts no gc, no maintenance and no hook: the daily check fetches with nobody asking.
+FETCH_CONFIG = ('-c', 'gc.auto=0', '-c', 'maintenance.auto=false', *process.GIT_OFF)
 NEWEST = 10  # incoming subjects listed
 SHOWN = 5  # own subjects or ignored files named in a refusal
 BACKUP_PREFIX = 'sinter-before-update-'
@@ -38,21 +41,26 @@ MID_WAY = (('MERGE_HEAD', 'a merge', 'git merge --abort'), ('rebase-merge', 'a r
 
 NOTHING = ' Nothing changed.'
 NOT_CLONE = 'Refused: {folder} is not a git clone of Sinter with a commit; update it the way you got it.'
-NOT_INSTALLED = 'Refused: Sinter is not installed here yet: python sinter.py install --machine <name>'
-OTHER_CLONE = ('Refused: Sinter here was installed from {recorded}, not this folder: update that one, or install from '
-               'this one first.')
+NOT_INSTALLED = f'Refused: {main_tool.NOWHERE}'
+OTHER_CLONE = ('Refused: Sinter{tool} here was installed from {recorded}, not this folder: update that one, or '
+               'install from this one first.')
 UP_TO_DATE = 'Sinter is up to date ({short}).'
 AHEAD = 'This clone is ahead of the proven line; nothing to update.'
-# The one spot for the Codex-on-update choice: a reinstall changes the launched guard bytes, so Codex asks trust again.
-# To reinstall Codex on update instead, drop this line and add the Codex install in update_move._apply.
-CODEX_NOT_UPDATED = ('Codex install not updated: a reinstall asks Codex trust again, so reinstall it when you are ready: '
-                     'python sinter.py install --harness codex (plan), then --apply, then $sinter-check on each surface.')
+INSTALL_FAILED = 'Sinter for {name} did not end cleanly; its lines above say why. Run it again: {command}'
+PI_WAITS = ("Pi install not updated: Claude Code's install did not finish, and Pi's session extension runs its "
+            f"sessions.py. Once it is settled: {sinter_command('install --harness pi --apply')}")
+PI_OTHER_CLONE = 'Pi install not updated: its record names another Sinter folder, {recorded}.'
+PI_UNREADABLE = 'Pi install not updated: {problem}'
+PI_ALONE = ("Pi install not updated: it runs from Sinter's install for Claude Code, which is not here any more. "
+            f"Take it out: {sinter_command('uninstall --harness pi')}")
 DIVERGED = 'Refused: this clone has {count} commit(s) of its own not on origin: {subjects}. Nothing changed.'
 OWN_ON_BRANCH = ('Refused: branch {branch} has {count} commit(s) of its own not on origin: {subjects}. Keep them on a '
                  'branch of their own: git branch my-work {branch}; then point {branch} at origin: git branch -f '
                  '{branch} {target} (git reset --hard {target} when it is checked out); then run this again.' + NOTHING)
 THEN = 'Then: sinter.py install --apply'
 ROLLBACK = '(it backs up what it replaces; sinter.py rollback --apply undoes it). After it: reload VS Code windows.'
+KEEPS = '(it backs up what it replaces).'
+CODEX_AFTER = 'After it, start a new Codex chat: open ones hold the old text.'
 RUN = 'Run: python sinter.py update --apply'
 CURRENT_INSTALL = 'Nothing to move; --apply would only install again:'
 CURRENT_TIDY = 'Nothing to move; --apply finishes what an earlier update left, then installs again:'
@@ -96,9 +104,12 @@ def git(clone: Path, *args: str, env, kind: str = 'read', stdin_text: str | None
     starts no gc; 'move' see _move. None when git is missing or ran past its time."""
     base = ['git', '-C', str(clone)]
     if kind == 'read':
-        return process.run_bounded([*base, *args], timeout=READ_TIMEOUT, env=env, stdin_text=stdin_text)
+        if args[0] == 'ls-tree':  # a clone without trees fetches the target's here; a question through run_git never does
+            return process.run_bounded([*base, *args], timeout=READ_TIMEOUT, env=env)
+        return process.run_git(clone, *args, timeout=READ_TIMEOUT, env=env, stdin_text=stdin_text)
     if kind == 'list':
-        return process.run_bounded([*base, *args], timeout=join_lines.FETCH_TIMEOUT, env=env)
+        return process.run_bounded([*base, *process.GIT_OFF, *args], timeout=join_lines.FETCH_TIMEOUT,
+                                   env={**env, **git_start.QUIET})
     if kind == 'move':
         return _move([*base, *args], env)
     if kind != 'fetch':
@@ -141,6 +152,18 @@ def output(clone: Path, env, *args: str) -> str | None:
     return ran.out if ran is not None and ran.code == 0 else None
 
 
+def answer(clone: Path, env, *args: str, none: tuple[int, ...] = (), after: str = NOTHING,
+           stdin_text: str | None = None) -> str | None:
+    """git's output; None only when it exits with a code in `none`, its word for "no such thing". Any other end is no
+    answer: refused, never taken for "not there". `after`: what the refusal says has changed so far."""
+    ran = git(clone, *args, env=env, stdin_text=stdin_text)
+    if ran is not None and ran.code == 0:
+        return ran.out
+    if ran is not None and ran.code in none:
+        return None
+    raise config.Refusal(f'Refused: git {args[0]} gave no answer here: {first_line(ran)}. Run this again.' + after)
+
+
 def first_line(ran: process.Ran | None) -> str:
     if ran is None:
         return 'git did not finish in time'
@@ -148,9 +171,28 @@ def first_line(ran: process.Ran | None) -> str:
     return lines[0] if lines else f'git exit {ran.code}'
 
 
-def commit_at(clone: Path, env, ref: str) -> str | None:
-    found = (output(clone, env, 'rev-parse', '--verify', '-q', f'{ref}^{{commit}}') or '').strip()
-    return found or None
+def commit_at(clone: Path, env, ref: str, after: str = NOTHING) -> str | None:
+    found = answer(clone, env, 'rev-parse', '--verify', '-q', f'{ref}^{{commit}}', none=(1,), after=after)
+    return (found or '').strip() or None
+
+
+def _commits_at(clone: Path, env, *refs: str) -> dict[str, str | None]:
+    """commit_at of each, in one question."""
+    asked = answer(clone, env, 'cat-file', '--batch-check', stdin_text=''.join(f'{ref}^{{commit}}\n' for ref in refs))
+    rows = [row.split() for row in asked.splitlines()]
+    if len(rows) != len(refs):
+        raise config.Refusal(f'Refused: git named {len(rows)} of {len(refs)} commits asked for.' + NOTHING)
+    return {ref: row[0] if row[1:2] == ['commit'] else None for ref, row in zip(refs, rows)}
+
+
+def _settings(clone: Path, env, pattern: str) -> dict[str, list[str]]:
+    """Every value of each key `pattern` finds, in git's order: the last one is what git takes. A value may hold a line
+    break, never a NUL."""
+    found: dict[str, list[str]] = {}
+    for row in filter(None, (answer(clone, env, 'config', '--get-regexp', '-z', pattern, none=(1,)) or '').split('\0')):
+        key, _, value = row.partition('\n')
+        found.setdefault(key, []).append(value)
+    return found
 
 
 def _same_path(one, other) -> bool:
@@ -158,30 +200,63 @@ def _same_path(one, other) -> bool:
 
 
 def harnesses(clone: Path, env, record_loader=plan.load_record) -> list[str]:
-    """Step 1: each swept harness whose install record names this clone (never codex: I1). No Claude record ->
-    NOT_INSTALLED; a record naming another folder -> refused, naming it."""
+    """Step 1: every tool Sinter is installed for here, the main tool first, but Codex after Claude Code: beside it,
+    Codex runs the scripts Claude Code's install brings. None -> NOT_INSTALLED; Claude Code's in an account folder
+    nothing names, or a record naming another folder -> refused, naming it."""
+    account = main_tool.account_folder(env)
+    if account is not None:
+        raise config.Refusal(f'Refused: {main_tool.set_folder_line(account)}')
     names = []
-    for harness in config.SWEPT_HARNESSES:
+    for harness in main_tool.recorded(env):
         record = record_loader(config.harness_dirs(env, harness)[1])
         if not record.sinter:
             if harness == config.CLAUDE:
                 raise config.Refusal(NOT_INSTALLED)
             continue
         if not _same_path(record.sinter, clone):
-            raise config.Refusal(OTHER_CLONE.format(recorded=record.sinter))
+            tool = '' if harness == config.CLAUDE else f' for {main_tool.NAMES[harness]}'
+            raise config.Refusal(OTHER_CLONE.format(tool=tool, recorded=record.sinter))
         names.append(harness)
-    return names
+    if not names:
+        raise config.Refusal(NOT_INSTALLED)
+    main = main_tool.bare(env)
+    if main == config.CODEX and config.CLAUDE in names:
+        main = config.CLAUDE
+    return sorted(names, key=lambda name: name != main)
 
 
-def codex_names_clone(clone: Path, env, record_loader=plan.load_record) -> bool:
-    """A Codex install record names this clone: update leaves it to its own install (CODEX_NOT_UPDATED)."""
-    record = record_loader(config.harness_dirs(env, config.CODEX)[1])
-    return bool(record.sinter) and _same_path(record.sinter, clone)
+def _pi_record(clone: Path, env, record_loader) -> tuple[bool, str | None]:
+    """(Pi's record names this clone, the line saying why it is not updated: another clone, unreadable; else None)."""
+    try:
+        record = record_loader(config.harness_dirs(env, config.PI)[1])
+        if not record.sinter:
+            return False, None
+        if not _same_path(record.sinter, clone):
+            return False, PI_OTHER_CLONE.format(recorded=record.sinter)
+    except (config.Refusal, AttributeError, TypeError) as problem:  # Pi's file never stops the other tools
+        return False, PI_UNREADABLE.format(problem=problem)
+    if config.CLAUDE not in main_tool.recorded(env):
+        return False, PI_ALONE
+    return True, None
+
+
+def pi_names_clone(clone: Path, env, record_loader=plan.load_record) -> bool:
+    """Update installs Pi too, after the other tools: its record names this clone and Claude Code's install is here."""
+    return _pi_record(clone, env, record_loader)[0]
+
+
+def pi_skipped_line(clone: Path, env, record_loader=plan.load_record) -> str | None:
+    """A Pi record here that update leaves: the line saying why; else None."""
+    return _pi_record(clone, env, record_loader)[1]
+
+
+def _is_set(clone: Path, env, key: str) -> bool:
+    return (answer(clone, env, 'config', '--bool', key, none=(1,)) or '').strip() == 'true'
 
 
 def _branch(clone: Path, env) -> str:
     """HEAD's branch; '' when detached."""
-    found = output(clone, env, 'symbolic-ref', '-q', 'HEAD')
+    found = answer(clone, env, 'symbolic-ref', '-q', 'HEAD', none=(1,))
     return found.strip().removeprefix('refs/heads/') if found else ''
 
 
@@ -211,7 +286,7 @@ def guards(clone: Path, env) -> str:
     if rows:
         raise config.Refusal(f'Refused: this clone has {len(rows) - untracked} changed file(s) and {untracked} '
                              'untracked file(s): commit or move them, then run this again.' + NOTHING)
-    if (output(clone, env, 'config', '--bool', 'core.sparseCheckout') or '').strip() == 'true':
+    if _is_set(clone, env, 'core.sparseCheckout'):
         raise config.Refusal(SPARSE)  # its skip-worktree rows are by design: the hidden-edits advice would not fit
     _refuse_hidden_edits(clone, env)
     _refuse_other_worktree(clone, env)
@@ -241,7 +316,7 @@ def _refuse_hidden_edits(clone: Path, env) -> None:
 
 
 def _refuse_other_worktree(clone: Path, env) -> None:
-    listing = output(clone, env, 'worktree', 'list', '--porcelain') or ''
+    listing = answer(clone, env, 'worktree', 'list', '--porcelain')
     for block in listing.replace('\r', '').split('\n\n'):
         fields = dict(line.split(' ', 1) for line in block.splitlines() if ' ' in line)
         path, branch = fields.get('worktree'), fields.get('branch', '').removeprefix('refs/heads/')
@@ -250,28 +325,36 @@ def _refuse_other_worktree(clone: Path, env) -> None:
                                  'Switch that worktree to another branch, then run this again.' + NOTHING)
 
 
-def seen_upstream(clone: Path, env) -> list[str]:
+def seen_upstream(clone: Path, env, settings: dict[str, list[str]]) -> list[str]:
     """Step 3, before any fetch: commits origin is known to have held (origin/main, origin/good and their reflogs,
-    the incoming refs, local main/good reflog entries taken from origin). Existing commits only, first seen first."""
-    found = []
-    for ref in (proven.ORIGIN_MAIN, proven.ORIGIN_GOOD):
-        found += HASH.findall(output(clone, env, 'rev-parse', '--verify', '-q', ref) or '')
-        ran = git(clone, 'log', '-g', '--format=%H', ref, '--', env=env)  # partial output still names real commits
-        found += HASH.findall(ran.out if ran is not None else '')
-    found += HASH.findall(output(clone, env, 'for-each-ref', '--format=%(objectname)', INCOMING) or '')
-    for branch in BRANCHES:
-        ran = git(clone, 'log', '-g', '--format=%H %gs', f'refs/heads/{branch}', '--', env=env)
-        remote = (output(clone, env, 'config', '--get', f'branch.{branch}.remote') or '').strip()
-        for line in (ran.out if ran is not None else '').splitlines():
-            commit, _, subject = line.partition(' ')
-            if HASH.fullmatch(commit) and _from_origin(subject, remote):
-                found.append(commit)
+    the incoming refs, local main/good reflog entries taken from origin). Existing commits only."""
+    known = (proven.ORIGIN_MAIN, proven.ORIGIN_GOOD, *(f'refs/heads/{branch}' for branch in BRANCHES))
+    listed = answer(clone, env, 'for-each-ref', '--format=%(refname) %(objectname)', *known, INCOMING)
+    tips = dict(row.split(' ', 1) for row in listed.splitlines())
+    found = [tip for ref, tip in tips.items()
+             if (ref in known[:2] or ref.startswith(f'{INCOMING}/')) and HASH.fullmatch(tip)]
+    for ref, commit, subject in _reflogs(clone, env, [ref for ref in known if ref in tips]):
+        remote = settings.get(f'branch.{ref.removeprefix("refs/heads/")}.remote', [''])[-1].strip()
+        if HASH.fullmatch(commit) and (not ref.startswith('refs/heads/') or _from_origin(subject, remote)):
+            found.append(commit)
     unique = list(dict.fromkeys(found))
     if not unique:
         return []
-    checked = git(clone, 'cat-file', '--batch-check', env=env, stdin_text='\n'.join(unique) + '\n')
-    rows = checked.out.splitlines() if checked is not None and checked.code == 0 else []
+    rows = answer(clone, env, 'cat-file', '--batch-check', stdin_text='\n'.join(unique) + '\n').splitlines()
     return [row.split()[0] for row in rows if row.split()[1:2] == ['commit']]
+
+
+def _reflogs(clone: Path, env, refs: list[str]) -> list[tuple[str, str, str]]:
+    """(ref, commit, subject) of every reflog entry of `refs`, all of which exist."""
+    if not refs:
+        return []
+    ran = git(clone, 'log', '-g', '--format=%gD%x00%H%x00%gs', *refs, '--', env=env)
+    if len(refs) > 1 and (ran is None or ran.code != 0):  # one ref git cannot read ends the answer for all
+        return [entry for ref in refs for entry in _reflogs(clone, env, [ref])]
+    if ran is None:  # without its entries origin's commits would be listed as the person's
+        raise config.Refusal(f'Refused: git log gave no answer here: {first_line(ran)}. Run this again.' + NOTHING)
+    rows = [row.split('\0') for row in ran.out.split('\n')]  # what came still names commits
+    return [(row[0].rpartition('@{')[0], row[1], row[2]) for row in rows if len(row) == 3]
 
 
 def _from_origin(subject: str, configured_remote: str) -> bool:
@@ -306,12 +389,14 @@ def _unreachable(ran) -> config.Refusal:
                           'hand if it needs you to sign in.' + NOTHING)
 
 
-def _merge_base(clone: Path, env, *args: str) -> bool:
-    """git merge-base: exit 0 -> True, 1 -> False; anything else refuses."""
-    ran = git(clone, 'merge-base', *args, env=env)
+def _merge_base(clone: Path, env, one: str, other: str) -> str | None:
+    """The commit where the lines of two commits part: `one` itself when `other` holds it. None: nothing in common."""
+    if one == other:
+        return one
+    ran = git(clone, 'merge-base', one, other, env=env)
     if ran is None or ran.code not in (0, 1):
         raise config.Refusal(f'Refused: git could not compare the two lines: {first_line(ran)}.' + NOTHING)
-    return ran.code == 0
+    return ran.out.strip() if ran.code == 0 else None
 
 
 def _own(clone: Path, env, ref: str, target: str, seen: list[str]) -> list[str]:
@@ -323,72 +408,66 @@ def _own(clone: Path, env, ref: str, target: str, seen: list[str]) -> list[str]:
     return ran.out.splitlines()
 
 
-def fetches(clone: Path, env, branch: str) -> bool:
+def _fetches(settings: dict[str, list[str]], branch: str) -> bool:
     """A remote.origin.fetch refspec's source matches refs/heads/<branch>."""
-    specs = (output(clone, env, 'config', '--get-all', 'remote.origin.fetch') or '').split()
+    specs = ' '.join(settings.get('remote.origin.fetch', [])).split()
     sources = [spec.lstrip('+').split(':', 1)[0] for spec in specs]
     return any(fnmatch.fnmatchcase(f'refs/heads/{branch}', source) for source in sources)
 
 
-def _single_branch(clone: Path, env) -> bool:
-    """No remote.origin.fetch refspec whose source matches refs/heads/main."""
-    return not fetches(clone, env, 'main')
-
-
-def _subjects(clone: Path, env, revision: str) -> list[str]:
-    return (output(clone, env, 'log', f'-n{NEWEST}', '--format=%s', revision, '--') or '').splitlines()
+def _subjects(clone: Path, env, *revisions: str) -> list[str]:
+    told = answer(clone, env, 'log', '--format=%s', *revisions, '--')
+    return told.replace('\r', ' ').split('\n')[:-1]  # a \r would print over the start of its own line
 
 
 def classify(clone: Path, env) -> Situation:
     """Steps 3-8 without refusing what they find: target, class, own commits, ignored files the target tracks."""
-    seen = seen_upstream(clone, env)
+    settings = _settings(clone, env, SETTINGS)
+    seen = seen_upstream(clone, env, settings)
     fetch_incoming(clone, env)
-    main_tip, good_tip = commit_at(clone, env, INCOMING_MAIN), commit_at(clone, env, INCOMING_GOOD)
+    others = [f'refs/heads/{name}' for name in BRANCHES]
+    at = _commits_at(clone, env, 'HEAD', INCOMING_MAIN, INCOMING_GOOD, *others, proven.ORIGIN_MAIN, proven.ORIGIN_GOOD)
+    main_tip, good_tip, head = at[INCOMING_MAIN], at[INCOMING_GOOD], at['HEAD']
     if main_tip is None:
         raise config.Refusal('Refused: origin has no main branch.' + NOTHING)
-    good_live = good_tip is not None and _merge_base(clone, env, main_tip, good_tip)
+    good_live = good_tip is not None and _merge_base(clone, env, main_tip, good_tip) is not None
     target_branch, target = ('good', good_tip) if good_live else ('main', main_tip)
     reason = LIVE_GOOD if good_live else OLD_GOOD if good_tip else NO_GOOD
-    branch, head = _branch(clone, env), commit_at(clone, env, 'HEAD')
+    branch = _branch(clone, env)
     if head is None:
         raise config.Refusal(NOT_CLONE.format(folder=config.posix(clone)))
     situation = Situation(clone, branch, head, target_branch, target, reason, 'current', good_live=good_live,
-                          single_branch=_single_branch(clone, env), fetches_good=fetches(clone, env, 'good'),
-                          local_good=commit_at(clone, env, proven.GOOD) is not None,
-                          origin_good=commit_at(clone, env, proven.ORIGIN_GOOD) is not None)
-    heads = [(branch or 'HEAD', 'HEAD')] + [(name, f'refs/heads/{name}') for name in BRANCHES
-                                            if name != branch and commit_at(clone, env, f'refs/heads/{name}')]
-    for name, ref in heads:
+                          single_branch=not _fetches(settings, 'main'), fetches_good=_fetches(settings, 'good'),
+                          local_good=at[proven.GOOD] is not None, origin_good=at[proven.ORIGIN_GOOD] is not None)
+    for name, ref in [(branch or 'HEAD', 'HEAD'), *zip(BRANCHES, others)]:
+        if at[ref] is None or ref == f'refs/heads/{branch}' or at[ref] == target or at[ref] in seen:
+            continue  # what is the target or was origin's holds nothing of its own
         subjects = _own(clone, env, ref, target, seen)
         if subjects:
             situation.own[name] = subjects
+    base = _merge_base(clone, env, head, target)
     if head == target:  # same commit: no update, whatever the branch; but good no longer live -> back to main
         situation.kind = 'forward' if branch == 'good' and not good_live else 'current'
-        situation.upstream_due = situation.kind == 'current' and branch == target_branch and _upstream_due(
-            clone, env, branch)
-    elif _merge_base(clone, env, '--is-ancestor', head, target):
+        situation.upstream_due = situation.kind == 'current' and branch == target_branch and \
+            at[f'refs/remotes/origin/{branch}'] is not None and _upstream_due(clone, env, branch)
+    elif base == head:
         situation.kind = 'forward'
-    elif not _merge_base(clone, env, head, target):  # no common commit (a shallow cut looks the same: step 7 judges)
+    elif base is None:  # no common commit (a shallow cut looks the same: step 7 judges)
         situation.kind, situation.incoming_count = 'replaced', None
+        situation.incoming = _subjects(clone, env, f'-n{NEWEST}', target)
     else:
         situation.kind = 'diverged' if (branch or 'HEAD') in situation.own else 'ahead'
-    if situation.kind == 'replaced':
-        situation.incoming = _subjects(clone, env, target)
-    else:
-        situation.incoming = _subjects(clone, env, f'{head}..{target}')
-        count = (output(clone, env, 'rev-list', '--count', f'{head}..{target}') or '').strip()
-        situation.incoming_count = int(count) if count.isdigit() else len(situation.incoming)
+    if base is not None and base != target:
+        brought = _subjects(clone, env, f'{head}..{target}')
+        situation.incoming, situation.incoming_count = brought[:NEWEST], len(brought)
     situation.ignored_hits = _ignored_hits(clone, env, target)
     return situation
 
 
 def _upstream_due(clone: Path, env, branch: str) -> bool:
-    """`branch` does not follow origin/<branch>, which exists: apply sets it (a move whose upstream step failed)."""
-    wanted = f'refs/remotes/origin/{branch}'
-    if commit_at(clone, env, wanted) is None:
-        return False
+    """`branch` does not follow origin/<branch>: apply sets it (a move whose upstream step failed)."""
     found = (output(clone, env, 'rev-parse', '--symbolic-full-name', f'{branch}@{{upstream}}') or '').strip()
-    return found != wanted
+    return found != f'refs/remotes/origin/{branch}'
 
 
 def _ignored(clone: Path, env, *more: str) -> list[str]:
@@ -409,7 +488,7 @@ def _ignored_hits(clone: Path, env, target: str) -> list[str]:
     tracked = output(clone, env, 'ls-tree', '-r', '-z', '--name-only', target)
     if tracked is None:
         raise config.Refusal('Refused: git could not list the files of the target.' + NOTHING)
-    blind = (output(clone, env, 'config', '--bool', 'core.ignorecase') or '').strip() == 'true'
+    blind = _is_set(clone, env, 'core.ignorecase')
     key = str.casefold if blind else str
     files = {key(path) for path in tracked.split('\0') if path}
     folders = {path.rsplit('/', depth)[0] for path in files for depth in range(1, path.count('/') + 1)}
@@ -437,7 +516,7 @@ def _named(items: list[str]) -> str:
 
 def survey(clone: Path, env) -> tuple[Situation, list[str]]:
     """Steps 1-8 for plan and apply: refuses what would lose work; 'ahead' and 'current' return normally."""
-    names = harnesses(clone, env)
+    names = harnesses(clone, env) + ([config.PI] if pi_names_clone(clone, env) else [])  # Pi last: it needs Claude's
     if proven.own_commits(clone, 'HEAD^{commit}') is None:
         raise config.Refusal(NOT_CLONE.format(folder=config.posix(clone)))
     guards(clone, env)
@@ -475,7 +554,7 @@ def _git_steps(situation: Situation) -> list[str]:
     if situation.kind == 'replaced':
         steps.append(f'keep your old line: git branch {BACKUP_PREFIX}<date>-<time>')
     if situation.kind == 'forward' and situation.branch == branch:
-        steps.append(f'move {branch} forward: git merge --ff-only {target}')
+        steps.append(f'move {branch} forward: git merge --ff-only --no-overwrite-ignore {target}')
     else:
         steps.append(f'put {branch} on the new line: git switch -C {branch} {target}')
     steps.append(f'follow origin: git branch --set-upstream-to=origin/{branch} {branch}')
@@ -491,12 +570,12 @@ def current_steps(situation: Situation) -> list[str]:
     return steps + (['remove the old good branch: git branch -D good'] if situation.old_good_due else [])
 
 
-def plan_lines(situation: Situation, harnesses: list[str]) -> list[str]:
+def plan_lines(situation: Situation, harnesses: list[str], main: str = config.CLAUDE) -> list[str]:
     """The plan people read: folder, branch, target and why, class, incoming, git steps, backup, install lines."""
     if situation.kind == 'current':  # apply still installs (a reinstall from this clone)
         tidy = [f'  {step}' for step in current_steps(situation)]
         return [UP_TO_DATE.format(short=situation.target[:7]), *([CURRENT_TIDY, *tidy] if tidy else [CURRENT_INSTALL]),
-                *_then_lines(harnesses), ROLLBACK]
+                *_then_lines(harnesses, main)]
     if situation.kind == 'ahead':
         return [AHEAD]
     lines = [f'Folder: {config.posix(situation.clone)}', f'Branch: {situation.branch} at {situation.head[:7]}',
@@ -516,11 +595,14 @@ def plan_lines(situation: Situation, harnesses: list[str]) -> list[str]:
     lines += [f'  {step}' for step in _git_steps(situation)]
     if situation.kind == 'replaced':
         lines.append(f'Backup: your old line stays as branch {BACKUP_PREFIX}<date>-<time>.')
-    return lines + _then_lines(harnesses) + [ROLLBACK, RUN]
+    return lines + _then_lines(harnesses, main) + [RUN]
 
 
-def _then_lines(harnesses: list[str]) -> list[str]:
-    return [THEN if harness == config.CLAUDE else f'{THEN} --harness {harness}' for harness in harnesses]
+def _then_lines(harnesses: list[str], main: str) -> list[str]:
+    """Each tool's install, in the order they run, and how to undo them. main: what a bare command means here."""
+    then = [THEN if harness == config.CLAUDE == main else f'{THEN} --harness {harness}' for harness in harnesses]
+    return [*then, ROLLBACK if config.CLAUDE in harnesses else KEEPS,
+            *([CODEX_AFTER] if config.CODEX in harnesses else [])]
 
 
 def main_plan(clone: Path, env) -> int:
@@ -530,6 +612,9 @@ def main_plan(clone: Path, env) -> int:
     except config.Refusal as refusal:
         print(refusal)
         return 1
-    for line in plan_lines(situation, names):
+    for line in plan_lines(situation, names, main_tool.bare(env) or config.CLAUDE):
         print(line)
+    skipped = pi_skipped_line(clone, env)
+    if skipped:
+        print(skipped)
     return 0

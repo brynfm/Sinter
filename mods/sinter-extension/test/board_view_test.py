@@ -141,7 +141,18 @@ class ViewTests(unittest.TestCase):
             self.assertIn("0/0", empty)
             self.assertNotIn("> ", empty)
             self.assertIn("No matches.", frame(data, section=section, query="missing"))
-        self.assertIn("7 open", frame(data, section="needs"))
+        self.assertIn("7 more: see the board page", frame(data, section="needs"))
+
+    def test_rows_and_the_last_line_add_up_to_the_count(self):
+        data = sample() | {"open": 3}
+        for width in (42, 80, 120):
+            self.assertIn("2 more: see the board page", frame(data, section="needs", selected=0, width=width, height=24))
+        self.assertNotIn("more: see", frame(data, section="needs", selected=0, filtered="a1"))
+        self.assertNotIn("more: see", frame(data | {"open": 1}, section="needs", selected=0))
+        stored = frame(data | {"local": True}, section="needs", selected=0, width=120)  # a database read
+        self.assertIn("Recorded requests 1", stored)
+        self.assertNotIn("Needs you", stored)
+        self.assertNotIn("more: see", stored)
 
     def test_applied_filter_retains_published_total_and_matched_position(self):
         data = sample()

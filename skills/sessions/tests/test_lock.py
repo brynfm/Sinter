@@ -7,7 +7,7 @@ import threading
 import time
 
 import sessions_store as store
-from helpers import SID_A, SID_B, project, put_json_file, request, sessions
+from helpers import project, sessions
 
 SKILL = os.path.join(os.path.dirname(__file__), '..', 'skill')
 
@@ -68,9 +68,8 @@ def test_a_reader_makes_a_writer_wait_not_fail(tmp_path):
     thread.join()
 
 
-def test_two_first_writes_import_once(tmp_path):
-    put_json_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='one')])
+def test_two_first_writes_make_one_database(tmp_path):
     folder = project(tmp_path)
     run_both(IMPORT, folder)
     with sessions._reading(folder) as conn:
-        assert conn.execute('SELECT COUNT(*) FROM jobs').fetchone()[0] == 1
+        assert store.version(conn) == store.SCHEMA_VERSION

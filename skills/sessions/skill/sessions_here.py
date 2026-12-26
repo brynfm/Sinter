@@ -11,17 +11,14 @@ from pathlib import Path
 import sessions_store as store  # beside this script: the project's sessions database
 from sessions_base import process_state, RecordsUnavailable, Refusal, SESSION_ID, SID_SHAPE, State
 from sessions_files import _key, load_session_files, _own_key, project_root, _reading, SessionFile
-from sessions_coordination import clearance, Coordinator, Grant, grant_for, holder_record, project_coordinator
+from sessions_coordination import clearance, CoordinatorRecord, Grant, grant_for
+from sessions_seat import holder_record_of, project_seat
 from sessions_directory import build_directory, Caller, find_caller, _mine, _session_caller
 from sessions_park import park_of
-from sessions_board_activity import _asks_of, _day_done_and_running, _file_status, _stuck_on_user
-from sessions_board_views import _here_data
-from sessions_board_text import _coordinator_here_line, _here_line
-from sessions_board import board_data
-from sessions_chat_view import caller_row
+from sessions_here_line import _file_status, _here_line
 
 
-def _caller_grant(coordinator: Coordinator, caller: Caller, mine: SessionFile | None) -> Grant | None:
+def _caller_grant(coordinator: CoordinatorRecord, caller: Caller, mine: SessionFile | None) -> Grant | None:
     """The caller's grant: its own, else the conversation its file was carried over from (a /clear)."""
     grant = grant_for(coordinator, caller.session_id, caller.own)
     if grant is None and mine is not None and mine.session_id != caller.session_id:
@@ -53,38 +50,63 @@ def _here_caller(root: Path, env: Mapping[str, str]) -> Caller | None:
 
 def here_line(root: Path, env: Mapping[str, str], now: datetime,
               state_of: Callable[[int, int | None], State] = process_state) -> str | None:
-    """`here`'s line, as data (tick's line too); None where `here` prints nothing."""
+    """`here`'s line, as data; None where `here` prints nothing."""
     caller = _here_caller(root, env)
     return None if caller is None else _here_text(root, env, now, state_of, caller, load_session_files(caller.root))
 
 
+def coordinator_line(board: dict) -> str | None:
+    """here_line for the coordinator from its own board (tick): nothing is read again."""
+    if board['caller']['id'] is None:  # no session id: `here` says nothing (_session_caller)
+        return None
+    from sessions_board_text import _coordinator_here_line
+    day = board['day'] or {'open': False, 'total': None, 'started': 0, 'running': 0}
+    done = max(0, day['started'] - day['running'])  # as _day_done_and_running
+    return _coordinator_here_line(day['open'], day['total'], done, day['running'], board['needs']['count'])
+
+
+def coordinator_pane(board: dict) -> dict | None:
+    """here_json for the coordinator from its own board (tick)."""
+    line = coordinator_line(board)
+    return None if line is None else _pane_of(board, line, board['caller']['id'])
+
+
+def _pane_of(board: dict, line: str, row: str | None) -> dict:
+    """`row`: the caller's own chat."""
+    from sessions_board_views import _here_data  # at call time: the plain line runs after every turn
+    return {**_here_data(board, line), 'chat': next((chat for chat in board['chats'] if chat['row'] == row), None)}
+
+
 def here_json(root: Path, env: Mapping[str, str], now: datetime,
               state_of: Callable[[int, int | None], State] = process_state) -> dict | None:
-    """`here --json`'s answer, as data (tick's pane part too)."""
+    """`here --json`'s answer, as data."""
+    from sessions_board import board_data  # at call time, as above
+    from sessions_chat_view import caller_row
     caller = _here_caller(root, env)
     if caller is None:
         return None
     files = load_session_files(caller.root)
-    line = _here_text(root, env, now, state_of, caller, files)
     directory = build_directory(root, env, now, state_of, caller=caller)
     board = board_data(root, caller, directory, files, now, state_of, env)
-    row = caller_row(env, caller.session_id)  # j614 S6 T1: the caller's own chat, placed by today's resolvers
-    return {**_here_data(board, line), 'chat': next((chat for chat in board['chats'] if chat['row'] == row), None)}
+    line = _here_text(root, env, now, state_of, caller, files, board['needs']['count'])
+    return _pane_of(board, line, caller_row(env, caller.session_id))
 
 
 def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
-               caller: Caller, files: Mapping[str, SessionFile]) -> str:
-    """`here`'s line: the coordinator's day, or the session's job, clearance and next."""
+               caller: Caller, files: Mapping[str, SessionFile], waiting: int | None = None) -> str:
+    """`here`'s line: the coordinator's day, or the session's job, clearance and next. `waiting`: the board's count,
+    read here when the caller has no board."""
     mine, _ = _mine(caller, files)
-    coordinator = project_coordinator(caller.root)
-    holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
-    if holder is not None and caller.own is not None and holder.pid == caller.own.pid:
+    seated = project_seat(caller.root)
+    coordinator = seated.record if seated is not None else None
+    holder = holder_record_of(seated, caller.records, state_of)
+    if coordinator is not None and holder is not None and caller.own is not None and holder.pid == caller.own.pid:
+        from sessions_board_activity import _day_done_and_running
+        from sessions_board_text import _coordinator_here_line
+        from sessions_needs import read_needs
         directory = build_directory(root, env, now, state_of, caller=caller)
-        waiting = sum(1 for row in directory.running if (row.record is None or row.record.pid != holder.pid)
-                      and (_stuck_on_user(directory.files.get(row.session_id))
-                           or _asks_of(directory.files.get(row.session_id))))  # CIDE #17: as the board counts
-        waiting += sum(1 for row in [*directory.antigravity, *directory.pi_sessions]
-                       if row.stuck and row.stuck_on == 'user')  # as kept; Pi rows too (Pi spec D1)
+        if waiting is None:
+            waiting = read_needs(root, directory, files, now, caller.every_record).count
         day = coordinator.day
         done, running = (_day_done_and_running(coordinator, directory, holder, now, files) if day is not None and day.open
                          else (0, 0))

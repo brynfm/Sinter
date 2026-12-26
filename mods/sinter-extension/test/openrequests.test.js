@@ -10,6 +10,8 @@ const { OpenRequests, OPEN_WAIT_SECONDS, OPEN_DROPPED_ENV } = require('../openre
 
 const UUID = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
 const NOW = Date.parse('2026-12-09T10:00:00.000Z')
+const UNMARKED = OPEN_DROPPED_ENV.flatMap(name => ['-u', name]) // a tmux server born in a chat holds its markers
+const PYTHON = 'C:\\Python313\\python.exe'
 const tick = () => new Promise(r => setImmediate(r))
 
 let temp, home, project, folder, host, made, recorded, ran, said, forgotten
@@ -34,6 +36,7 @@ beforeEach(() => {
     env: { PATH: 'bin' },
     platform: 'win32',
     home,
+    python: () => (host.platform === 'win32' ? PYTHON : 'python3'),
     hasTmux: () => false,
     pid: 4242, // what the next terminal's processId resolves to
     window: {
@@ -70,7 +73,8 @@ const script = (config = path.join(home, '.claude')) => path.join(config, 'skill
 test('the copies hold the Python values (sources: sessions_open.py, sessions_launch.py)', () => {
   assert.equal(OPEN_WAIT_SECONDS, 30)
   assert.deepEqual([...OPEN_DROPPED_ENV], ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER'])
+    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER', 'PI_CODING_AGENT', 'PI_SESSION_ID',
+    'SINTER_PI_MARK', 'SINTER_PI_PID', 'AI_AGENT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID'])
 })
 
 test('ignores a request outside its workspace', () => {
@@ -110,29 +114,31 @@ test('ignores argv and unknown env keys in a request', () => {
   })
   new OpenRequests(host).check()
   assert.equal(made.length, 1)
-  assert.equal(made[0].shellPath, 'python')
+  assert.equal(made[0].shellPath, PYTHON)
   assert.deepEqual(made[0].shellArgs, [script(work), 'launch', UUID])
-  assert.deepEqual(made[0].env, { CLAUDECODE: null, CLAUDE_PID: null, CLAUDE_CONFIG_DIR: work })
+  assert.deepEqual(made[0].env, { CLAUDECODE: null, CLAUDE_PID: null, CLAUDE_CONFIG_DIR: work, NoDefaultCurrentDirectoryInExePath: '1' })
 })
 
 test('a CLAUDE_CONFIG_DIR other than its own or ~/.claude-<name> is ignored', () => {
   host.env = { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine') }
   writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(temp, 'stranger') } })
   new OpenRequests(host).check()
-  assert.deepEqual(made[0].env, {})
+  assert.deepEqual(made[0].env, { NoDefaultCurrentDirectoryInExePath: '1' })
   assert.deepEqual(made[0].shellArgs, [script(path.join(home, 'accounts', 'mine')), 'launch', UUID])
   const second = '73239255-5541-4fe5-a139-c1bcc509206e'
   writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine') } }, second)
   const dots = '0e0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'
   writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(home, '.claude-..') } }, dots)
   new OpenRequests(host).check()
+  const noPrograms = { NoDefaultCurrentDirectoryInExePath: '1' }
   const envs = Object.fromEntries(made.map(m => [m.shellArgs[m.shellArgs.length - 1], m.env])) // listing order varies
-  assert.deepEqual(envs, { [UUID]: {}, [second]: { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine') }, [dots]: {} })
+  assert.deepEqual(envs, { [UUID]: noPrograms, [dots]: noPrograms,
+    [second]: { CLAUDE_CONFIG_DIR: path.join(home, 'accounts', 'mine'), ...noPrograms } })
   host.env = {} // none set: its own is ~/.claude; ~/.claude-<name> is taken
   const third = 'aa0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'
   writeRequest({ env: { CLAUDE_CONFIG_DIR: path.join(home, '.claude-work') } }, third)
   new OpenRequests(host).check()
-  assert.deepEqual(made[made.length - 1].env, { CLAUDE_CONFIG_DIR: path.join(home, '.claude-work') })
+  assert.deepEqual(made[made.length - 1].env, { CLAUDE_CONFIG_DIR: path.join(home, '.claude-work'), NoDefaultCurrentDirectoryInExePath: '1' })
 })
 
 test('ignores a request older than OPEN_WAIT_SECONDS', () => {
@@ -161,6 +167,16 @@ test('claims by rename before creating the terminal', () => {
   assert.deepEqual(seen, { request: false, claim: true })
 })
 
+// Fault: a link a chat leaves at the answer's temporary name has VS Code write over a file of the user's.
+test('an answer is never written through a link that waits at its temporary name', () => {
+  const users = path.join(folder, 'users.txt')
+  fs.writeFileSync(users, 'mine')
+  fs.linkSync(users, `${marker('failed')}.${process.pid}.tmp`)
+  new OpenRequests(host).answer(folder, UUID, 'failed', 'no terminal')
+  assert.equal(fs.readFileSync(users, 'utf8'), 'mine')
+  assert.equal(fs.readFileSync(marker('failed'), 'utf8'), 'no terminal')
+})
+
 test('a request another window claimed or Python withdrew first opens nothing', () => {
   writeRequest()
   const requests = new OpenRequests(host)
@@ -174,8 +190,8 @@ test('a request another window claimed or Python withdrew first opens nothing', 
 test('builds the launch argv itself', () => {
   writeRequest()
   new OpenRequests(host).check()
-  assert.deepEqual(made, [{ name: 'Claude: weapons (opened)', cwd: project, shellPath: 'python',
-    shellArgs: [script(), 'launch', UUID], env: { CLAUDECODE: null } }])
+  assert.deepEqual(made, [{ name: 'Claude: weapons (opened)', cwd: project, shellPath: PYTHON,
+    shellArgs: [script(), 'launch', UUID], env: { CLAUDECODE: null, NoDefaultCurrentDirectoryInExePath: '1' } }])
 })
 
 test('wraps the launch in tmux when tmux exists', () => {
@@ -186,12 +202,12 @@ test('wraps the launch in tmux when tmux exists', () => {
   assert.equal(made[0].shellPath, 'tmux')
   // Review I2: tmux gives a new session its server's env, never the client's: CLAUDE_CONFIG_DIR set or unset by `env`.
   assert.deepEqual(made[0].shellArgs, ['new-session', '-A', '-s', 'acme-weapons-5061669f', '-c', project,
-    'env', '-u', 'CLAUDE_CONFIG_DIR', 'python3', script(), 'launch', UUID])
+    'env', ...UNMARKED, '-u', 'CLAUDE_CONFIG_DIR', 'python3', script(), 'launch', UUID])
   const work = path.join(home, '.claude-work')
   writeRequest({ env: { CLAUDECODE: null, CLAUDE_CONFIG_DIR: work } }, 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f')
   new OpenRequests(host).check()
   assert.deepEqual(made[1].shellArgs, ['new-session', '-A', '-s', 'acme-weapons-bb0a6b62', '-c', project,
-    'env', `CLAUDE_CONFIG_DIR=${work}`, 'python3', script(work), 'launch', 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'])
+    'env', ...UNMARKED, `CLAUDE_CONFIG_DIR=${work}`, 'python3', script(work), 'launch', 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'])
   made.splice(1, 1)
   host.hasTmux = () => false // none there: plain, ending with VS Code
   writeRequest({}, '73239255-5541-4fe5-a139-c1bcc509206e')
@@ -201,7 +217,24 @@ test('wraps the launch in tmux when tmux exists', () => {
   host.hasTmux = () => true
   writeRequest({}, '0e0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f')
   new OpenRequests(host).check()
-  assert.equal(made[2].shellPath, 'python')
+  assert.equal(made[2].shellPath, PYTHON)
+})
+
+test('tmux takes the folder from the terminal, never as text it would expand', () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const odd = path.join(project, 'x#(touch mark)')
+  fs.mkdirSync(odd)
+  writeRequest({ cwd: odd })
+  new OpenRequests(host).check()
+  assert.equal(made[0].cwd, odd)
+  assert.ok(!made[0].shellArgs.join(' ').includes('#'))
+})
+
+test('a CLAUDE_CONFIG_DIR is used as the path that was checked', () => {
+  writeRequest({ env: { CLAUDE_CONFIG_DIR: `${home}${path.sep}link${path.sep}..${path.sep}.claude-work` } })
+  new OpenRequests(host).check()
+  assert.deepEqual(made[0].env, { CLAUDE_CONFIG_DIR: path.join(home, '.claude-work'), NoDefaultCurrentDirectoryInExePath: '1' })
 })
 
 test('terminal name does not end in [id]', () => {
@@ -355,7 +388,7 @@ test('review M2: closeAsked answers false when no terminal of the id is here, an
 test('reopen of a closed route D session: its launch terminal, no request file, recorded opened when asked (review I2)', async () => {
   assert.equal(await new OpenRequests(host).reopen(UUID, 'weapons', project, folder, true), true)
   assert.equal(made.length, 1)
-  assert.deepEqual([made[0].shellPath, ...made[0].shellArgs], ['python', script(), 'launch', UUID])
+  assert.deepEqual([made[0].shellPath, ...made[0].shellArgs], [PYTHON, script(), 'launch', UUID])
   assert.equal(made[0].name, 'Claude: weapons (opened)')
   assert.equal(made[0].env.CLAUDECODE, null)
   assert.deepEqual(fs.readdirSync(folder), []) // no request, no marker
@@ -384,7 +417,7 @@ const NAME = 'Claude: weapons (opened)'
 const OTHER = 'bb0a6b62-1f0c-4d8f-9b4e-3c5d7a9e1b2f'
 const revived = (pid, shellArgs, name = NAME) => ({ name, processId: Promise.resolve(pid), dispose() {},
   ...(shellArgs === undefined ? {} : { creationOptions: { name, shellPath: 'python', shellArgs } }) })
-const tmuxArgs = id => ['new-session', '-A', '-s', 'acme-weapons-5061669f', '-c', project, 'env', '-u', 'CLAUDE_CONFIG_DIR',
+const tmuxArgs = id => ['new-session', '-A', '-s', 'acme-weapons-5061669f', '-c', project, 'env', ...UNMARKED, '-u', 'CLAUDE_CONFIG_DIR',
   'python3', script(), 'launch', id]
 
 test('final review I2: a revived opened terminal is re-keyed by its launch argv and name: close and seen reach it', async () => {
@@ -483,15 +516,17 @@ test('a name, stale pid or launch suffix alone never authorizes close or cleanup
 })
 
 test('a verified launch restored with a new pid can still close', async () => {
-  await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME } })
-  const target = revived(5151, [script(), 'launch', UUID])
-  target.creationOptions.cwd = project
-  let disposed = 0
-  target.dispose = () => { disposed++ }
-  host.window.terminals.push(target)
-  assert.equal(await new OpenRequests(host).closeAsked(closeText(), UUID, folder, () => true), true)
-  assert.equal(disposed, 1)
-  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+  for (const shellPath of [PYTHON, 'D:\\Python314\\python.exe', 'python']) { // PATH changed since; an older version's terminal
+    await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME } })
+    const target = revived(5151, [script(), 'launch', UUID])
+    Object.assign(target.creationOptions, { cwd: project, shellPath })
+    let disposed = 0
+    target.dispose = () => { disposed++ }
+    host.window.terminals = [target]
+    assert.equal(await new OpenRequests(host).closeAsked(closeText(), UUID, folder, () => true), true)
+    assert.equal(disposed, 1, shellPath)
+    assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+  }
 })
 
 test('a reused pid during the board check cannot close a replacement or erase its mapping', async () => {
@@ -619,4 +654,55 @@ test('after its tmux session is killed, a terminal whose map entry is gone or wh
   assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
   assert.deepEqual(forgotten, [[UUID, folder]])
   assert.deepEqual(said, ['Closed Claude: weapons (opened), as the coordinator asked.'])
+})
+
+// Fault: Start runs the session on another account than the coordinator's, or the coordinator may later close it by itself.
+test('an offer starts on its own account, as the user\'s terminal, and never quietly on another', async () => {
+  const offer = { uuid: UUID, name: 'radar', why: 'due', model: 'opus', config: path.join(home, '.claude-work') }
+  assert.equal(await new OpenRequests(host).startOffer(offer, project, folder), true)
+  assert.deepEqual([made[0].shellArgs, made[0].cwd], [[script(offer.config), 'launch', '--offer', UUID], project])
+  assert.deepEqual(made[0].env, { ...Object.fromEntries(OPEN_DROPPED_ENV.map(name => [name, null])),
+    CLAUDE_CONFIG_DIR: offer.config, NoDefaultCurrentDirectoryInExePath: '1' })
+  assert.deepEqual([recorded, forgotten], [[], [[UUID, folder]]])
+  assert.equal(await new OpenRequests(host).startOffer({ ...offer, config: path.join(temp, 'planted') }, project, folder), false)
+  assert.equal(made.length, 1)
+  assert.match(said[0], /account folder .*planted/)
+  host.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude-other') // this window's own: a default-account offer never runs on it
+  await new OpenRequests(host).startOffer({ ...offer, config: '' }, project, folder)
+  assert.deepEqual([made[1].env.CLAUDE_CONFIG_DIR, made[1].shellArgs[0]], [null, script()])
+  await new OpenRequests(host).startOffer({ ...offer, config: '', model: null, harness: 'Pi', adds: 'pi:radar' }, project, folder)
+  assert.deepEqual(made.map(m => m.name), ['Claude: radar (opened)', 'Claude: radar (opened)', 'Pi: radar (opened)'])
+  assert.deepEqual([made[2].shellArgs, made[2].env], [[script(), 'launch', '--offer', UUID], made[1].env])
+  // The coordinator's seat for a new chat: the same press, in the project's main folder.
+  await new OpenRequests(host).startOffer({ ...offer, name: 'chat 4f2a', config: '', model: null, harness: 'Codex', adds: '' }, project, folder)
+  assert.deepEqual([made[3].name, made[3].cwd, made[3].shellArgs, made[3].env], ['Codex: chat 4f2a (opened)', project, made[2].shellArgs, made[1].env])
+  // Only a question that said so hands on that the chat joins without a code.
+  for (const letsIn of [true, false])
+    await new OpenRequests(host).startOffer({ ...offer, config: '', model: null, harness: 'Codex', adds: '', letsIn }, project, folder)
+  assert.deepEqual(made.slice(4).map(m => m.shellArgs), [[script(), 'launch', '--lets-in', '--offer', UUID], made[2].shellArgs])
+  // A press that was written down: its line asks for that note, tmux or not.
+  host.hasTmux = () => true
+  for (const [platform, letsIn] of [['win32', false], ['win32', true], ['linux', true]]) {
+    host.platform = platform
+    await new OpenRequests(host).startOffer({ ...offer, config: '', model: null, harness: 'Codex', adds: '', letsIn }, project, folder, true)
+    const words = ['launch', '--pressed', ...(letsIn ? ['--lets-in'] : []), '--offer', UUID]
+    assert.deepEqual(made.at(-1).shellArgs.slice(-words.length), words)
+    assert.equal(made.at(-1).shellPath === 'tmux', platform === 'linux')
+  }
+})
+
+// Fault: a file in the board folder, which any chat can write, starts an offered session with no press.
+test('no request file and no reopen carries the press; a revived Start terminal is still ours', async () => {
+  writeRequest({ pressed: true, proved: true, letsIn: true, args: ['--pressed', '--lets-in', '--offer'] })
+  const requests = new OpenRequests(host)
+  requests.check()
+  await requests.reopen(UUID, 'weapons', project, folder, true)
+  assert.deepEqual(made.map(m => m.shellArgs), [[script(), 'launch', UUID], [script(), 'launch', UUID]])
+  for (const [isOurs, ...words] of [[true, '--offer'], [true, '--lets-in', '--offer'], [true, '--pressed', '--offer'],
+    [true, '--pressed', '--lets-in', '--offer'], [false, '--lets-in', '--pressed', '--offer'], [false, '--pressed']]) {
+    await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME } })
+    const terminal = revived(5151, [script(), 'launch', ...words, UUID])
+    host.window.terminals = [terminal]
+    assert.equal(await new OpenRequests(host).sessionOf(terminal), isOurs ? UUID : null, words.join())
+  }
 })

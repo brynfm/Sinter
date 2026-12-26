@@ -16,6 +16,7 @@
 
 
 
+
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
@@ -30,6 +31,7 @@ const { surfaces }              = require('./themeSurfaces.js')
 const briefs           = require('./roleBriefs.js')
 const { pacing }                   = require('./refreshPacing.js')
 const roleLines           = require('./workspaceRoles.js')
+const { withoutFolderPrograms }                 = require('./terminalEnv.js')
 
 
 
@@ -125,14 +127,18 @@ function tree(board                 , live        , error        , owners       
     ['jobs', 'Open jobs', 'tasklist'],
   ]         ) {
     const rows = board[field]
+    // The published number counts more than the rows here (a prompt, a chat to open). A database read claims no such number.
+    const counted = field === 'needs' && !database ? board.open : rows.length
     const group        = {
       id: field, label: title, icon, expanded: field === (database ? 'jobs' : 'sessions'),
-      description: String(rows.length), children: rows.map(row => ({
-        id: row.key, row, label: owners?.[row.key]?.label || labels.get(row.key) || row.ref + '  ' + display(row.title),
+      description: String(counted), children: rows.map(row => ({
+        id: row.key, row, label: owners?.[row.key]?.label || labels.get(row.key) || [row.ref, display(row.title)].filter(Boolean).join('  '),
         description: owners?.[row.key]?.summary || display(row.source + ' · ' + row.state), context: 'sinter.' + field,
         icon: field === 'sessions' ? (row.state === 'Busy' ? 'pulse' : 'comment') : field === 'needs' ? 'question' : 'circle-outline',
       })),
     }
+    if (counted > rows.length) group.children?.push({ id: 'needs-more', icon: 'info',
+      label: `${counted - rows.length} more: see the board page` })
     if (field === 'sessions' && owners && group.children) {
       const other = group.children.filter(child => !owners[child.id].work)
       group.children = group.children.filter(child => owners[child.id].work)
@@ -439,7 +445,7 @@ function mount(v      , context                     , client         ,
     let label = original
     for (let i = 2; live.some(t => normal(t.label) === normal(label)); i++) label = original + ' · ' + i
     const options = client.terminal(folder, status, request, 'Sinter · ' + original)
-    const terminal = v.window.createTerminal(options)
+    const terminal = v.window.createTerminal(withoutFolderPrograms(options))
     live.push({ terminal, name, label, original, id, board })
     terminal.show()
     publish()

@@ -1,16 +1,14 @@
 """The testing skill's text: SKILL.md short (its description sits in every session), a file per mode, every command
 the text names exists, exit codes and the node order said, nothing names a user or a machine path; every machine
-installs it; Sinter's own map loads and leaves no tracked file unmatched."""
+installs it."""
 import argparse
-import io
 import json
 import re
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
 SINTER = SKILL.parents[2]
-MODES = ('adopt', 'check')
+MODES = ('adopt', 'check', 'speed')
 TEXTS = ['SKILL.md', *(f'{mode}.md' for mode in MODES)]
 
 
@@ -45,9 +43,9 @@ def test_each_mode_file_exists_and_skill_names_it():
         assert (SKILL / f'{mode}.md').is_file() and f'{mode}.md' in skill, mode
 
 
-# pytest, git ls-files, git add, cargo, a Rust test binary, knowledge.py budget: not the runner's
+# pytest, git ls-files, git add, cargo, a Rust test binary, knowledge.py: not the runner's
 FOREIGN_FLAGS = {'--junitxml', '--basetemp', '--eol', '--renormalize', '--workspace', '--report-time',
-                 '--warn-only'}
+                 '--warn-only', '--decisions'}
 
 
 def named_words(texts) -> tuple[set, set]:
@@ -89,22 +87,8 @@ def test_adopt_and_check_carry_the_rule_budget_target():
     assert 'prints `budget: within`: drop the flag' in check
 
 
-ROUTES = [('mods/sinter-extension/tsconfig.json', 'build'),  # build.test.mts copies it into its tree
-          ('skills/sessions/docs/x.md', 'root'),  # tests/test_third_party.py: rglob('*.md') over skills/
-          ('skills/sessions/tests/x.py', 'sessions'),
-          ('mods/coordinator/hooks/board.ts', 'sessions')]  # board_contract.py reads it
-
-
-def test_sinter_map_routes_outside_reads_to_their_target():
-    import testing
-    config = testing.load_config(SINTER)
-    for path, target in ROUTES:
-        assert target in testing.select(config, [path]).targets, (path, target)
-
-
 def test_no_user_name_no_machine_path():
     texts = {name: read(name) for name in TEXTS}
-    texts['.claude/tests.json'] = (SINTER / '.claude' / 'tests.json').read_text(encoding='utf-8')
     for name, text in texts.items():
         assert not re.search(r'robin', text, re.IGNORECASE), name
         assert not re.search(r'\b[A-Za-z]:[\\/]|/home/|/Users/|AppData', text), name
@@ -116,30 +100,3 @@ def test_every_machine_installs_the_skill():
     for path in paths:
         skills = json.loads(path.read_text(encoding='utf-8'))['skills']
         assert 'testing' in skills and skills.index('testing') == skills.index('backup') + 1, path.name
-
-
-def test_sinter_map_loads_and_is_clean(monkeypatch):
-    import testing
-    config = testing.load_config(SINTER)
-    assert config.targets and config.full.command is None  # the full tier runs every target
-    monkeypatch.chdir(SINTER)
-    out, err = io.StringIO(), io.StringIO()
-    with redirect_stdout(out), redirect_stderr(err):
-        code = testing.main(['check-map', '--tracked'])  # tracked only: another session's untracked file is theirs
-    assert code == 0, out.getvalue() + err.getvalue()
-
-
-def test_sinter_map_has_every_test_folder_and_file():
-    """Explicit file lists go stale: every skill with tests has a target of its name, every node test file is in a
-    command, and every file a command names exists."""
-    import testing
-    config = testing.load_config(SINTER)
-    names = {target.name for target in config.targets}
-    assert {path.parent.name for path in (SINTER / 'skills').glob('*/tests')} <= names
-    argv = [element for target in config.targets for element in target.command]
-    node_tests = [path.relative_to(SINTER).as_posix() for pattern in ('*.test.js', '*.test.mts')
-                  for path in (SINTER / 'mods').glob(f'*/**/{pattern}') if 'node_modules' not in path.parts]
-    assert node_tests and set(node_tests) <= set(argv), set(node_tests) - set(argv)
-    for element in argv:
-        if '/' in element and not element.startswith(('{', '-')):
-            assert (SINTER / element).exists(), element

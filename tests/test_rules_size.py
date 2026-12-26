@@ -1,13 +1,14 @@
 """Word ceiling on the shipped rules: every session and agent loads them, so a rule that adds words cuts as many elsewhere
 (docs/knowledge/decisions/2026-12-16-rules-cleanup-approved-word-ceiling-on-the-shipped-rules.md). Counted: the most
-words one machine gets, every rule file rendered for its level or for none
+words one machine gets at every start, every rule file rendered for its level or for none; the full texts under
+rules/on-demand/ are read when needed and not counted
 (docs/knowledge/decisions/2026-12-19-usage-levels-economy-standard-full-extended-window-per-level.md)."""
 from dataclasses import replace
 
 from helpers import ROOT
 from sinterlib import config, levels
 
-CEILING_WORDS = 5518  # raised only on the owner's yes (2026-12-17: disk paragraph in heavy-work.md)
+CEILING_WORDS = 1450  # raised only on the owner's yes
 SLACK_WORDS = 100  # a cut larger than this lowers the ceiling, so it cannot be spent again unseen
 
 

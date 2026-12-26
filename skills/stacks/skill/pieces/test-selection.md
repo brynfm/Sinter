@@ -15,7 +15,8 @@ description: Run only the tests a change can affect: the testing skill's map, pl
 
 ## Pros
 
-- Targeted run = the tests the change can affect (`testing.py run --since <BASE>`); the full suite waits for a key gate.
+- Targeted run = the tests the change can affect (`testing.py run --since <BASE>`); the main run waits for a key gate,
+  the full suite for production.
 - One map for every stack: a target is a name, paths, a command; no per-tool selection logic to learn.
 - Python: `pytest -q`, `--junitxml` for a record, pytest-xdist (`-n auto`) for the full tier; map by package.
 - Rust: cargo-nextest with junit output; `-p <crate>` plus its reverse dependents from `cargo metadata`; a dev profile

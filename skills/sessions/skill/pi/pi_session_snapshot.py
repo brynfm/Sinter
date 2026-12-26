@@ -28,11 +28,12 @@ EMPTY = Snapshot([], None, [], False)
 
 def read(project: Path, row: str, now: datetime) -> Snapshot | None:
     """The row's notify keys and its bound name, read-only through the core, in one snapshot: EMPTY's shape when the
-    row is not bound (free roles and the coordinator flag read then) or the project has no database; None when the
-    database cannot be read."""
+    row is not bound (free roles and the coordinator flag read then) or the project never had a database; None when
+    the database cannot be read, or is gone though a backup shows there was one."""
     db = project / core.DATABASE
     if not db.is_file():
-        return EMPTY
+        backups = db.parent / 'backup'
+        return None if any(any(backups.glob(name)) for name in ('sessions-*.db', 'pre-*.db')) else EMPTY
     try:
         with core.snapshot(db) as conn:
             bound = core.binding_in(conn, row, core.PI_HARNESS)
@@ -40,7 +41,7 @@ def read(project: Path, row: str, now: datetime) -> Snapshot | None:
                 unread = unread_in(conn, row) if conn.execute('PRAGMA user_version').fetchone()[0] >= UNREAD_FROM \
                     else None
                 return Snapshot(core.pending_in(conn, bound, row, now), bound.name, [], False, unread)
-            return Snapshot([], None, core.free_roles_in(conn, core.PI_HARNESS), core.coordinator_data(conn) != {})
+            return Snapshot([], None, core.free_roles_in(conn, core.PI_HARNESS), core.has_coordinator(conn))
     except (sqlite3.Error, OSError, core.Unreadable):
         return None
 

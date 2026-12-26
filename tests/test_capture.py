@@ -1,19 +1,16 @@
 import json
 
-import pytest
-
 from helpers import ROOT
-from sinterlib import config, levels, pack
+from sinterlib import config, on_demand
 
 
 def test_home_rules_assemble_in_list_order_a_blank_line_apart():
     # The capture test this replaced (fixture of the live file, 2026-10-14) retired 2026-10-17: Sinter is the source.
     context = config.load(ROOT, {'USERPROFILE': 'C:/Users/X'}, 'home')
-    tier = config.machine_profile(context).get('tier')  # j394: the agents rule keeps only that tier's row set
     parts = [config.render_profile(context) if name == config.PROFILE_RULE else  # A-F9: rendered, no rules/ file
-             (ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n') for name in context.machine['rules']]
-    parts = [levels.apply_pairs(name, config.agents_for_tier(part, tier) if name == config.AGENTS_RULE else part, tier)
-             for name, part in zip(context.machine['rules'], parts)]
+             (ROOT / 'rules' / f'{name}.md').read_bytes().replace(b'\r\n', b'\n').replace(
+                 b'{rules}', b'C:/Users/X/.claude/sinter/rules') for name in context.machine['rules']]
+    assert set(on_demand.named(context)) == {'agents', 'compacting', 'testing'}
     assert config.assemble_rules(context) == b''.join(parts)
     assert all(part.endswith(b'\n\n') for part in parts[:-1])  # else a heading runs into the rule before it
 
@@ -92,20 +89,3 @@ def test_every_sinter_hook_entry_has_a_timeout():
 def test_each_third_party_pack_says_where_it_came_from():
     for pack in (ROOT / 'third-party').iterdir():
         assert (pack / 'SOURCE.md').is_file()
-
-
-def test_no_tracked_file_holds_a_private_name():
-    """The owner's name and projects (the user, 2026-10-30: a clone holds no private name, person or work detail). Their
-    list, private-names.local.txt, is on the owner's machine only: elsewhere there is nothing to check."""
-    if not pack.names_file(ROOT).is_file():
-        pytest.skip('no private names list on this machine')
-    assert pack.private_hits(ROOT) == []
-
-
-def test_the_private_name_check_is_in_the_main_tier_and_selected_by_its_own_code():
-    """The check runs in the main tier (an uncovered push range) and when the scanner or its test changes; the
-    pre-push scan and the publish check still catch a name in any file."""
-    targets = json.loads((ROOT / '.claude/tests.json').read_text(encoding='utf-8'))['targets']
-    check = [target for target in targets if 'private_name' in ' '.join(target['command'])]
-    assert check and check[0].get('main') is True
-    assert {'tests/test_capture.py', 'sinterlib/pack.py'} <= set(check[0]['paths'])

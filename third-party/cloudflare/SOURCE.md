@@ -16,7 +16,7 @@ including those whose policy blocks marketplaces and `npx skills add` (`machines
   claude-security plugin is installed, a codebase or branch scan goes to it first (Anthropic's, multi-agent,
   verified findings and patches; its licence forbids a copy, so a machine without the marketplace has only this).
   2026-12-09: plugin off in `settings/shared.json`;
-  the description adds how to turn it on for a project.
+  the description adds how to turn it on for a project (2026-12-24: in single quotes, it holds `: `).
 - Windows: both validators' `readFileWithinLimit` refused every input where Node has no `O_NOFOLLOW` or
   `O_NONBLOCK`, which is Windows, so no Windows audit could validate. Patched, each marked `Sinter local change`: on
   Windows a symlink is refused by `lstat`, the file opens read-only, and the opened file must be the one `lstat` saw

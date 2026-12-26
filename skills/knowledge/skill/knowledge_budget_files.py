@@ -2,7 +2,7 @@
 
 Imports nothing from knowledge_budget: every limit (byte cap, git timeout) is a required parameter, KB passes its
 constants. Guards:
-- Read: realpath inside the root's realpath (component-wise `commonpath` on normcased paths, never a string prefix),
+- Read: a path that leads to another host than the root's is never opened; realpath inside the root's realpath (component-wise `commonpath` on normcased paths, never a string prefix),
   regular files only (FIFO, device, folder never opened), at most `cap` bytes, one normalising decode.
 - Git: every call through `git()`; hostile repo config (a project folder from anywhere) must not run a program.
   Keys and reasoning: Sinter's rule-budget evidence, git-keys.md.
@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from knowledge_links import leads_to_network
 
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 READ_CHUNK = 1 << 16
@@ -37,7 +39,8 @@ REPOSITORY_ENV = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRE
                   'GIT_DISCOVERY_ACROSS_FILESYSTEM', 'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS',
                   'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS')
 NOT_A_TREE = ('not a git repository', 'dubious ownership', 'must be run in a work tree')
-START_PATHSPECS = (':(glob)**/CLAUDE.md', ':(glob)**/CLAUDE.local.md', ':(glob)**/.claude/rules/**')
+START_PATHSPECS = (':(glob)**/CLAUDE.md', ':(glob)**/CLAUDE.local.md', ':(glob)**/AGENTS.md',
+                   ':(glob)**/.claude/rules/**')
 FILE_MODES = ('100644', '100755')  # a tree entry that is a file: never 040000 folder, 160000 submodule, 120000 link
 
 
@@ -70,6 +73,10 @@ class GitTimeout(CannotList):
 
 
 def inside(path: Path, root: Path) -> bool:
+    return not leads_to_network(path, root) and _really_inside(path, root)
+
+
+def _really_inside(path: Path, root: Path) -> bool:
     try:
         real_path = os.path.normcase(os.path.realpath(path))
         real_root = os.path.normcase(os.path.realpath(root))
@@ -95,8 +102,10 @@ def normalise(data: bytes) -> str:
 def read_inside(path: Path, root: Path, cap: int) -> tuple[str, int] | None:
     """(text of at most `cap` bytes, st_size); None when outside the root, a link out, missing or not a regular file.
     Raises Unreadable on a read error, NotUtf8."""
+    if leads_to_network(path, root):  # before realpath, which follows the link
+        return None
     real = os.path.realpath(path)
-    if not inside(Path(real), root):
+    if not _really_inside(Path(real), root):
         return None
     return _read_regular(path, real, cap)
 
@@ -287,8 +296,8 @@ def is_ignored(top: Path, path: str, timeout: float) -> bool:
 
 
 def ignored_start_files(top: Path, timeout: float) -> list[str] | None:
-    """Git-ignored CLAUDE.md, CLAUDE.local.md and `.claude/rules/` files below `top` (start folders never in the file
-    list); None past `timeout`."""
+    """Git-ignored CLAUDE.md, CLAUDE.local.md, AGENTS.md and `.claude/rules/` files below `top` (start folders never in
+    the file list); None past `timeout`."""
     try:
         listed = git(top, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', *START_PATHSPECS,
                      timeout=timeout)

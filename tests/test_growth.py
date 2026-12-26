@@ -36,6 +36,7 @@ def shape(size):
 
 
 PAIR = [4000, 1000, 4000]  # one measurement after the floor loop: scaled, scale 1, scaled
+PASSED = PAIR[:2]  # under the bound: a second scaled run can only lower the ratio, never change the answer
 
 
 def mixed(n):
@@ -59,7 +60,7 @@ def test_a_slow_scaled_run_on_linear_code_is_measured_again(clock):
     load = lambda call, n: 1.57 if call in (4, 6) else 1.0
     single, scaled, ratio = measured(clock, linear, load)
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
-    assert clock.lengths == [1000] * 3 + PAIR * 2
+    assert clock.lengths == [1000] * 3 + PAIR + PASSED
 
 
 def test_load_on_the_first_two_scaled_pairs_is_measured_again_until_it_clears(clock):
@@ -68,7 +69,7 @@ def test_load_on_the_first_two_scaled_pairs_is_measured_again_until_it_clears(cl
     load = lambda call, n: 1.6 if call in (4, 6, 7, 9) else 1.0
     single, scaled, ratio = measured(clock, linear, load)
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
-    assert clock.lengths == [1000] * 3 + PAIR * 3
+    assert clock.lengths == [1000] * 3 + PAIR * 2 + PASSED
 
 
 def test_quadratic_code_stays_over_the_bound_after_every_retry(clock):
@@ -83,14 +84,14 @@ def test_the_second_measurement_reuses_the_size_after_the_floor_doubling(clock):
     cost = lambda n: 6e-6 * n
     load = lambda call, n: 1.6 if call in (10, 12) else 1.0  # first scaled runs (n = 16000) under load: measured again
     single, scaled, ratio = measured(clock, cost, load)
-    assert clock.lengths == [1000] * 3 + [2000] * 3 + [4000] * 3 + [16000, 4000, 16000] * 2
+    assert clock.lengths == [1000] * 3 + [2000] * 3 + [4000] * 3 + [16000, 4000, 16000] + [16000, 4000]
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
 
 
 def test_a_larger_factor_scales_the_run_and_the_bound(clock):
     assert growth.growth_bound() == growth.GROWTH_BOUND and growth.growth_bound(8) == 2 * growth.GROWTH_BOUND
     single, scaled, ratio = measured(clock, linear, lambda call, n: 1.0, 8)
-    assert ratio == pytest.approx(8.0, rel=1e-6) and clock.lengths == [1000] * 3 + [8000, 1000, 8000], (single, scaled)
+    assert ratio == pytest.approx(8.0, rel=1e-6) and clock.lengths == [1000] * 3 + [8000, 1000], (single, scaled)
     clock.lengths.clear()
     single, scaled, ratio = measured(clock, mixed, lambda call, n: 1.0, 8)
     assert ratio >= growth.growth_bound(8), (single, scaled)  # x9.2 at 4 -> about x32 at 8
@@ -101,8 +102,18 @@ def test_the_floor_doubling_stops_before_a_scaled_text_would_reach_the_cap(clock
     the cap 12000."""
     single, scaled, ratio = growth.growth(shape, clock.judge(lambda n: 6e-6 * n, lambda call, n: 1.0), 4,
                                           lambda: clock.now, lambda: clock.now, max_length=12000)
-    assert clock.lengths == [1000] * 3 + [2000] * 3 + [8000, 2000, 8000]
+    assert clock.lengths == [1000] * 3 + [2000] * 3 + [8000, 2000]
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
+
+
+def test_only_a_heavy_judge_is_measured_on_less_than_the_base(clock):
+    """Started at a quarter of BASE: 250 characters at 1 ms each are heavy and stay; at 0.1 ms the size doubles to BASE."""
+    start = growth.BASE / 4
+    for cost, lengths in ((1e-3, [250] * 3 + [1000, 250]), (1e-4, [250] * 3 + [500] * 3 + [1000] * 3 + PASSED)):
+        clock.lengths.clear()
+        growth.growth(shape, clock.judge(lambda n: cost * n, lambda call, n: 1.0), 4, lambda: clock.now,
+                      lambda: clock.now, base=start)
+        assert clock.lengths == lengths
 
 
 def test_a_scaled_text_at_or_over_the_cap_is_an_error_never_a_timing(clock):

@@ -14,7 +14,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from sinterlib import config, plan
+from sinterlib import plan, roots
 
 CACHE = 'update-check.json'  # written by sinter.py update --check, beside installed.json
 RECORD_KEYS = ('sinter', 'cide')  # installed.json: the clone's path; 'cide' = an old install's key (reader)
@@ -31,7 +31,7 @@ REF_HOPS = 5  # a symbolic ref pointing at another: followed this far, then give
 
 def _state_folder(env: Mapping[str, str]) -> Path:
     """The install record's folder, where update --check writes its cache (update_check.cache_path)."""
-    return plan.record_path(config.config_dir(env)).parent
+    return plan.record_path(roots.work_root(env)).parent
 
 
 def update_notice(env: Mapping[str, str]) -> dict | None:

@@ -19,7 +19,7 @@ from testing_waits import record_wait
 def wait_turn(env: Mapping[str, str], key: str, project: Path | str, say: Callable[[str], None],
               clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
               now_ns: Callable[[], int] = time.time_ns, records: Path | None = None) -> int:
-    """`turn --wait`: a present ticket in first-come order, for a flat CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS. 0: head
+    """`turn --wait`: a present ticket in queue order, for a flat CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS. 0: head
     and the ticket's need fits now (a reservation keeps its run's need; a fresh ticket needs every slot), by the same
     try as the real run, every lock let go at once: the ticket stays, touched now, for the real run to adopt by key
     within RESERVE_S (newcomers yield to it meanwhile). 75: still waiting, the ticket kept, the line naming what it
@@ -31,7 +31,7 @@ def wait_turn(env: Mapping[str, str], key: str, project: Path | str, say: Callab
             say('turn --wait: started by the run that holds the turn: go ahead')
             return 0
         queue = Queue(where, now_ns, sleep)
-        ticket = queue.join(key, 0.0)  # need None: an adopted reservation keeps its run's need
+        ticket = queue.join(key, None)  # an adopted reservation keeps its run's length and need
     except (OSError, RuntimeError) as err:  # RuntimeError: no home folder
         say(f'turn --wait: test turn queue unavailable ({err}): go ahead, unqueued')
         return 0
@@ -68,7 +68,7 @@ def wait_turn(env: Mapping[str, str], key: str, project: Path | str, say: Callab
 
 
 def add_parser(commands: Any) -> None:
-    turn = commands.add_parser('turn', help="the machine's test turn, first-come; runs no tests, writes no run record")
+    turn = commands.add_parser('turn', help="the machine's test turn, in queue order; runs no tests, writes no run record")
     turn.add_argument('--wait', action='store_true', required=True,
                       help=f"wait in the foreground (tool timeout {CALL_LIMIT_SECONDS} s) for this worktree's place; "
                            'exit 0: run at once, 75: still held, the place kept')

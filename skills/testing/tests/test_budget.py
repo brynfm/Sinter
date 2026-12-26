@@ -313,7 +313,8 @@ def test_memory_for_one_worker_runs_in_process_with_the_timeout_scaled(project, 
     project.mp.setattr(testing, 'start_command', spy)
     assert project.run('--target', 'a').code == 0
     assert argv_seen(tmp_path) == [['--numprocesses=0', 'a']]
-    assert limits == [testing._timeout(testing.load_config(project.repo.path), 'a') * 4]
+    scaled = testing._timeout(testing.load_config(project.repo.path), 'a') * 4
+    assert limits == [min(scaled, testing_short.LANE_TIMEOUT_SECONDS)]  # 60 s: it runs in the short lane
     assert run_lines(project)[0]['workers'] == {'asked': 4, 'used': 0, 'why': 'memory'}
 
 

@@ -2,16 +2,20 @@
 // starts it over.
 
 import type { EngineInterface } from 'claude-code'
+import type { JobOwner } from './advance.ts'
 import type { Desk, Running } from './agents.ts'
-import type { BoardFableGuard as FableGuard, BoardJob, Here, RequestResult } from './board.ts'
+import type { BoardFableGuard as FableGuard, DashboardData, Here, RequestResult } from './board.ts'
 import type { Stamps } from './changes.ts'
 import type { DayRoll, Memory } from './decide.ts'
 import type { Held, Told } from './fable.ts'
+import { addToLog, clearOldLogs, MOD_LOG_LINES } from './modlog.ts'
+import type { Retry } from './storelook.ts'
 import type { Platform, Program } from './toast.ts'
 
 export const MIN = 60_000
 
 const LOG_LINES = 20
+const CLEAR_LOGS_MS = 24 * 60 * MIN
 
 export const slashes = (path: string) => path.replace(/\\/g, '/')
 export const iso = (ms: number) => new Date(ms).toISOString()
@@ -43,6 +47,38 @@ export const live = {
   refusedWake: null as { keys: string[]; before: BeforeWake } | null,
   dashboard: null as string | null, // the project's dashboard folder, while this session is its coordinator
   seatNotice: null as string | null, // j765 D5: the seat-gone line, waiting for the next prompt
+  // The look for an offer of the coordinator's seat (seatmove.ts), every chat:
+  seatFolder: null as string | null, // the last board's project's session files; null: none read, this chat's own folder
+  seatStamp: null as string | null, // the conversation and stamp last answered for
+  seatAsk: false, // ask at the next look though the stamp did not change
+  seatLooking: false,
+  seatRetry: { stamp: null, failures: 0, askedAt: 0 } as Retry,
+  seatMovedTold: null as string | null, // the move of a seat the user moved away, once it was said
+  seatTold: null as string | null, // the offer (its `made`) this chat was prompted for
+  seatWoken: null as string | null, // the wake this chat was prompted for
+  seatNoticeIn: null as string | null, // the notice the running turn's prompt took in
+  // The look for the user's backup coordinator (seatmove.ts), every chat:
+  backupLookAt: null as number | null, // when this chat looks next; null: not planned yet
+  backupAgain: false, // that look is the second one of a case, due whatever the mark's age
+  backupLooking: false,
+  // The look for what a coordinator outside Claude gave this chat (wakelook.ts), every chat:
+  wakeLooking: false,
+  wakeIn: null as string | null, // the conversation that is looked for
+  wakeSeen: null as number | null, // the time of its file at the last look
+  wakeDue: false, // sessions.py is to be asked once the chat is idle
+  wakeAgainAt: null as number | null, // when it is to be asked again; null: it named no time
+  wakeFound: false, // an ask of this conversation found something
+  // A claim whose prompt the chat was no longer free for: since when, and when it is judged again.
+  wakeKept: null as { at: number; askAt: number } | null,
+  wakeGivenAt: null as number | null, // when such a prompt last went in
+  wakeStopped: false, // the user interrupted the last turn and typed nothing since
+  wakeSubmits: [] as number[], // the last hour's prompts
+  wakeRetry: { stamp: null, failures: 0, askedAt: 0 } as Retry,
+  promptsEntering: [] as { at: number }[], // prompts of the mod's own that have not entered yet (idle.ts)
+  // The turn's newest prompt: whether the user's words, and when such words last entered this turn; null: unknown.
+  newestPrompt: null as { isSpoken: boolean; spokenAt: number | null } | null,
+  // The user's prompts that may start a later turn: typed over a running one, or a slash command's line.
+  typedOver: [] as { text: string; at: number }[],
   firstTickAt: null as number | null, // this load's first tick: live.json keeps missing rows LIVE_GRACE_MS after it
   roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
   claudeSessions: null as string | null, // Claude Code's `<config>/sessions` folder, listed by the beat for busy/idle changes
@@ -50,6 +86,7 @@ export const live = {
   loopToldAt: null as number | null, // a tick told the model to end its /loop: ticks within LOOP_TELL_MS are dropped
   gates: [] as RegExp[], // the board's gate patterns (R15)
   badGates: '', // the patterns last named as unreadable
+  page: null as DashboardData | null, // the data file as this load last wrote it
   pageStamp: null as string | null, // the mod's page files when last copied (j166)
   log: [] as string[],
   tick: 0, // the running tick's number: a tick given up as stale finds a newer number and changes nothing
@@ -118,8 +155,10 @@ export const live = {
   terminalNote: null as string | null, // why the pane's last Open terminal opened none; cleared by the next press
   agents: new Map() as Running, // this session's agents running now (agents.ts)
   agentStops: new Map<string, number>(), // API-error stops per agent id (agents.ts agentStopped, j173)
-  agentsSaved: null as number | null, // the count `sessions.py agents` last saved; null: none yet by this load
+  agentsSaved: null as number | null, // the count `sessions.py agents` last saved; null: none yet, or unsure
+  agentsRetryMs: 0, // no save before this: the last one failed; 0: it did not
   agentsQueued: false, // a save waits for the burst to settle
+  agentsSaving: false, // a save is under way: up to a minute when the run hangs
   agentsChain: Promise.resolve(), // one save at a time, in order
   desk: new Map() as Desk, // the helper desk's per-agent records (agents.ts, j775 D1)
   deskPending: { ids: [] as string[], cost: 0 }, // seen since the last write of the conversation total
@@ -134,17 +173,61 @@ export const live = {
   loopChain: Promise.resolve() as Promise<unknown>, // one /loop end at a time: an overlapping tick sees the first's result
   advanceSaid: '', // the last advance failure noted: told once per change
   addressNames: new Map<string, string>(), // session names by addressKey, from every advance answer: a Done's sender
-  jobs: [] as BoardJob[], // the last board's jobs: a Done with no wrapper is its first job's owner's
+  jobs: [] as JobOwner[], // the last board's jobs, in the coordinator's chat: a Done with no wrapper is its first job's owner's
   dayOpen: false, // the last board's day open, paused or not: a closed day wakes for no digest, so its Dones go through
   saidDoneShape: false,
   heldChain: Promise.resolve() as Promise<unknown>, // the held Dones' reads and writes, one at a time
   heldMoved: false, // this load moved an older load's $.state list to the store
   mode: null as string | null, // the last board's project mode (j68): `autonomous` rolls the day each tick
   roll: null as DayRoll | null, // a roll that opened a day, kept until remember stores decide's memory (a failed tick waits)
+  logPending: [] as string[], // noted, not yet in this chat's log file (modlog.ts)
+  logChain: Promise.resolve() as Promise<unknown>, // the log files' work, one at a time, in order; nobody waits for it
+  logsClearedAt: null as number | null, // when this load last cleared old log files
 }
 
+// The last lines for the page, and each one to the chat's log file. A failed write is never noted: it would loop.
 export async function note($: EngineInterface, line: string) {
-  live.log = [...live.log, `${iso(await $.clock.now())} ${line}`].slice(-LOG_LINES)
+  const said = `${iso(await $.clock.now())} ${line}`
+  live.log = [...live.log, said].slice(-LOG_LINES)
+  live.logPending = [...live.logPending, said].slice(-MOD_LOG_LINES)
+  flushLog($)
+}
+
+// Also once a round (steps.ts tidy): lines that waited for the project, or for a failed write, need no next note.
+export function flushLog($: EngineInterface) {
+  live.logChain = live.logChain.then(() => writeLog($)).catch(() => {})
+}
+
+// The log files' folder, below the main folder's session files for a chat in a worktree; null: no such files here, and
+// a log never makes them.
+async function logFolder($: EngineInterface): Promise<string | null> {
+  const roles = live.seatFolder ?? `${slashes(await $.session.root())}/.claude/session-roles`
+  return (await $.fs.stat(roles).catch(() => null)) && `${roles}/mod-log`
+}
+
+// Before the first look at the project's agreement (`agreed` null) the lines wait, as after a failed write.
+async function writeLog($: EngineInterface) {
+  if (live.agreed === false) live.logPending = []
+  if (!live.agreed || live.logPending.length === 0) return
+  const folder = await logFolder($)
+  if (folder === null) return
+  const lines = live.logPending
+  live.logPending = []
+  try {
+    await addToLog($, folder, await $.session.id(), lines)
+  } catch {
+    live.logPending = [...lines, ...live.logPending].slice(-MOD_LOG_LINES)
+  }
+}
+
+// Once a day per load, off the tick's path: the files of chats long quiet.
+export function tidyLogs($: EngineInterface, now: number) {
+  if (live.logsClearedAt !== null && now - live.logsClearedAt < CLEAR_LOGS_MS) return
+  live.logsClearedAt = now
+  live.logChain = live.logChain.then(async () => {
+    const folder = await logFolder($)
+    if (folder !== null) await clearOldLogs($, folder, now)
+  }).catch(() => {}) // no such folder yet
 }
 
 // F4: what a wake itself sets in memory beyond `delivered`: a refused wake puts these back. news: the lines it carried.

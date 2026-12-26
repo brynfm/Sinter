@@ -6,7 +6,10 @@ path (its fix needs it).
 The shim (T6, privacy_hooks_install: installed there, its names re-exported here) runs `python privacy_hooks.py <hook>
 [git's arguments]` in the repo; prepush_scan's entry calls pre_push. privacy.json absent or `mode` false: the commit
 hooks pass, pre-push runs prepush_scan's path (P15). pre-push runs the role fence first (j508 D7: role_fence). Stdlib
-plus privacy_* / outside_hook_privacy / prepush_scan / role_fence / role_identity / role_console / pid_namespace only: never a sessions module."""
+plus git_start / privacy_* / outside_hook_privacy / prepush_scan / push_range / role_fence / role_identity /
+role_console / pid_namespace only: never a sessions module.
+
+`privacy_hooks.py renew`, run by a person in a project: our hooks there are written again; exit 0, or 1 when refused."""
 from __future__ import annotations
 
 import os
@@ -19,19 +22,19 @@ import prepush_scan
 import role_fence
 from outside_hook_privacy import read_config
 from privacy_commits import (EMAIL_KIND, WARNING_KINDS, ZERO_SHA, GitFailed, Scope, git, mode_of, objects,
-                             path_kinds, run_git, scan_commits, scope_of, staged, tag_findings)
+                             path_kinds, scan_commits, scope_of, staged, tag_findings)
 from privacy_config import identity_ok, real_identity
 from privacy_hooks_install import (CHAIN_LINE, CHANGED, FIX, GUARDED_LINE, HOOKS, HOOKS_PY, MARKER,  # noqa: F401
-                                   SHARED, Change, HooksRefused, NotShell, SharedHooks, apply_changes, chain_block,
-                                   diff_text,
+                                   RENEW, SHARED, Change, HooksRefused, NotShell, SharedHooks, apply_changes,
+                                   chain_block, diff_text,
                                    guard_block, hook_state, hooks_active, install, install_plan, is_ours, place_of,
-                                   sh_quoted, shim_text, uninstall)
+                                   renew, sh_quoted, shim_text, uninstall)
 from privacy_scan import Finding, scan_text, shown
+from push_range import NOT_GIVEN, Held, NotGiven, PushAddress
 
 SCISSORS = re.compile(rb'^\S{1,2} -{24} >8 -{24}\r?$', re.MULTILINE)  # git's cut line (commit -v): no message below
 # commit -v writes its diff below the cut line; `commit -m` keeps a cut-shaped line as message (cleanup whitespace)
 VERBOSE_DIFF = re.compile(rb'^diff --git ', re.MULTILINE)
-REMOTE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')  # glob-free: `--remotes=<name>` reads that remote's refs only
 NOT_PROJECT_IDENTITY = 'identity is neither the privacy.json identity nor the accepted real pair'
 LEGEND = 'no name is shown; U<n>/P<n> = line n of your names list / the project list'
 
@@ -74,30 +77,38 @@ def pre_push(root: Path, remote: str, url: str, stdin_lines: list[str]) -> int:
     trees pushed, ref names. Mode off: prepush_scan's path, lists when present (P15). The role fence first: refused
     -> its exit, nothing scanned."""
     refused = role_fence.push_gate(root, os.environ, stdin_lines, remote, url)
-    if refused:
-        return refused
+    return refused or scan_only(root, remote, url, stdin_lines)
+
+
+def scan_only(root: Path, remote: str, url: str, stdin_lines: list[str],
+              held: Held | NotGiven = NOT_GIVEN) -> int:
+    """pre_push after its fence."""
     scope = None
     try:
         if not mode_of(read_config(root)):
-            return prepush_scan.run_today(root, remote, url, stdin_lines)
+            return prepush_scan.run_today(root, remote, url, stdin_lines, held=held)
         scope = scope_of(root, os.environ)
-        found = push_findings(root, remote, stdin_lines, scope, real_identity(root))
+        print(f'privacy pre-push: {scope.loaded}', file=sys.stderr)
+        found = push_findings(root, url, stdin_lines, scope, real_identity(root), held=held)
     except Exception as error:
         return _failed('pre-push', error, scope)
     return _report('pre-push', 'push refused', found)
 
 
-def push_findings(root: Path, remote: str, lines: list[str], scope: Scope, accepted: str | None) -> list[Finding]:
-    """Findings for git's pre-push input lines (`<local ref> <sha> <remote ref> <sha>`); a delete pushes nothing."""
+def push_findings(root: Path, url: str, lines: list[str], scope: Scope, accepted: str | None,
+                  held: Held | NotGiven = NOT_GIVEN) -> list[Finding]:
+    """Findings for git's pre-push input lines (`<local ref> <sha> <remote ref> <sha>`); a delete pushes nothing.
+    `held`: the ids the push address named (push_range)."""
     found: list[Finding] = []
     commits: list[str] = []
+    server = PushAddress(root, url, lines, held)
     for entry in lines:
         if not entry.strip():
             continue
         fields = entry.split()
         if len(fields) != 4:
             raise ValueError('pre-push input not understood: four fields a line expected')
-        local_ref, local_sha, remote_ref, remote_sha = fields
+        local_ref, local_sha, remote_ref, _ = fields
         if ZERO_SHA.fullmatch(local_sha):
             continue
         for ref in dict.fromkeys((local_ref, remote_ref)):
@@ -114,7 +125,7 @@ def push_findings(root: Path, remote: str, lines: list[str], scope: Scope, accep
             sha = target.group(1).decode('ascii')
             kind = _type(root, sha)
         if kind == 'commit':
-            commits += _missing(root, sha, remote, remote_sha)
+            commits += server.lacks(sha)
         elif kind == 'blob':
             found += _whole(f'{label} (blob)', objects(root, [sha])[sha], scope)
         elif kind == 'tree':  # each entry: path name, D10/D11 path rules, a blob's contents
@@ -138,14 +149,6 @@ def _whole(where: str, data: bytes, scope: Scope) -> list[Finding]:
 
 def _type(root: Path, sha: str) -> str:
     return git(root, 'cat-file', '-t', sha).decode('ascii', 'replace').strip()
-
-
-def _missing(root: Path, sha: str, remote: str, remote_sha: str) -> list[str]:
-    """Commits reachable from `sha` the remote lacks: not on its remote-tracking refs, not under its old value."""
-    negatives = [f'--remotes={remote}'] if REMOTE_NAME.fullmatch(remote) else []
-    if not ZERO_SHA.fullmatch(remote_sha) and run_git(root, 'cat-file', '-e', f'{remote_sha}^{{commit}}').returncode == 0:
-        negatives.append(remote_sha)
-    return git(root, 'rev-list', sha, '--not', *negatives).decode('ascii').split()
 
 
 def _identity(root: Path) -> list[Finding]:
@@ -178,11 +181,23 @@ def _failed(hook: str, error: Exception, scope: Scope | None) -> int:
     return 2
 
 
+def _renew() -> int:
+    try:
+        lines = renew(prepush_scan.top_level())
+    except Exception as error:
+        print(f'git hooks not written: {error}', file=sys.stderr)
+        return 1
+    print('\n'.join(lines) or "This project has no git hooks of Sinter's: nothing written.")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # Windows: an exe in the repo never runs as git
     reconfigure = getattr(sys.stderr, 'reconfigure', None)
     if reconfigure is not None:
         reconfigure(encoding='utf-8', errors='replace')
+    if argv[1:] == [RENEW]:
+        return _renew()
     hook = argv[1] if len(argv) > 1 else ''
     try:
         if hook not in HOOKS or (hook != 'pre-commit' and len(argv) < 3):

@@ -1,4 +1,6 @@
 """Tests for the rule budget (j278): what one rule file, one file read and every session load, as warnings."""
+import pytest
+
 import knowledge
 import knowledge_budget as budget
 
@@ -142,3 +144,60 @@ def test_report_lines_are_unchanged_on_a_project_with_every_line_kind(write, pro
         'always loaded: CLAUDE.md + 1 rule file without paths:, ~866 tokens, over 800',
         f'CLAUDE.md: 30 index lines pointing into rule files, over CLAUDE_INDEX_LINES ({budget.CLAUDE_INDEX_LINES}): '
         'one line per topic folder of .claude/rules/areas/, never one per area file or section']
+
+
+# --- the guide: CLAUDE.md with text of its own, else AGENTS.md (j614) ---------------------------------------------
+
+HUGE = 100_000
+
+
+def test_an_agents_md_alone_is_counted_and_named(write, project, monkeypatch):
+    monkeypatch.setattr(budget, '_no_memory_above', lambda root: True)  # whatever lies above the temp folder
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    write('AGENTS.md', index_text(budget.CLAUDE_INDEX_LINES + 1) + BIG)
+    always, index = budget.report(project, rule_tokens=HUGE, read_tokens=HUGE, always_tokens=500)
+    assert always.startswith('always loaded: AGENTS.md + 0 rule files without paths:, ~')
+    assert index.startswith(f'AGENTS.md: {budget.CLAUDE_INDEX_LINES + 1} index lines')
+    assert budget.index_lines(project, budget.load_rules(project)) == budget.CLAUDE_INDEX_LINES + 1
+
+
+def test_an_agents_md_below_a_claude_md_that_shadows_it_is_not_counted(write, project, monkeypatch):
+    monkeypatch.setattr(budget, '_no_memory_above', lambda root: False)
+    write('AGENTS.md', BIG)
+    assert budget.report(project, rule_tokens=HUGE, read_tokens=HUGE, always_tokens=100) == []
+
+
+def test_a_claude_md_that_only_links_agents_md_is_reported_as_agents_md(write, project):
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    write('CLAUDE.md', '@AGENTS.md\n')
+    write('AGENTS.md', index_text(budget.CLAUDE_INDEX_LINES + 1) + BIG)
+    always, index = budget.report(project, rule_tokens=HUGE, read_tokens=HUGE, always_tokens=500)
+    assert always.startswith('always loaded: AGENTS.md + 0 rule files without paths:, ~')
+    assert index.startswith(f'AGENTS.md: {budget.CLAUDE_INDEX_LINES + 1} index lines')
+
+
+def test_an_agents_md_beside_a_claude_md_with_text_of_its_own_is_not_counted(write, project):
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    write('CLAUDE.md', '# Project\n')
+    write('AGENTS.md', index_text(budget.CLAUDE_INDEX_LINES + 1) + BIG)
+    assert budget.report(project, rule_tokens=HUGE, read_tokens=HUGE, always_tokens=500) == []
+    assert budget.index_lines(project, budget.load_rules(project)) == 0
+
+
+@pytest.mark.parametrize('root_text', [None, '', '@AGENTS.md\n'])
+def test_a_claude_md_in_the_claude_folder_is_counted_when_the_root_one_has_no_text(write, project, root_text):
+    """Fault: an empty root CLAUDE.md, or one that only links, hides the file whose text sessions follow."""
+    rule(write, 'areas/topic0.md', ['src/**'], body='one line\n')
+    if root_text is not None:
+        write('CLAUDE.md', root_text)
+    write('.claude/CLAUDE.md', index_text(budget.CLAUDE_INDEX_LINES + 1))
+    write('AGENTS.md', '# Other tools\n')
+    index, = budget.report(project, rule_tokens=HUGE, read_tokens=HUGE, always_tokens=HUGE)
+    assert index.startswith(f'.claude/CLAUDE.md: {budget.CLAUDE_INDEX_LINES + 1} index lines')
+
+
+def test_an_agents_md_that_leads_to_another_host_is_not_opened(write, project, monkeypatch):
+    monkeypatch.setattr(budget, '_no_memory_above', lambda root: True)
+    monkeypatch.setattr(budget, 'leads_to_network', lambda path, root: path.name == 'AGENTS.md')
+    write('AGENTS.md', index_text(budget.CLAUDE_INDEX_LINES + 1) + BIG)
+    assert budget.report(project, rule_tokens=HUGE, read_tokens=HUGE, always_tokens=100) == []

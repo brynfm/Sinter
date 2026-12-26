@@ -2,6 +2,7 @@
 ~/.agents/skills/, the guard under ~/.codex/sinter/guard/, ~/.codex/hooks.json, ~/.codex/AGENTS.md. Write root = home,
 fenced to CODEX_PREFIXES + CODEX_IDS (inside_prefixes). Shared helpers come from antigravity (one source, plan P2)."""
 import ast
+import functools
 import hashlib
 import json
 import os
@@ -14,9 +15,11 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Mapping
 
-from sinterlib import config, shared_skills
-from sinterlib.antigravity import (  # noqa: F401 (P2: one source; claude_installed, STORE_STUB_PARTS re-exported)
-    STORE_STUB_PARTS, SINTER_SKILL_TEXT, SKILL_DIR_VARIABLE, claude_installed, find_interpreter, hook_command)
+from sinterlib import codex_rules, codex_texts, config, own_root, shared_skills
+from sinterlib.antigravity import STORE_STUB_PARTS, find_interpreter, hook_command  # noqa: F401 (re-exported)
+from sinterlib.codex_texts import (  # noqa: F401 (re-exported)
+    HARNESS_SKILLS, HARNESS_SOURCE, RUN_ID, SKILLS_DIR, missing_scripts, rewritten, run_command)
+from sinterlib.codex_texts import sinter_file as _sinter_file
 from sinterlib.config import CODEX, CODEX_PREFIXES, Refusal, Want, context_list_label, posix, traits
 from sinterlib.harness import SHARED_SKILL_RECORD
 
@@ -37,7 +40,6 @@ CODEX_SKILL_LIST_BYTES = 21760
 SKILL_LIST_OVER = ("The shared skills' descriptions are {size:,} bytes, over Codex's {limit:,}-byte skill list budget "
                    '(CODEX_SKILL_LIST_BYTES in sinterlib/codex.py), so Codex would drop some: shorten them or drop '
                    'skills from "skills" in {where}. Nothing was written.')
-HARNESS_SOURCE = 'harness/codex'
 AG_SOURCE = 'harness/antigravity'  # guard.py and its parts: one source with the Antigravity plugin
 AGENTS, HOOKS = '.codex/AGENTS.md', '.codex/hooks.json'
 GUARD_DIR = '.codex/sinter/guard/'
@@ -45,28 +47,29 @@ LAUNCHER = 'codex_hook.py'  # the one hook script (codex_guard.LAUNCHER: _guard_
 HOOK_SCRIPT = GUARD_DIR + LAUNCHER
 LAUNCHED_ID = '.codex/sinter/launched.json'  # codex_hook STATE + LAUNCHED_FILE: the hashes SessionStart compares
 # Events hooks.json registers, each running HOOK_SCRIPT; harness/codex/hooks.json holds them with their timeouts
-# (_hooks refuses a mismatch), AGENTS-head.md's Hooks line names them (test pins it). Role: the trust line's words.
-EVENTS = ('PreToolUse', 'SessionStart')
+# (_hooks refuses a mismatch). Role: the trust line's words.
+EVENTS = ('PreToolUse', 'SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd')
+QUIET_EVENTS = EVENTS[2:]  # hooks.json's {quiet_command}: Codex takes a hook that fails here as "blocked"
+# Runs the launcher as `python <path>` does, and ends clean when it is gone (removed, or taken by an antivirus):
+# python's own exit 2 would refuse every prompt and every end of a turn. Codex's trust covers this text: a change asks
+# again.
+QUIET_START = ('-c "import os,runpy,sys;del sys.argv[0];os.path.isfile(sys.argv[0]) and '
+               'runpy.run_path(sys.argv[0],run_name=\'__main__\')"')
 EVENT_ROLES = {'PreToolUse': 'judges each shell command',
                'SessionStart': 'reports a guard that is off, hook files changed since install, a guard not '
-                               "proven here, and whether the project's .claude/privacy.json marks private files"}
-SKILLS_DIR = '.agents/skills/'
+                               "proven here, whether the project's .claude/privacy.json marks private files, and "
+                               "the chat's handoff file, whose note it gives back after a compaction; undoes a "
+                               "write to the project's Sinter store that was stopped half way",
+               'UserPromptSubmit': 'does nothing yet', 'Stop': 'undoes such a stopped write',
+               'SessionEnd': 'does nothing yet'}
 ROLES_SKILL = SKILLS_DIR + 'sinter-roles/SKILL.md'
 HEAD_SOURCE = 'AGENTS-head.md'  # under HARNESS_SOURCE
 OWN_FILE = '.codex/sinter/own.md'  # the machine's own text, appended raw (spec d342 Q3, plan P8)
 ROLE_SOURCE = 'skills/sessions/skill/sessions_role.py'  # AGENTS_LINE, read by ast (no Sinter code runs to plan)
-SESSIONS_SCRIPT = 'skills/sessions/sessions.py'  # under the Claude config: Codex runs that copy
-PREFIX_PLACEHOLDER = b'{sessions_command}'
-SESSIONS_COMMAND_UNSAFE = ('The sessions command for Codex ({command}) holds {character}: a Codex chat pastes it into '
-                           'shell lines, so each of its two paths may hold only letters, digits, spaces and _ . / : - '
-                           'past its first character. Set "python" in the machine list to such a path, and keep the '
-                           'Claude config path to them too. Nothing was written.')
 # Guard files from the Antigravity folder, in write order (guard.py loads its parts: they land first)
-AG_GUARD_FILES = ('guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py',
-                  'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py',
-                  'guard.py')
-LEFT_OUT_LINE = ("Left out for Codex: the testing skill and rule. Their run record lives outside the project, where "
-                 "Codex's sandbox cannot write; the session landing the work runs the tests.")
+AG_GUARD_FILES = ('guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py', 'guard_requests.py',
+                  'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py',
+                  'guard_git.py', 'guard.py')
 HOOK_PATH_SPACED = ('The Codex hook command {command} holds a space. On Windows a hook line with quoted paths can break '
                     'when the shell strips the outer quotes, so the command guard would fail on every command. Set '
                     '"python" in the machine list to an interpreter path without a space (an 8.3 short name avoids '
@@ -78,6 +81,9 @@ GUARD_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\.py')
 # codex_hook.PRIVACY_FILES (test pins it). Not guard files: never in the proof, never "guard OFF" when missing.
 PRIVACY_SOURCE = 'skills/sessions/skill'
 PRIVACY_FILES = ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_privacy.py')
+FOLD_SOURCE, FOLD_FILE = 'skills/testing/skill', 'testing_fold.py'  # SessionStart's test records (codex_hook.FOLD_FILE)
+CHAT_FILE = 'chat_hook.py'  # SessionStart's handoff lines, from PRIVACY_SOURCE (codex_hook.CHAT_FILE)
+BESIDE_FILES = (*PRIVACY_FILES, FOLD_FILE, CHAT_FILE)  # beside the guard, no part of it
 
 
 def _guard_files(ctx) -> tuple:
@@ -92,6 +98,7 @@ def _guard_files(ctx) -> tuple:
     return names
 
 
+@functools.cache
 def _literal(data: bytes, name: str, source: str):
     """A module-level `name = <literal>` from Python source text; Refusal when absent or not a literal."""
     try:
@@ -105,8 +112,8 @@ def _literal(data: bytes, name: str, source: str):
 
 
 def inside_prefixes(home: Path, item_id: str) -> bool:
-    """I4: may Sinter write or remove `item_id` (home-relative, `/`)? Only an id in CODEX_IDS, the shared skill record
-    or under a CODEX_PREFIXES folder, no `\\`, not absolute, no empty, `.` or `..` part, and resolving (links followed)
+    """I4: may Sinter write or remove `item_id` (home-relative, `/`)? Only an id in CODEX_IDS, one of the
+    shared records, the launcher or an id under a CODEX_PREFIXES folder, no `\\`, not absolute, no empty, `.` or `..` part, and resolving (links followed)
     under its folder."""
     if not item_id or '\\' in item_id or item_id.startswith('/') or DRIVE.match(item_id) \
             or PurePosixPath(item_id).is_absolute() or PureWindowsPath(item_id).is_absolute():
@@ -115,12 +122,14 @@ def inside_prefixes(home: Path, item_id: str) -> bool:
         return False
     if item_id in CODEX_IDS:
         base = '.codex'
-    elif item_id == SHARED_SKILL_RECORD:
+    elif item_id in (SHARED_SKILL_RECORD, own_root.RECORD, own_root.LAUNCHER):
         base = '.agents/sinter'
     else:
         base = next((prefix.rstrip('/') for prefix in CODEX_PREFIXES if item_id.startswith(prefix)), None)
         if base is None:
             return False
+    if base == own_root.OWN and item_id != own_root.MARK and not item_id.startswith(own_root.SKILLS_DIR):
+        return False  # the user's data beside the root's record
     return (home / item_id).resolve().is_relative_to((home / base).resolve())
 
 
@@ -139,46 +148,22 @@ def refuse_links(home: Path, ids: Iterable[str]) -> None:
                           'aside, then install.')
 
 
-def _codex_text():
-    """sessions_codex_text from this checkout's sessions skill, loaded by path as antigravity loads sessions_ag_text."""
-    folder = str(Path(__file__).resolve().parents[1] / 'skills' / 'sessions' / 'skill')
-    if folder not in sys.path:
-        sys.path.append(folder)  # last: nothing already importable is shadowed
-    import sessions_codex_text
-    return sessions_codex_text
-
-
-HARNESS_SKILLS = ('sinter-roles', 'sinter-check')  # shared skills from harness/codex/skills/
-
-
 def shipped_skills(ctx) -> list:
-    """Skill names this install puts under ~/.agents/skills/: the list's, then HARNESS_SKILLS."""
-    return [*ctx.machine.get('skills', []), *HARNESS_SKILLS]
+    """Skill names this install puts under ~/.agents/skills/: named_skills less those whose scripts are missing."""
+    missing = codex_texts.left_out(ctx)
+    return [name for name in codex_texts.named_skills(ctx) if name not in missing]
 
 
-def _rewritten(ctx, data: bytes, source: str) -> bytes:
-    """Codex rewrite, then refuse on any Claude path left (`source` named in the refusal)."""
-    from sinterlib import antigravity  # its leftover scan: one source with the Antigravity install
-    text = _codex_text()
-    data = text.rewrite_for_codex(data, text.codex_rewrites(ctx.values['home'], ctx.values['claude_config'],
-                                                            shipped_skills(ctx)))
-    for line, found in antigravity.leftover_lines(data):
-        raise Refusal(f'{source} line {line} still points at a Claude path ({found}): add its form to '
-                      'sessions_codex_text.codex_rewrites. Nothing was written.')
-    return data
-
-
-def _sinter_file(ctx, source: str) -> tuple[bytes, str]:
-    try:
-        return (ctx.sinter / source).read_bytes(), source
-    except OSError:
-        raise Refusal(f'{source} is missing in {posix(ctx.sinter)}: the Codex install needs it. Nothing was '
-                      'written.') from None
+def own_skills(ctx) -> list[str]:
+    """The skills Codex needs whole in Sinter's own root, where that is what it works from."""
+    return [name for name in codex_texts.named_skills(ctx) if name not in HARNESS_SKILLS]
 
 
 def rules_text(ctx) -> bytes:
     """The list's rules (config.rule_parts), each rewritten and scanned; over CODEX_RULES_LIMIT_BYTES refuses."""
-    data = b''.join(_rewritten(ctx, part, f'rules/{name}.md') for name, part in config.rule_parts(ctx))
+    apart = codex_rules.names(ctx)
+    data = b''.join(rewritten(ctx, part, f'rules/{name}.md') for name, part in config.rule_parts(ctx)
+                    if name not in apart)
     size = len(data)
     if size > CODEX_RULES_LIMIT_BYTES:
         raise Refusal(f'The rules for Codex are {size:,} bytes, {size - CODEX_RULES_LIMIT_BYTES:,} over the '
@@ -189,20 +174,16 @@ def rules_text(ctx) -> bytes:
 
 
 def agents_line(ctx) -> bytes:
-    """sessions_role.AGENTS_LINE (ast; one source) with `$HOME/.claude` -> the absolute Claude config, and its
-    `$CLAUDE_CONFIG_DIR` note off (the path already honours it). Appended after the leftover scan."""
+    """sessions_role.AGENTS_LINE (ast; one source), its command through run.py and its `$CLAUDE_CONFIG_DIR` note off
+    (run.py honours it). b'' where sinter-roles does not ship: the line needs the same script."""
+    if 'sinter-roles' not in shipped_skills(ctx):
+        return b''
     data, source = _sinter_file(ctx, ROLE_SOURCE)
     line = _literal(data, 'AGENTS_LINE', source)
     if not isinstance(line, str):
         raise Refusal(f'{source} holds no AGENTS_LINE text. Nothing was written.')
     line = line.replace(' (`$CLAUDE_CONFIG_DIR/skills/...` when set)', '')
-    return (line.replace('$HOME/.claude', ctx.values['claude_config']) + '\n').encode('utf-8')
-
-
-def skill_text(ctx, data: bytes, source: str, skill: str) -> bytes:
-    """A shipped skill's .md: rewritten and scanned, then `${CLAUDE_SKILL_DIR}` -> its absolute folder."""
-    folder = f"{ctx.values['home']}/{SKILLS_DIR}{skill}".encode('utf-8')
-    return _rewritten(ctx, data, source).replace(SKILL_DIR_VARIABLE, folder)
+    return rewritten(ctx, (line + '\n').encode('utf-8'), source)
 
 
 def _interpreter(ctx) -> str:
@@ -226,24 +207,17 @@ def refuse_spaced_hook_paths(interpreter: str, home: str, platform: str) -> None
 
 
 def desired_command(ctx) -> str:
-    """hooks.json's one command, under every event: the interpreter, -I, the launcher's absolute path (spaced paths
-    refused on Windows)."""
+    """hooks.json's command for the guard and the chat's start: the interpreter, -I, the launcher's absolute path
+    (spaced paths refused on Windows). Its script gone -> exit 2: shell commands stay blocked."""
     interpreter, home = _interpreter(ctx), ctx.values['home']
     refuse_spaced_hook_paths(interpreter, home, _platform())
     return hook_command(interpreter, f'{home}/{HOOK_SCRIPT}', isolated=True)
 
 
-def sessions_command(interpreter: str, claude_config: str) -> str:
-    """sinter-roles' `{sessions_command}`: the interpreter and the Claude tree's sessions.py, a path with whitespace
-    quoted (hook_command); any other character a shell line breaks on (antigravity.unsafe_character) refuses."""
-    from sinterlib.antigravity import _shown, unsafe_character  # one source with the Antigravity prefix check
-    script = f'{claude_config}/{SESSIONS_SCRIPT}'
-    command = hook_command(interpreter, script)
-    for path in (interpreter, script):
-        character = unsafe_character(re.sub(r'\s', '', path))
-        if character is not None:
-            raise Refusal(SESSIONS_COMMAND_UNSAFE.format(command=command, character=_shown(character)))
-    return command
+def quiet_command(command: str) -> str:
+    """hooks.json's command under QUIET_EVENTS, from desired_command's: the same interpreter and launcher."""
+    interpreter, script = command.split(' -I ', 1)
+    return f'{interpreter} -I {QUIET_START} {script}'
 
 
 def _hooks(ctx, command: str) -> Want:
@@ -256,7 +230,8 @@ def _hooks(ctx, command: str) -> Want:
     if not isinstance(events, dict) or tuple(events) != EVENTS:
         raise Refusal(f'{source} must register exactly these events, in this order: {", ".join(EVENTS)} (EVENTS in '
                       'sinterlib/codex.py). Nothing was written.')
-    return Want((json.dumps(config.expand(template, {'command': command}), indent=2) + '\n').encode('utf-8'), source)
+    return Want((json.dumps(config.expand(template, {'command': command, 'quiet_command': quiet_command(command)}),
+                            indent=2) + '\n').encode('utf-8'), source)
 
 
 def _paragraph(data: bytes) -> bytes:
@@ -266,11 +241,11 @@ def _paragraph(data: bytes) -> bytes:
 
 def _own(ctx) -> bytes:
     """~/.codex/sinter/own.md's bytes, raw; absent while a foreign AGENTS.md waits for its move (codex_checks.own_move,
-    written just before the apply) -> that file's bytes; else b''."""
-    try:
-        return (Path(ctx.values['home']) / OWN_FILE).read_bytes()
-    except OSError:
-        pass
+    written just before the apply) -> that file's bytes; else b''. There but unreadable: refused, or AGENTS.md would be
+    written without the person's text."""
+    own = config.read_if_there(Path(ctx.values['home']) / OWN_FILE)
+    if own is not None:
+        return own
     from sinterlib import codex_checks  # here: it imports this module
     from sinterlib import plan as planning
     move = codex_checks.own_move(ctx, planning.load_record(ctx.data))
@@ -278,47 +253,40 @@ def _own(ctx) -> bytes:
 
 
 def _agents(ctx) -> Want:
-    head, _ = _sinter_file(ctx, f'{HARNESS_SOURCE}/{HEAD_SOURCE}')
-    data = _paragraph(head) + _paragraph(rules_text(ctx)) + agents_line(ctx)
+    head = _sinter_file(ctx, f'{HARNESS_SOURCE}/{HEAD_SOURCE}')[0].replace(
+        codex_texts.RUN_PLACEHOLDER, codex_texts.command(ctx).encode('utf-8'))
+    data = _paragraph(head.rstrip(b'\n') + b'\n' + codex_rules.index(ctx)) + _paragraph(rules_text(ctx)) + agents_line(ctx)
     own = _own(ctx)
     return Want(data + (b'\n' + own if own else b''), 'rules')
 
 
 def desired(ctx) -> dict:
-    """Home-relative id -> Want, in write order: skills (SKILL.md last per skill; sinter-roles from the harness
-    folder), the privacy chain (PRIVACY_FILES), the guard (its parts before guard.py, guard.py before what loads it,
+    """Home-relative id -> Want, in write order: skills (texts only, SKILL.md last per skill), the
+    launcher and an own root's scripts (own_root adds their record), the rules on demand, run.py, the privacy chain (PRIVACY_FILES), the guard (its parts
+    before guard.py, guard.py before what loads it,
     the adapter last), hooks.json (it names the launcher; launched.json just before it), AGENTS.md last. Whatever the
     list's "install" mode (M10)."""
     if 'third_party' in ctx.machine:
         raise Refusal(f'"third_party" in {context_list_label(ctx)}: no third-party pack is built for Codex yet; remove '
                       'the key. Nothing was written.')
-    skills, sources = {}, {}  # name -> {file: bytes}: the shared skills (shared_skills.desired orders and checks them)
-    for rel, want in config.skills_wanted(ctx).items():
-        skill, file = rel.split('/', 2)[1:]
-        data = want.data
-        if SINTER_SKILL_TEXT.fullmatch(want.source):  # Sinter's .md; scripts keep theirs
-            data = skill_text(ctx, want.data, want.source, skill)
-        skills.setdefault(skill, {})[file] = data
-        if file == 'SKILL.md':
-            sources[skill] = want.source
-    interpreter = _interpreter(ctx)
     command = desired_command(ctx)
-    prefix = sessions_command(interpreter, ctx.values['claude_config']).encode('utf-8')
-    for skill in HARNESS_SKILLS:
-        raw, source = _sinter_file(ctx, f'{HARNESS_SOURCE}/skills/{skill}/SKILL.md')
-        skills[skill] = {'SKILL.md': skill_text(ctx, raw, source, skill).replace(PREFIX_PLACEHOLDER, prefix)}
-        sources[skill] = source
-    out = shared_skills.desired(CODEX, skills, sources)
+    skills, sources = codex_texts.skill_texts(ctx)  # shared_skills.desired orders and checks them
+    missing = codex_texts.left_out(ctx, skills)
+    out = shared_skills.desired(CODEX, {name: files for name, files in skills.items() if name not in missing}, sources)
     size = shared_skills.description_bytes(out)
     if size > CODEX_SKILL_LIST_BYTES:
         raise Refusal(SKILL_LIST_OVER.format(size=size, limit=CODEX_SKILL_LIST_BYTES, where=context_list_label(ctx)))
+    out.update(own_root.files(ctx, own_skills(ctx)))
+    out.update(codex_rules.files(ctx))
+    out[RUN_ID] = Want(*_sinter_file(ctx, f'{HARNESS_SOURCE}/run.py'))
     names = _guard_files(ctx)
     if names[-2:] != (LAUNCHER, 'codex_guard.py') or not set(AG_GUARD_FILES) <= set(names):
         raise Refusal(f'{ADAPTER_SOURCE} GUARD_FILES must hold {", ".join(AG_GUARD_FILES)} and end with {LAUNCHER}, '
                       'codex_guard.py. Nothing was written.')
-    guard_bytes = {}  # launched.json hashes these: the privacy files too (a changed one shows CHANGED_LINE)
-    for name in PRIVACY_FILES:
-        out[GUARD_DIR + name] = Want(*_sinter_file(ctx, f'{PRIVACY_SOURCE}/{name}'))
+    guard_bytes = {}  # launched.json hashes these: BESIDE_FILES too (a changed one shows CHANGED_LINE)
+    for name in BESIDE_FILES:
+        source = FOLD_SOURCE if name == FOLD_FILE else PRIVACY_SOURCE
+        out[GUARD_DIR + name] = Want(*_sinter_file(ctx, f'{source}/{name}'))
         guard_bytes[name] = out[GUARD_DIR + name].data
     for name in [*AG_GUARD_FILES, *(name for name in names if name not in AG_GUARD_FILES)]:
         folder = AG_SOURCE if name in AG_GUARD_FILES else HARNESS_SOURCE
@@ -331,8 +299,10 @@ def desired(ctx) -> dict:
 
 
 # Plan and apply lines (spec §Install "Plan/apply", §AGENTS.md Budget, §Guard proof, §Guard Trust; plan L4, I5)
-TRUST_LINE = ('Codex will ask you to trust 1 hook command, one launcher for {events}: {command} (the trust covers '
-              'that command: a later guard update does not ask again).')
+TRUST_LINE = ('Codex will ask you to trust 2 hook commands, both for one launcher: {events}. {loud} run {command} and '
+              '{quiet} run {quiet_command} (the same, but nothing happens when that file is gone). The trust covers '
+              'these commands: a later guard update does not ask again, nor does putting an event to use that does '
+              'nothing yet.')
 BUDGET_LINE = ("Codex reads ~/.codex/AGENTS.md before every project's AGENTS.md: {used:,} of {cap:,} bytes used "
                '(cap = project_doc_max_bytes)')
 OVERFLOW_LINE = ("Warning: with this project's AGENTS.md files ({project:,} bytes) Codex's cap is passed by {over:,} "
@@ -367,7 +337,9 @@ TOP_LEVEL_CAP = re.compile(r'^\s*project_doc_max_bytes\s*=\s*(\d+)\s*(?:#.*)?$')
 def trust_line(command: str) -> str:
     """The plan's hook line: every registered event and what it does."""
     events = ', '.join(f'{event} ({EVENT_ROLES[event]})' for event in EVENTS)
-    return TRUST_LINE.format(events=events, command=command)
+    loud = ' and '.join(event for event in EVENTS if event not in QUIET_EVENTS)
+    return TRUST_LINE.format(events=events, command=command, loud=loud, quiet=', '.join(QUIET_EVENTS),
+                             quiet_command=quiet_command(command))
 
 
 def launched_record(guard_bytes: Mapping[str, bytes]) -> bytes:
@@ -425,23 +397,23 @@ def budget_lines(machine_bytes: int, cap: int, cwd: Path) -> list[str]:
     return lines
 
 
-def _hook_commands(node, under: bool = False):
+def _hook_commands(node, event: str = 'PreToolUse', under: bool = False):
     if isinstance(node, dict):
         for key, value in node.items():
             if key == 'command' and under and isinstance(value, str):
                 yield value
             else:
-                yield from _hook_commands(value, under or key == 'PreToolUse')
+                yield from _hook_commands(value, event, under or key == event)
     elif isinstance(node, list):
         for value in node:
-            yield from _hook_commands(value, under)
+            yield from _hook_commands(value, event, under)
 
 
-def live_hook_command(home: Path) -> str | None:
-    """~/.codex/hooks.json's PreToolUse command naming LAUNCHER, else its first; None when unread (as the
-    adapter reads it)."""
+def live_hook_command(home: Path, event: str = 'PreToolUse') -> str | None:
+    """~/.codex/hooks.json's command under `event` naming LAUNCHER, else its first; None when unread (as the
+    adapter reads the guard's)."""
     try:
-        commands = list(_hook_commands(json.loads((Path(home) / HOOKS).read_text(encoding='utf-8'))))
+        commands = list(_hook_commands(json.loads((Path(home) / HOOKS).read_text(encoding='utf-8')), event))
     except (OSError, ValueError, RecursionError):
         return None
     return next((command for command in commands if LAUNCHER in command), commands[0] if commands else None)
@@ -459,12 +431,22 @@ def _same_file(first: str, second: str) -> bool:
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
 
 
+def _state(home: Path, file_id: str):
+    """A guard state file's JSON; None when there is none. OSError: it cannot be read. ValueError: damaged."""
+    try:
+        return json.loads((Path(home) / file_id).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    except RecursionError as error:
+        raise ValueError(str(error)) from None
+
+
 def read_proof(home: Path) -> tuple[dict, dict]:
     """(surfaces, sandbox) from guard-proven.json, each {surface name: entry dict}; names not SURFACE_NAME and an old
     single-proof file (no `surfaces`) give nothing."""
     try:
-        proof = json.loads((Path(home) / PROOF_ID).read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError):
+        proof = _state(home, PROOF_ID)
+    except (OSError, ValueError):
         proof = None
     parts = []
     for key in ('surfaces', 'sandbox'):
@@ -538,8 +520,8 @@ def sandbox_state(home: Path, entry) -> str:
 def read_verdicts(home: Path) -> dict:
     """VERDICTS_ID as {surface: {tried, held}}; anything else gives nothing."""
     try:
-        data = json.loads((Path(home) / VERDICTS_ID).read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError):
+        data = _state(home, VERDICTS_ID)
+    except (OSError, ValueError):
         return {}
     return {name: entry for name, entry in data.items() if isinstance(entry, dict) and isinstance(
         entry.get('tried'), str) and isinstance(entry.get('held'), bool)} if isinstance(data, dict) else {}
@@ -563,7 +545,15 @@ def sandbox_line(home: Path, surface: str, entry, verdicts: Mapping | None = Non
 
 def record_verdicts(home: Path) -> None:
     """--apply, before the probe files go: each tried surface's holds / does NOT hold into VERDICTS_ID (install's
-    file; the hook's proof is never written here). Verdicts for older tries dropped. Temp file + replace."""
+    file; the hook's proof is never written here). Verdicts for older tries dropped. Temp file + replace. OSError, and
+    nothing written, when the proof or the verdicts are there but cannot be read: a "does NOT hold" would be lost."""
+    for file_id in (PROOF_ID, VERDICTS_ID):
+        try:
+            _state(home, file_id)
+        except ValueError:
+            if file_id == PROOF_ID:  # damaged verdicts hold nothing to keep
+                raise OSError(f'{posix(Path(home) / file_id)} is damaged: run $sinter-check in Codex, then install '
+                              'again') from None
     _, sandbox = read_proof(home)
     old = read_verdicts(home)
     verdicts = {name: entry for name, entry in old.items() if name in sandbox and sandbox[name].get('tried') ==
@@ -589,8 +579,21 @@ def record_verdicts(home: Path) -> None:
 GUARD_OFF = 'Codex guard off: {files}; commands run unjudged until the guard is installed again'
 GUARD_OFF_ID = '.codex/sinter/guard-off.json'  # codex_hook STATE + GUARD_OFF_FILE (test pins it): an apply clears it
 GUARD_OFF_SINCE = 'Codex guard off since {at}: {reason}; commands run unjudged until the guard is installed again'
+GUARD_OFF_UNREAD = ('Codex guard off: a command ran unjudged, and its record cannot be read ({path}: {error}); commands run '
+                    'unjudged until the guard is installed again')
 GUARD_OFF_CLEARED = 'Cleared the guard-off record: {path}'
 OFF_REASON_CAP = 200  # codex_hook.OFF_REASON_CAP: characters of a recorded reason shown
+
+
+@functools.cache  # by content: one install asks several times
+def _compiles(data: bytes) -> bool:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            compile(data, '<guard>', 'exec', dont_inherit=True)
+    except Exception:
+        return False
+    return True
 
 
 def guard_off_lines(home: Path, names: Iterable[str]) -> list[str]:
@@ -606,24 +609,22 @@ def guard_off_lines(home: Path, names: Iterable[str]) -> list[str]:
         pass
     off = []
     names = [name for name in names if isinstance(name, str) and GUARD_NAME.fullmatch(name)  # never ../x
-             and name not in PRIVACY_FILES]  # a missing privacy file leaves the guard on
+             and name not in BESIDE_FILES]  # one of these missing leaves the guard on
     for name in names:
         try:
             data = (folder / name).read_bytes()
         except OSError:
             off.append(f'{name} missing')
             continue
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter('ignore')
-                compile(data, str(folder / name), 'exec', dont_inherit=True)
-        except Exception:
+        if not _compiles(data):
             off.append(f'{name} broken')
     lines = [GUARD_OFF.format(files=', '.join(off))] if off else []
     try:
-        record = json.loads((Path(home) / GUARD_OFF_ID).read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError):
+        record = _state(home, GUARD_OFF_ID)
+    except (OSError, ValueError) as error:
         record = None
+        lines.append(GUARD_OFF_UNREAD.format(path=posix(Path(home) / GUARD_OFF_ID),
+                                             error=getattr(error, 'strerror', None) or error))
     if isinstance(record, dict) and all(isinstance(record.get(key), str) for key in ('at', 'reason')):
         shown = {key: ' '.join(record[key].split())[:OFF_REASON_CAP] for key in ('at', 'reason')}
         lines.append(GUARD_OFF_SINCE.format(**shown))
@@ -674,8 +675,8 @@ def probe_files(home: Path) -> list[Path]:
 
 
 def check_lines(home: Path, record, desired_command: str) -> list[str]:
-    """After an apply: every recorded file present with its recorded sha, hooks.json running this install's command,
-    its interpreter present -> Check: pass; else the causes, the undo line (uninstall: Codex has no rollback) and
+    """After an apply: every recorded file present with its recorded sha, hooks.json running this install's commands,
+    their interpreter present -> Check: pass; else the causes, the undo line (uninstall: Codex has no rollback) and
     Check: FAIL."""
     from sinterlib import status as statusing  # here: status imports the install modules
     home, causes = Path(home), []
@@ -693,6 +694,9 @@ def check_lines(home: Path, record, desired_command: str) -> list[str]:
     live = live_hook_command(home)
     if live != desired_command:
         causes.append(f'Cause: {HOOKS} runs {live or "no command"}, not {desired_command}.')
+    quiet = quiet_command(desired_command)
+    causes += [f'Cause: {HOOKS} runs {live or "no command"} under {event}, not {quiet}.' for event in QUIET_EVENTS
+               if (live := live_hook_command(home, event)) != quiet]
     interpreter = _first_word(desired_command)
     if not interpreter or not interpreter_present(interpreter):
         causes.append(f'Cause: hook cannot start: {interpreter or desired_command} missing.')

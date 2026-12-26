@@ -9,39 +9,61 @@ import re
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import git_start
 from sessions_base import config_root
 
 FACT_SLOTS = ('tips', 'unpushed', 'protected', 'asks', 'jobs', 'tests', 'dirty')
+SCOPED_SLOTS = ('tips', 'unpushed', 'jobs', 'tests', 'dirty')  # one role's part: its questions go in by their text
+DIRTY_FILES = 20  # paths of uncommitted files named in a scoped note
 UNPUSHED_SUBJECTS = 20  # first subjects kept per branch (plan Global Constraints)
 NO_BASE = 'no base'  # no claim tip: nothing to compare main with
 NO_RECORD = 'no record'
 GIT_SECONDS = 20
+# A likeness of two files is told from their content, which a partial clone may lack and git_start never fetches.
+SAME_CONTENT = '--find-renames=100%'
 QUOTE_OFF = ('-c', 'core.quotepath=off')  # paths as written, never octal-escaped
 JOB_ID = re.compile(r'\bj\d+\b')
 REFS_FORMAT = '--format=%(refname:short)%09%(objectname)%09%(upstream:short)%09%(upstream:track)'
 
-Runner = Callable[[list[str], Path], tuple[int, str]]
+Runner = Callable[[list[str], 'Path | git_start.Tree'], tuple[int, str]]
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What one role's note may speak of; the rest of the project is not its business."""
+    rows: tuple[int, ...]  # the sessions rows that worked for it
+    jobs: frozenset[int]
+    branches: tuple[str, ...]
 
 
 class SlotFailed(Exception):
     """A command a slot needs did not answer: its text becomes the slot's error."""
 
 
-def _run(argv: list[str], cwd: Path) -> tuple[int, str]:
-    """The real runner: exit code and stdout (stderr's first line when stdout is empty and the command failed)."""
+def _run(argv: list[str], cwd: Path | git_start.Tree) -> tuple[int, str]:
+    """The real runner: exit code and stdout (stderr's first line when stdout is empty and the command failed).
+    A worktree another chat can write comes as a Tree."""
+    tree, folder = (cwd, Path(cwd.folder)) if isinstance(cwd, git_start.Tree) else (None, cwd)
     try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        if argv[0] == 'git':
+            asked = git_start.git(folder, *argv[1:], seconds=GIT_SECONDS, env=os.environ, tree=tree, own=tree is None)
+            return _told(asked.returncode, *(told.decode('utf-8', 'replace').replace('\r\n', '\n')
+                                             for told in (asked.stdout, asked.stderr)))
+        done = subprocess.run(argv, cwd=folder, capture_output=True, text=True, encoding='utf-8', errors='replace',
                               timeout=GIT_SECONDS, stdin=subprocess.DEVNULL,
                               creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:  # ValueError: a branch name git_start refuses
         return 127, f'{type(error).__name__}: {error}'
-    if done.returncode != 0 and not done.stdout.strip():
-        return done.returncode, (done.stderr.strip().splitlines() or [''])[0]
-    return done.returncode, done.stdout
+    return _told(done.returncode, done.stdout, done.stderr)
+
+
+def _told(code: int, out: str, err: str) -> tuple[int, str]:
+    return code, (err.strip().splitlines() or [''])[0] if code != 0 and not out.strip() else out
 
 
 def _now() -> datetime:
@@ -53,7 +75,7 @@ def job_ids(text: str) -> list[str]:
     return list(dict.fromkeys(JOB_ID.findall(text)))
 
 
-def _answer(run: Runner, project: Path, argv: list[str]) -> str:
+def _answer(run: Runner, project: Path | git_start.Tree, argv: list[str]) -> str:
     code, out = run(argv, project)
     if code != 0:
         shown = 'git ' + next(word for word in argv[1:] if word not in QUOTE_OFF) if argv[0] == 'git' else \
@@ -75,9 +97,22 @@ def _branches(run: Runner, project: Path) -> list[dict[str, object]]:
     return found
 
 
-def _unpushed(run: Runner, project: Path) -> dict[str, object]:
+def branches_naming(project: Path, jobs: Collection[int], run: Runner | None = None) -> tuple[str, ...]:
+    """The local branches named after one of `jobs`; none when git does not answer."""
+    try:
+        found = [str(branch['branch']) for branch in _branches(run or _run, project)]
+    except SlotFailed:
+        return ()
+    return tuple(name for name in found if {int(job[1:]) for job in job_ids(name)} & set(jobs))
+
+
+def _in_scope(branches: list[dict[str, object]], scope: Scope | None) -> list[dict[str, object]]:
+    return [branch for branch in branches if scope is None or branch['branch'] in scope.branches]
+
+
+def _unpushed(run: Runner, project: Path, scope: Scope | None) -> dict[str, object]:
     found: dict[str, object] = {}
-    for branch in _branches(run, project):
+    for branch in _in_scope(_branches(run, project), scope):
         if branch['upstream'] is None:
             continue
         name = branch['branch']
@@ -91,7 +126,8 @@ def _protected(run: Runner, project: Path, claim_tip: str | None) -> object:
     if claim_tip is None:
         return NO_BASE
     import sessions_pi_land as pi_land  # one source with pi land and land --branch (read at call time)
-    paths = _answer(run, project, ['git', *QUOTE_OFF, 'diff', '--name-only', f'{claim_tip}..main', '--']).splitlines()
+    paths = _answer(run, project, ['git', *QUOTE_OFF, 'diff', '--name-only', '--no-renames', '--ignore-submodules=none',
+                                   f'{claim_tip}..main', '--']).splitlines()
     return pi_land.protected_paths([path for path in paths if path], pi_land.PROTECTED_BRANCH)
 
 
@@ -128,20 +164,39 @@ def _run_fact(entry: object, **more: object) -> object:
             'who': who.get('session') if isinstance(who, dict) else who}
 
 
-def _tests(run: Runner, project: Path) -> dict[str, object]:
-    """`testing.py status --json` of the installed testing skill: last full run, latest targeted run."""
+def _tests(run: Runner, project: Path, chats: Callable[[], Collection[str]] | None = None) -> dict[str, object]:
+    """`testing.py status --json` of the installed testing skill: last full run, latest targeted run. `chats`: the
+    latest targeted run of those conversations alone, asked for once the slow answer is in."""
     script = config_root(os.environ) / 'skills' / 'testing' / 'testing.py'
     status = json.loads(_answer(run, project, [sys.executable, str(script), 'status', '--json']))
     targets = status.get('targets') or {}
+    ours = chats() if chats is not None else None
     latest = max(((name, entry['last']) for name, entry in targets.items()
-                  if isinstance(entry, dict) and isinstance(entry.get('last'), dict) and entry['last'].get('time')),
+                  if isinstance(entry, dict) and isinstance(entry.get('last'), dict) and entry['last'].get('time')
+                  and (ours is None or _ran_by(entry['last']) in ours)),
                  key=lambda pair: str(pair[1]['time']), default=None)
+    if ours is not None:
+        return {'targeted': _run_fact(latest[1], target=latest[0]) if latest else NO_RECORD}
     return {'full': _run_fact(status.get('last_full')),
             'targeted': _run_fact(latest[1], target=latest[0]) if latest else NO_RECORD}
 
 
+def _ran_by(entry: dict) -> object:
+    who = entry.get('who')
+    return who.get('session') if isinstance(who, dict) else who
+
+
 def _dirty(run: Runner, project: Path) -> int:
-    return len([line for line in _answer(run, project, ['git', 'status', '--porcelain']).splitlines() if line])
+    listed = _answer(run, project, ['git', 'status', '--porcelain', '-unormal', SAME_CONTENT])
+    return len([line for line in listed.splitlines() if line])
+
+
+def dirty_files(project: Path | git_start.Tree, run: Runner | None = None) -> dict[str, object]:
+    """The uncommitted files of the tree at `project`: how many, and the first DIRTY_FILES paths."""
+    listed = _answer(run or _run, project, ['git', *QUOTE_OFF, 'status', '--porcelain', '-unormal',
+                                            SAME_CONTENT]).splitlines()
+    files = [line[3:] for line in listed if line.strip()]
+    return {'count': len(files), 'files': files[:DIRTY_FILES]}
 
 
 def _soft(work: Callable[[], object]) -> object:
@@ -152,20 +207,45 @@ def _soft(work: Callable[[], object]) -> object:
 
 
 def collect_facts(project: Path, claim_tip: str | None, conn: sqlite3.Connection,
-                  run: Runner | None = None) -> dict[str, object]:
+                  run: Runner | None = None, scope: Scope | None = None) -> dict[str, object]:
     """One entry per FACT_SLOTS slot, in that order. git and testing first, the store last: `conn`'s read lock is
-    taken only at the end (a writer is never held up by the slow part)."""
+    taken only at the end (a writer is never held up by the slow part). `scope`: one entry per SCOPED_SLOTS slot, of
+    that role's work alone."""
     runner = run or _run
+    if scope is not None:
+        return _scoped_facts(project, claim_tip, conn, runner, scope)
     found: dict[str, object] = {
         'tips': _soft(lambda: _branches(runner, project)),
-        'unpushed': _soft(lambda: _unpushed(runner, project)),
+        'unpushed': _soft(lambda: _unpushed(runner, project, None)),
         'protected': _soft(lambda: _protected(runner, project, claim_tip)),
     }
-    named = NO_BASE if claim_tip is None else _soft(lambda: job_ids(_answer(
-        runner, project, ['git', 'log', '--format=%B', f'{claim_tip}..main', '--'])))
+    named = _landed(runner, project, claim_tip)
     found['tests'] = _soft(lambda: _tests(runner, project))
     found['dirty'] = _soft(lambda: _dirty(runner, project))
     found['asks'] = _soft(lambda: _asks(conn))
     found['jobs'] = named if not isinstance(named, list) else _soft(
         lambda: [{'id': job, 'state': _job_state(conn, job)} for job in named])
     return {slot: found[slot] for slot in FACT_SLOTS}
+
+
+def _landed(run: Runner, project: Path, claim_tip: str | None) -> object:
+    """The jobs main's commits name since the claim, or the text standing in for them."""
+    return NO_BASE if claim_tip is None else _soft(lambda: job_ids(_answer(
+        run, project, ['git', 'log', '--format=%B', f'{claim_tip}..main', '--'])))
+
+
+def _scoped_facts(project: Path, claim_tip: str | None, conn: sqlite3.Connection, run: Runner,
+                  scope: Scope) -> dict[str, object]:
+    def chats() -> set[str]:
+        return {found[0] for row in scope.rows for found in conn.execute(
+            'SELECT conversation_id FROM sessions WHERE id = ? UNION ALL SELECT conversation_id FROM former_ids '
+            'WHERE session = ?', (row, row))}
+
+    found = {'tips': _soft(lambda: _in_scope(_branches(run, project), scope)),
+             'unpushed': _soft(lambda: _unpushed(run, project, scope)),
+             'dirty': _soft(lambda: dirty_files(project, run))}
+    named = _landed(run, project, claim_tip)
+    found['tests'] = _soft(lambda: _tests(run, project, chats))
+    found['jobs'] = named if not isinstance(named, list) else _soft(
+        lambda: [{'id': job, 'state': _job_state(conn, job)} for job in named if int(job[1:]) in scope.jobs])
+    return {slot: found[slot] for slot in SCOPED_SLOTS}

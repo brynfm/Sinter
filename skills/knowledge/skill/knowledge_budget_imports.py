@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 from knowledge_budget_files import NotUtf8, Unreadable, inside, read_inside
+from knowledge_links import leads_to_network
 from knowledge_notes import classified
 
 IMPORT = re.compile(r'(?<!\S)@((?:\\ |[^\s])+)')
@@ -104,7 +105,8 @@ def resolve(file: Path, root: Path, depth: int, cap: int) -> tuple[list[Path], l
                 continue
             for written in imports_written(got[0]):
                 target = _target(written, importer, root)
-                if target is None or (os.path.lexists(target) and not inside(Path(target), root)):
+                if target is None or leads_to_network(target, root) or (
+                        os.path.lexists(target) and not inside(Path(target), root)):
                     if written not in outside:
                         outside.append(written)
                     continue

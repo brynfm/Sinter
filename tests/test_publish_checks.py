@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-import helpers  # noqa: F401  (puts the repo root on sys.path)
+import helpers  # puts the repo root on sys.path
 from sinterlib import pack, proven, publish
 from sinterlib import publish_checks as checks
 from sinterlib.config import Refusal
@@ -1014,3 +1014,19 @@ def test_span_never_swallows_prose(repo):
     c2, _ = content_of(repo, files, names=[SHORT])
     assert findings(c2, 'loose.md') == ['C2 loose.md:2: private name']
     assert findings(c2, 'alone.md') == ['C2 alone.md:2: private name']
+
+
+def test_the_plans_git_starts_nothing_the_config_or_a_hook_names(repo, tmp_path):
+    """Fault: a plan, which should only look, runs a program of the folder it looks at."""
+    mark, hook = tmp_path / 'started', repo / '.git' / 'hooks' / 'post-index-change'
+    helpers.trap(repo, mark)
+    assert checks.run_git(repo, 'diff', '--quiet') == b'' and not mark.exists()
+    git(repo, 'config', '--unset', 'core.fsmonitor')
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\necho x >> {mark.as_posix()}\n', newline='\n')
+    hook.chmod(0o755)
+    git(repo, 'read-tree', 'HEAD', env={**os.environ, 'GIT_INDEX_FILE': str(tmp_path / 'one')})
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    checks._index_git(repo, tmp_path / 'two', 'read-tree', 'HEAD')
+    assert (tmp_path / 'two').is_file() and not mark.exists()

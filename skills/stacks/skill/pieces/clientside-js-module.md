@@ -19,7 +19,7 @@ description: One hand-written JS module in a Dash app, no Node or bundler, for i
 
 ## Cons
 
-- Second language; plain JS, no typecheck. The Languages rule says TypeScript for browser code: a trainer web app
+- Second language; plain JS, no typecheck. Browser code is TypeScript by default: a trainer web app
   chose plain JS to keep the machine free of Node; a module that grows -> typescript-committed-js.
 - Tests need a browser (playwright-python on a static harness page).
 

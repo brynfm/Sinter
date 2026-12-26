@@ -12,7 +12,8 @@ from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordi
                      put_file, write_record)
 from sessions_base import (CLOSE_FILE, FILES_DIR, OPENED_FILE, Refusal, _stamp, REOPEN_WAIT_MINUTES, SEEN_FILE,
                            USER_QUIET_MINUTES)
-from sessions_remote import Remote, write_remote
+from sessions_files import _writing
+from sessions_remote import Remote, _put_remote
 from test_board_json import board_json, session
 
 NOW_MS = 1791316800000  # NOW, in milliseconds
@@ -36,7 +37,8 @@ def opened(root, entries):
 
 
 def remote_on(root, since):
-    write_remote(project(root), Remote(on=True, since=_stamp(since), by=SID_C))
+    with _writing(project(root)) as conn:
+        _put_remote(conn, Remote(on=True, since=_stamp(since), by=SID_C))
 
 
 def scene(root, started=STARTED_MS, opened_at=STARTED_MS - 60_000, **record):

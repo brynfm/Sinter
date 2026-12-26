@@ -365,8 +365,8 @@ def caller_load(root: Path, env: Mapping[str, str]) -> OwnLoad | None:
 
 def tick_part(root: Path, env: Mapping[str, str]) -> dict[str, Any] | None:
     """Tick part `own` (j497 T6): the calling session's look stored, never a sleep (the tick's time limit is shared;
-    the window spans two ticks). Its verdict is mainly the coordinator's (ticks every TICK_MS); other sessions tick
-    past OWN_TICK_WINDOW_SECONDS, so they rely on busy's in-call sample. Dated at the part, never the tick's start
+    the window spans two ticks). The coordinator's tick alone runs it (every TICK_MS); other sessions tick past
+    OWN_TICK_WINDOW_SECONDS, so they rely on busy's in-call sample. Dated at the part, never the tick's start
     (earlier parts take seconds; a busy look stored meanwhile is not overwritten as ahead of the clock). None: no
     session record or any error (fail open, never the part's error). No budget skip: the snapshot measured 2.4 ms (T4).
     """

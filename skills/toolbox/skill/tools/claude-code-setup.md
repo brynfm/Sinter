@@ -3,7 +3,7 @@
 Anthropic's plugin `claude-code-setup@claude-plugins-official`, Apache-2.0: one skill, `claude-automation-recommender`.
 Reads a codebase and recommends the top one or two of each kind: hooks, subagents, skills, plugins, MCP servers.
 Read-only: it changes nothing. Sinter keeps a copy for machines without the marketplace, `third-party/claude-code-setup`
-(`sinter.py copy-plugins` refreshes it, `sinter.py packs` says when it is behind). Off by default everywhere since
+(`sinter.py packs` says when it is behind). Off by default everywhere since
 2026-10-29 (the user).
 
 ## Use when
@@ -44,8 +44,7 @@ listed.
 ## Update
 
 `claude plugin marketplace update claude-plugins-official`, then `claude plugin update
-claude-code-setup@claude-plugins-official`. Sinter's copy: `sinter.py packs`, then `sinter.py copy-plugins` where it says
-behind.
+claude-code-setup@claude-plugins-official`. Sinter's copy moves with Sinter's weekly package batch.
 
 ## Remove
 

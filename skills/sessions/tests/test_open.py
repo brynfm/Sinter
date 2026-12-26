@@ -15,6 +15,7 @@ import pytest
 
 import sessions
 import sessions_launch as launching
+import sessions_offer
 import sessions_open
 import sessions_opened_store as opened
 from helpers import NOW, SID_A, SID_C, SID_D, alive, cli, jsonl, live_record, me, project, put_file, title, write_record, \
@@ -543,6 +544,10 @@ def test_the_extension_copies_hold_the_python_values():
     dropped = re.search(r'const OPEN_DROPPED_ENV = \[(.*?)\] as const', text, re.DOTALL)
     assert dropped is not None
     assert tuple(re.findall(r"'([A-Z_]+)'", dropped.group(1))) == launching.OPEN_DROPPED_ENV
+    nudge = re.search(r"const OFFERS_NUDGE = '([a-z.]+)'", (EXTENSION / 'asks.ts').read_text(encoding='utf-8'))
+    assert nudge is not None and nudge.group(1) == sessions_offer.NUDGE_FILE  # else no Start question ever comes up
+    asked = re.search(r"const ASKED_FILE = '([a-z.]+)'", (EXTENSION / 'offers.ts').read_text(encoding='utf-8'))
+    assert asked is not None and asked.group(1) == sessions_offer.ASKED_FILE  # else every offer reads as never asked
 
 
 def test_route_is_vscode_while_the_request_is_out(tmp_path):

@@ -21,8 +21,11 @@ j188, disk: an asset-heavy repo's trees took ~14 GB each (LFS files smudged), a 
   the sessions skill's sessions_room.py (Pi sessions plan R7, shared with a Pi session's join); missing -> refused.
 j231: a workspace root (agreement's `Style: workspace` line) refused, resume too: its copy holds no repo's code; the
 hint names the cd.
-Git calls only; a post-checkout hook may still run. Not unlocked or locked: Claude Code leaves a hook's worktree to the
-WorktreeRemove hook (worktree-remove.py)."""
+Git calls only. A post-checkout hook runs only from a folder no commit can change (sessions_land_hooks.py); a repository
+that is not the project's own (one inside it) runs none of its own, and gets no tree while its config names a program
+for files (sessions_tree_repo.py): this hook runs outside the sandbox. Left out hooks: a warning on stderr. Not unlocked
+or locked: Claude Code leaves a hook's worktree to the WorktreeRemove hook (worktree-remove.py)."""
+import importlib
 import json
 import os
 import re
@@ -34,12 +37,11 @@ from pathlib import Path
 NAME = re.compile(r'[A-Za-z0-9._-]{1,64}')  # one folder name: no separator, no drive, nothing git would read as an option
 FOLDER = ('.claude', 'worktrees')  # where Claude Code puts them under the top level
 BRANCH_PREFIX = 'worktree-'  # Claude Code's branch for worktree NAME: worktree-NAME
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: no console flashes up for git under VS Code
 MAX_TREE_MB = 2048  # a tree whose checkout is estimated over this (MiB) is refused: the one source of the cap
 MIN_FREE_GB = 20  # a tree that would leave less than this free (GiB) on its disk is refused: the floor's one source
 SKIP_LFS = {'GIT_LFS_SKIP_SMUDGE': '1'}  # env for `worktree add`: git-lfs writes pointers, downloads nothing
 LFS_NOTE = 'LFS files left as pointers: run `git lfs pull --include <path>` in the worktree for ones the task needs'
-FIX = 'run this agent in the main folder, one at a time (rules/agents.md Worktrees)'
+FIX = "run this agent in the main folder, one at a time (Worktrees in the agents rule's full text)"
 AGREEMENT = ('.claude', 'rules', 'sessions.md')  # a board or project's sessions agreement
 AGREEMENT_MARK = re.compile(r'<!-- /sessions agreement for: (.+?) -->')  # line 1: sessions_base AGREEMENT_MARK
 STYLE_PREFIX = 'Style:'  # line 2, then the style: sessions_agreement STYLE_PREFIX, WORKSPACE
@@ -52,15 +54,21 @@ class Refused(Exception):
     """A reason this hook makes no worktree: the message for stderr."""
 
 
-def git(cwd: str, *args: str, extra_env: 'dict | None' = None) -> subprocess.CompletedProcess:
-    # stdin closed: Git for Windows asks "Should I try again? (y/n)" on a held file only when it can read an answer
+def git(cwd: str, *args: str, extra_env: 'dict | None' = None, own: bool = False) -> subprocess.CompletedProcess:
+    """By git_start: a question starts nothing the folder's config names. `own`: a call that makes something, its
+    options settled first (sessions_tree_repo)."""
+    git_start = from_the_skill('git_start')
+    around = None if extra_env is None else {
+        **{key: value for key, value in os.environ.items() if key.upper() not in git_start.LEADING_AWAY}, **extra_env}
     try:
-        return subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL,
-                              env=None if extra_env is None else {**os.environ, **extra_env},
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        ran = git_start.git(cwd, *args, env=around, own=own, seconds=None)
     except OSError as error:  # no git on PATH, or cwd gone
         raise Refused(f'git could not run in {cwd}: {error}') from error
+    return subprocess.CompletedProcess(ran.args, ran.returncode, _text(ran.stdout), _text(ran.stderr))
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode('utf-8', 'replace').replace('\r\n', '\n')
 
 
 def same_path(first: str, second: str) -> bool:
@@ -82,54 +90,55 @@ def warnings(root: str) -> list:
     found = []
     if os.path.isfile(os.path.join(root, '.worktreeinclude')):
         found.append(f'{root}/.worktreeinclude is not applied: its files are not copied into the worktree')
-    if git(root, 'config', '--bool', '--get', 'core.sparseCheckout').stdout.strip() == 'true':
+    if git(root, 'config', '--get', '--bool', 'core.sparseCheckout').stdout.strip() == 'true':
         found.append('sparse checkout (core.sparseCheckout) is not applied: the worktree has every file')
     return found
 
 
-ROOM_MODULE = 'sessions_room.py'  # the room check (Pi sessions plan R7), in the sessions skill
-INCOMPLETE = 'Sinter install incomplete: run sinter.py install'  # R7: the room module is missing
+INCOMPLETE = 'Sinter install incomplete: run sinter.py install --harness claude'  # R7: a skill module is missing
 NO_SESSIONS_SKILL = ('The sessions skill is not installed: add "sessions" to "skills" in the machine list, then run '
-                     'sinter.py install')  # A-M6: a bare install keeps this hook without the skill; say what fixes it
+                     'sinter.py install --harness claude')
+# A-M6: a bare install keeps this hook without the skill; say what fixes it
 
 
-def room_module():
-    """sessions_room, the room check shared with a Pi session's join (Pi sessions plan R7), loaded as workspace_reader
-    loads sessions code: the skill installed beside this hook's folder, or a Sinter checkout's; None when neither
-    holds it or it fails to load."""
+def from_the_skill(module: str):
+    """A module of the sessions skill, loaded as workspace_reader loads sessions code: the skill installed beside this
+    hook's folder, or a Sinter checkout's; Refused when neither holds it or it fails to load."""
     base = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
     for folder in (base, base / 'skill'):
-        if (folder / ROOM_MODULE).is_file():
-            sys.path.insert(0, str(folder))
+        if (folder / f'{module}.py').is_file():
+            if str(folder) not in sys.path:
+                sys.path.insert(0, str(folder))
             try:
-                import sessions_room
-            except Exception:
-                return None
-            return sessions_room
-    return None
-
-
-def room():
-    found = room_module()
-    if found is None:
-        skill = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
-        raise Refused(INCOMPLETE if skill.is_dir() else NO_SESSIONS_SKILL)
-    return found
+                return importlib.import_module(module)
+            except Exception as error:
+                raise Refused(INCOMPLETE) from error
+    raise Refused(INCOMPLETE if base.is_dir() else NO_SESSIONS_SKILL)
 
 
 def checkout_bytes(root: str, rev: str) -> int:
     """sessions_room.checkout_bytes, its refusal as this hook's."""
-    shared = room()
+    shared = from_the_skill('sessions_room')
     try:
         return shared.checkout_bytes(root, rev, FIX)
     except shared.RoomRefused as refusal:
         raise Refused(str(refusal)) from refusal
 
 
+def refuse_linked(root: str, path: str) -> None:
+    """A clone can bring `.claude/worktrees`, or the tree's own folder in it, along as a link: the tree would be made
+    where that leads, and Claude Code refuses one git places elsewhere."""
+    links = from_the_skill('sessions_links')
+    linked = links.leaves_project(Path(root).joinpath(*FOLDER)) or (path if links.is_linked(Path(path)) else None)
+    if linked is not None:
+        raise Refused(f'{linked} links out of the project, or cannot be looked at: no worktree is made there. Take the '
+                      'link away, then again.')
+
+
 def check_room(root: str, rev: str, max_tree_mb: float, min_free_gb: float, disk_usage) -> None:
     """Refused when `rev`'s checkout is estimated over the cap, or would leave its disk under the free floor
     (sessions_room.check_room with this hook's FIX)."""
-    refusal = room().check_room(root, rev, max_tree_mb, min_free_gb, FIX, disk_usage)
+    refusal = from_the_skill('sessions_room').check_room(root, rev, max_tree_mb, min_free_gb, FIX, disk_usage)
     if refusal is not None:
         raise Refused(refusal)
 
@@ -152,7 +161,7 @@ def style_is_workspace(text: str) -> bool:
 
 
 def workspace_reader():
-    """The sessions code's own style read (design D2, as worktree-remove.py's build_rule loads _is_build): the skill
+    """The sessions code's own style read (design D2, as worktree-remove.py's from_the_skill loads its rules): the skill
     installed beside this hook's folder (<config>/skills/sessions), or a Sinter checkout's (skills/sessions/skill);
     style_is_workspace when neither loads."""
     base = Path(__file__).resolve().parent.parent / 'skills' / 'sessions'
@@ -205,8 +214,8 @@ def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: f
     if found:
         if 'locked' in found[0]:  # git locks `initializing` during add and leaves it when the add is killed
             raise Refused(f'{path} is locked ({found[0]["locked"] or "no reason"}), maybe an add stopped part way: look '
-                          f'in it; if nothing there is wanted, git worktree unlock "{path}", then git worktree remove '
-                          f'"{path}", then try again')
+                          f'in it; if nothing there is wanted, delete the folder, git worktree unlock it, then run '
+                          f'sessions.py worktrees --remove with that path, then try again')
         if found[0].get('branch') == f'refs/heads/{branch}' and Path(path).is_dir():
             return path, []  # resume by name
         raise Refused(f'{path} is already a worktree, not on branch {branch} or its folder gone: look by hand')
@@ -216,12 +225,23 @@ def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: f
         holder = [block['worktree'] for block in blocks if block.get('branch') == f'refs/heads/{branch}']
         if holder:
             raise Refused(f'branch {branch} is checked out in {holder[0]}: look by hand')
+    refuse_linked(root, path)
     check_room(root, f'refs/heads/{branch}' if attach else 'HEAD', max_tree_mb, min_free_gb, disk_usage)
+    repository = from_the_skill('sessions_tree_repo').look(root)
+    refusal = repository.refusal('No worktree is made there')
+    if refusal is not None:
+        raise Refused(refusal)
+    options, left_out = repository.hooks(path)
+    if left_out is not None:
+        notes.append(left_out)
+    # A strange repository's config also names where git fetches a missing file from
+    env = {**SKIP_LFS, **(from_the_skill('git_start').QUIET if repository.strange else {})}
+    refuse_linked(root, path)  # again: the checks took time. Left open: a link made while git runs
     if attach:  # no -b/-B: git refuses a branch checked out elsewhere
-        made = git(root, 'worktree', 'add', path, branch, extra_env=SKIP_LFS)
+        made = git(root, *options, 'worktree', 'add', path, branch, extra_env=env, own=True)
         notes.append(f'attached existing branch {branch} (left with no worktree)')
     else:
-        made = git(root, 'worktree', 'add', '-b', branch, path, 'HEAD', extra_env=SKIP_LFS)
+        made = git(root, *options, 'worktree', 'add', '-b', branch, path, 'HEAD', extra_env=env, own=True)
     if made.returncode != 0:
         raise Refused(f'git worktree add {path} failed: {made.stderr.strip()}')
     if has_lfs_paths(root):

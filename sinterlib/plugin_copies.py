@@ -1,10 +1,10 @@
-"""Copies of marketplace plugins' skills, for machines whose policy blocks the marketplace.
+"""Copies of marketplace plugins' skills, so a machine runs a version Sinter has read.
 
 Run on a machine with the plugins installed, after updating them: `python sinter.py copy-plugins`.
 Rewrites third-party/<pack>/ from the installed version of each plugin in PACKS: its skills, its licence, a
 SOURCE.md (LF; the old note's header kept when only its date moved, its `## ` sections such as "Local changes" kept;
-a locally changed skill file is overwritten: re-apply it). A machine lists a pack in `third_party` only where the marketplace is out of reach;
-elsewhere the plugin itself stays current. `--from PACK FOLDER VERSION COMMIT`: only the packs named, from that folder.
+a locally changed skill file is overwritten: re-apply it). A machine whose list names a pack in `third_party`
+turns its plugin off. `--from PACK FOLDER VERSION COMMIT`: only the packs named, from that folder.
 Skills only: a plugin's hooks, commands, agents and MCP servers are not copied.
 """
 from __future__ import annotations
@@ -28,8 +28,8 @@ Origin: plugin `{key}`, version {version}, copied from an installed plugin on {t
 `sinter.py copy-plugins`: its skills and its licence only (no hooks, commands, agents or MCP servers).
 Upstream commit {commit}
 Licence: LICENSE beside this file.
-For machines that cannot reach the marketplace (their `third_party` lists this pack); elsewhere the plugin itself
-stays current. `{plugin}:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
+A machine whose list names this pack in `third_party` runs this copy, with the plugin turned off.
+`{plugin}:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
 Skills: {skills}.
 """
 FULL_COMMIT = re.compile(r'[0-9a-f]{40}')

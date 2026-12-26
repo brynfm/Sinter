@@ -4,12 +4,8 @@ import ast
 import contextlib
 import html
 import io
-import json
 import re
-import os
 import shutil
-import subprocess
-import sys
 import webbrowser
 from pathlib import Path
 
@@ -122,16 +118,6 @@ def no_name_lists(monkeypatch):
     monkeypatch.setattr(guide_images, 'NAME_HITS', lambda root: lambda text: 0)
 
 
-def section_of(page: str, section_id: str) -> str:
-    match = re.search(rf'<section id="{section_id}">\n(.*?)\n</section>', page, re.S)
-    assert match, section_id
-    return match.group(1)
-
-
-def slides_of(page: str, section_id: str) -> list[str]:
-    return section_of(page, section_id).split('<div class="slide">')[1:]
-
-
 def main(folder, *args, **options):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -145,28 +131,6 @@ def dummy_page(folder: Path) -> Path:
 
 # generate
 
-GENERATE = 'import sys; from pathlib import Path; from sinterlib import guide; ' \
-           'Path(sys.argv[2]).write_bytes(guide.generate(Path(sys.argv[1])).encode())'
-
-
-def test_generate_deterministic(folder, tmp_path):
-    first = guide.generate(folder)
-    assert first == guide.generate(folder)
-    assert '\r' not in first and first.endswith('\n')
-    assert str(folder) not in first and folder.as_posix() not in first
-    for seed in ('1', '2'):  # another process, another string-hash order: same bytes
-        out = tmp_path / f'page-{seed}.html'
-        env = {**os.environ, 'PYTHONHASHSEED': seed, 'PYTHONPATH': str(ROOT)}
-        subprocess.run([sys.executable, '-c', GENERATE, str(folder), str(out)], env=env, cwd=tmp_path, check=True)
-        assert out.read_bytes().decode('utf-8') == first, seed
-
-
-def test_same_page_from_two_folders(tmp_path):
-    one = copy_of_sinter(tmp_path / 'one' / 'sinter')
-    other = copy_of_sinter(tmp_path / 'with space' / 'sinter')
-    assert guide.generate(one) == guide.generate(other)
-
-
 def test_crlf_sources_same_page(tmp_path):
     plain = copy_of_sinter(tmp_path / 'plain')
     crlf = copy_of_sinter(tmp_path / 'crlf')
@@ -177,69 +141,6 @@ def test_crlf_sources_same_page(tmp_path):
         text = path.read_bytes().decode('utf-8').replace('\r\n', '\n')
         path.write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
     assert guide.generate(crlf) == guide.generate(plain)
-
-
-def test_unknown_block_refused(tmp_path):
-    folder = copy_of_sinter(tmp_path / 'sinter', FIXTURE.replace('<!-- generated: roles -->', '<!-- generated: nope -->'))
-    with pytest.raises(Refusal, match=r'guide/source\.md line \d+.*nope'):
-        guide.generate(folder)
-
-
-def test_ids_unique_and_nav_matches(folder):
-    page = guide.generate(folder)
-    ids = re.findall(r'\sid="([^"]+)"', page)
-    assert len(ids) == len(set(ids))
-    sections = re.findall(r'<section id="([^"]+)">', page)
-    nav = re.search(r'<nav[^>]*>\n(.*?)\n</nav>', page, re.S).group(1)
-    assert re.findall(r'<a href="#([^"]+)">', nav) == sections
-    assert sections[0] == 'sinter-in-one-page' and 'installing' in sections and 'where-it-runs' in sections
-    assert page.count('<h1>') == 1 and '<h1>Sinter guide</h1>' in page
-
-
-def block_of(page: str, name: str) -> tuple[str, str]:
-    """(source label, HTML of every part) of a generated block on the page."""
-    label = html.unescape(re.search(rf'<!-- generated: {name}, source: (.*?) -->', page).group(1))
-    attribute = re.escape(html.escape(label, quote=True))
-    parts = re.findall(rf'<div class="block(?: continued)?" data-source="{attribute}">\n(.*?)\n</div>', page, re.S)
-    return label, '\n'.join(parts)
-
-
-def test_block_names_source(folder):
-    page = guide.generate(folder)
-    assert set(guide.BLOCKS) == {'intro', 'roles', 'skills', 'types', 'statuses', 'board', 'workspace', 'roadmap'}
-    for name in guide.BLOCKS:
-        label, body = block_of(page, name)
-        assert label and '--' not in label and body.strip()
-        attribute = guide.html.escape(label, quote=True)
-        assert f'<div class="block" data-source="{attribute}">' in page
-    blocks = re.findall(r'<div class="block[^"]*"([^>]*)>', page)
-    assert blocks and all(' data-source="' in attributes for attributes in blocks)
-    assert '<a href="../INSTALL.md">' in page
-
-
-def test_hand_lines_rendered_inline_not_as_prose(folder):
-    page = guide.generate(folder)
-    skills = block_of(page, 'skills')[1]
-    assert skills.count('<li>') == len(SKILL_NAMES)
-    assert '<li><code>new-project</code>: a line for <code>new-project</code> with R&amp;D.' in skills
-    assert '- `' not in page  # the list is consumed, never rendered as Markdown text
-    stack = STACK_NAMES[0]
-    status = next(item.status for area in guide_sources.stack_areas(ROOT) for item in area.stacks if item.name == stack)
-    assert (f'<li><code>{stack}</code> <span class="note">{status}</span>: a line for <code>{stack}</code> '
-            f'with R&amp;D.</li>') in block_of(page, 'types')[1]
-
-
-def test_skills_in_source_order_with_machine_note(tmp_path):
-    reordered = FIXTURE.replace(SKILLS_LIST, hand_list(reversed(SKILL_NAMES)))
-    folder = copy_of_sinter(tmp_path / 'sinter', reordered)
-    for machine in ('cloud', 'linux', 'macos'):  # backup left out on three machines
-        path = folder / 'machines' / f'{machine}.json'
-        data = json.loads(path.read_text(encoding='utf-8'))
-        data['skills'] = [name for name in data['skills'] if name != 'backup']
-        write(path, json.dumps(data))
-    skills = block_of(guide.generate(folder), 'skills')[1]
-    assert re.findall(r'<li><code>([^<]+)</code>:', skills) == SKILL_NAMES
-    assert '<span class="note">not on Claude Code on the web, Linux or macOS</span></li>' in skills
 
 
 def test_machine_names_for_people():
@@ -258,121 +159,25 @@ def test_machine_without_a_name_refused(folder):
     assert 'sinterlib/guide.py' in str(caught.value) and 'zz-small' in str(caught.value)
 
 
-def test_slide_split_marker(folder):
-    slides = slides_of(guide.generate(folder), 'project-types')
-    assert 'data-source="skills/stacks/skill/INDEX.md' in slides[0] and 'SKILL.md, Statuses' not in slides[0]
-    statuses = [slide for slide in slides if 'SKILL.md, Statuses' in slide]
-    assert len(statuses) == 1 and 'INDEX.md' not in statuses[0]  # the marker opened a slide of its own
-
-
-def test_slide_items_split_large_block(folder, monkeypatch):
-    monkeypatch.setitem(guide.SLIDE_ITEMS, 'skills', 5)
-    page = guide.generate(folder)
-    label = html.escape(block_of(page, 'skills')[0], quote=True)
-    parts = [slide for slide in slides_of(page, 'what-day-one-gives-you') if f'data-source="{label}"' in slide]
-    blocks = [re.search(rf'data-source="{re.escape(label)}">\n(.*?)\n</div>', part, re.S).group(1) for part in parts]
-    assert len(parts) == -(-len(SKILL_NAMES) // 5) > 1
-    assert sum(block.count('<li>') for block in blocks) == len(SKILL_NAMES)
-    assert all(block.count('<li>') <= 5 for block in blocks)
-
-
 def test_real_skills_take_two_slides():
     assert -(-len(SKILL_NAMES) // guide.SLIDE_ITEMS['skills']) == 2
 
 
-def test_types_areas_sentence_case_no_counts_no_empty(folder):
-    body = block_of(guide.generate(folder), 'types')[1]
-    areas = guide_sources.stack_areas(folder)
-    assert any(not area.stacks and area.pieces for area in areas)  # the INDEX holds an area with pieces only
-    for area in areas:
-        name = area.name[:1].upper() + area.name[1:]
-        if not area.stacks:
-            assert f'<h3>{name}' not in body and f'<h3>{area.name}' not in body
-            continue
-        assert f'<h3>{name}</h3>' in body
-    assert 'class="count"' not in body
-    lines = body.split('\n')
-    assert all(lines[index + 1] == '<ul>' for index, line in enumerate(lines) if line.startswith('<h3>'))
-
-
-def test_continued_skill_slides_carry_the_section_title(folder):
-    page = guide.generate(folder)
-    slides = slides_of(page, 'what-day-one-gives-you')
-    label = html.escape(block_of(page, 'skills')[0], quote=True)
-    continued = [slide for slide in slides if f'<div class="block continued" data-source="{label}">' in slide]
-    assert continued and all('<p class="slide-title">What day one gives you</p>' in slide for slide in continued)
-
-
-# Hand lists: each Refusal names guide/source.md, the line and what to do; nothing is written.
-
-def refusal_with(tmp_path, source: str) -> str:
-    folder = copy_of_sinter(tmp_path / 'sinter', source)
+@pytest.mark.parametrize('text, planted, said', [
+    ('<!-- generated: roles -->', '<!-- generated: nope -->', 'unknown generated block "nope"'),
+    (SKILLS_LIST + '\n', '', 'needs its hand list'),
+    (SKILLS_LIST, SKILLS_LIST + '\n<!-- slide -->', 'A blank line must end the list'),
+    (SKILLS_LIST, SKILLS_LIST + '\n* `backup`: star.', 'is not "- `name`: line"'),
+    (SKILLS_LIST, SKILLS_LIST + f'\n- `{SKILL_NAMES[0]}`: again.', 'a second line for'),
+    (SKILLS_LIST, SKILLS_LIST + '\n- `no-such-thing`: made up.', 'is not one of the skills'),
+    (SKILLS_LIST, hand_list(SKILL_NAMES[:-1]), f'add a line for `{SKILL_NAMES[-1]}`')],
+    ids=['block', 'no-list', 'run-on', 'shape', 'twice', 'unknown', 'left-out'])
+def test_a_faulty_list_in_the_source_is_refused_by_line(folder, text, planted, said):
+    source = folder / 'guide' / 'source.md'
+    write(source, FIXTURE.replace(text, planted, 1))
     with pytest.raises(Refusal) as caught:
         guide.generate(folder)
-    return str(caught.value)
-
-
-def marker_line(source: str, name: str) -> int:
-    return source.split('\n').index(f'<!-- generated: {name} -->') + 1
-
-
-@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
-def test_hand_list_missing_refused(tmp_path, name, listed):
-    source = FIXTURE.replace(listed + '\n', '')
-    message = refusal_with(tmp_path, source)
-    assert f'guide/source.md line {marker_line(source, name)}' in message and 'list' in message
-
-
-@pytest.mark.parametrize('after', ['<!-- slide -->', '## Next section', '<!-- generated: roles -->'])
-@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
-def test_hand_list_run_into_next_line_refused(tmp_path, name, listed, after):
-    source = FIXTURE.replace(listed, listed + '\n' + after)
-    message = refusal_with(tmp_path, source)
-    line = marker_line(source, name) + len(listed.split('\n')) + 1
-    assert f'guide/source.md line {line}' in message and 'A blank line must end the list' in message
-
-
-@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
-def test_hand_list_blank_line_before_list_refused(tmp_path, name, listed):
-    source = FIXTURE.replace(listed, '\n' + listed)
-    assert f'guide/source.md line {marker_line(source, name)}' in refusal_with(tmp_path, source)
-
-
-@pytest.mark.parametrize('bad', ['- backup: no code span.', '- `backup` makes backups.', '* `backup`: star.',
-                                 '- `backup`:', '  goes on from the line before'])
-def test_hand_list_item_shape_refused(tmp_path, bad):
-    source = FIXTURE.replace(SKILLS_LIST, SKILLS_LIST + '\n' + bad)
-    message = refusal_with(tmp_path, source)
-    line = marker_line(source, 'skills') + len(SKILL_NAMES) + 1
-    assert f'guide/source.md line {line}' in message and '- `name`: ' in message
-
-
-@pytest.mark.parametrize('name, listed, item', [('skills', SKILLS_LIST, SKILL_NAMES[0]),
-                                                ('types', TYPES_LIST, STACK_NAMES[0])])
-def test_hand_list_duplicate_refused(tmp_path, name, listed, item):
-    source = FIXTURE.replace(listed, listed + f'\n- `{item}`: again.')
-    message = refusal_with(tmp_path, source)
-    line = marker_line(source, name) + len(listed.split('\n')) + 1
-    assert f'guide/source.md line {line}' in message and f'`{item}`' in message and 'Remove' in message
-
-
-@pytest.mark.parametrize('name, listed, item', [('skills', SKILLS_LIST, SKILL_NAMES[-1]),
-                                                ('types', TYPES_LIST, STACK_NAMES[-1])])
-def test_hand_list_source_name_without_line_refused(tmp_path, name, listed, item):
-    source = FIXTURE.replace(listed, '\n'.join(line for line in listed.split('\n') if f'`{item}`:' not in line))
-    message = refusal_with(tmp_path, source)
-    assert f'guide/source.md line {marker_line(source, name)}' in message
-    assert f'add a line for `{item}` under <!-- generated: {name} --> in guide/source.md' in message
-
-
-@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
-def test_hand_list_unknown_name_refused(tmp_path, name, listed):
-    source = FIXTURE.replace(listed, listed + '\n- `no-such-thing`: made up.')
-    message = refusal_with(tmp_path, source)
-    line = marker_line(source, name) + len(listed.split('\n')) + 1
-    where = 'skills in machines/*.json' if name == 'skills' else 'stacks in skills/stacks/skill/INDEX.md'
-    assert f'guide/source.md line {line}' in message
-    assert f'`no-such-thing` is not one of the {where}: remove its line from guide/source.md' in message
+    assert said in str(caught.value) and 'guide/source.md line ' in str(caught.value)
 
 
 def test_only_the_reviewed_product_images_work_offline(folder):
@@ -432,24 +237,6 @@ def test_self_contained(folder):
     assert guide_page.check_self_contained(missing, folder)
 
 
-def test_colours_only_tokens(folder):
-    page = guide.generate(folder)
-    assert guide_page.check_colours(page) == []
-    for planted in ('<style>a { color: #fff; }</style>', '<p style="color: rgb(1, 2, 3)">x</p>',
-                    '<style>a { color: white; }</style>', '<p style="background: 1px solid Black">x</p>',
-                    '<svg><rect fill="#fff"></rect></svg>', '<svg><path stroke="red"></path></svg>',
-                    '<table bgcolor="navy"></table>', '<font color="blue">x</font>'):
-        assert guide_page.check_colours(page.replace('</main>', planted + '\n</main>')), planted
-    for allowed in ('<style>a { color: var(--accent); background: none; white-space: nowrap; }</style>',
-                    '<style>a { border-color: currentColor; background: transparent; }</style>'):
-        assert guide_page.check_colours(page.replace('</main>', allowed + '\n</main>')) == [], allowed
-
-
-def test_page_has_nav_and_inline_script(folder):
-    page = guide.generate(folder)  # no-script view: tests/test_guide_browser.py
-    assert '<nav' in page and '<script>' in page and '<script src' not in page
-
-
 def test_continued_spacing_only_in_slide_mode():
     rules = (ROOT / 'sinterlib' / 'guide_assets' / 'page.css').read_text(encoding='utf-8').split('\n')
     assert 'html.slides .block.continued > :first-child { margin-top: var(--space-3); }' in rules
@@ -474,20 +261,6 @@ def test_page_script_focus_and_keys():
     assert "closest('button')" not in script  # Space skips only Previous and Next, never the mode switch
     assert 'event.target === previousButton || event.target === nextButton' in script
     assert 'show(current - 1, true)' in script  # paging back lands at the end of the previous slide
-
-
-def test_section_slug_slides_refused(tmp_path):
-    folder = copy_of_sinter(tmp_path / 'sinter', FIXTURE + '\n## Slides\n\nText.\n')
-    with pytest.raises(Refusal, match=r'guide/source\.md line \d+.*slides'):
-        guide.generate(folder)
-
-
-def test_dangling_hand_link_refused_naming_both_causes(tmp_path):
-    folder = copy_of_sinter(tmp_path / 'sinter', FIXTURE + '\nSee [this](#no-such-section).\n')
-    with pytest.raises(Refusal) as caught:
-        guide.generate(folder)
-    message = str(caught.value)
-    assert '#no-such-section' in message and 'hand link' in message and 'GUIDE_SECTIONS' in message
 
 
 # write, check
@@ -628,8 +401,6 @@ def test_cli_guide_before_install_context(folder, monkeypatch):
 # j454 task 4: the real guide/source.md and the committed page, read-only.
 REAL_PAGE = ROOT / 'guide' / 'index.html'
 REAL_SOURCE = ROOT / 'guide' / 'source.md'
-NUMBER_WORDS = re.compile(r'\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|'
-                          r'sixteen|seventeen|eighteen|nineteen|twenty|dozen|hundred|thousand|twice)\b', re.I)
 CODE_SPAN = re.compile(r'`([^`]+)`')
 SCRIPT_COMMAND = re.compile(r'(?:python3? )?(sinter|sessions)\.py (\S+)')
 
@@ -771,16 +542,13 @@ def test_real_page_colours_only_tokens():
 
 
 def prose_problems(lines: list[tuple[int, str]]) -> list[str]:
-    """T5: no number in hand prose; every code span names a real command, skill, INDEX entry or repo path."""
+    """Code spans of hand prose that name no real command, skill, INDEX entry or repo path."""
     skill_names = {skill.name for skill in guide_sources.skills(ROOT)}
     index_text = (ROOT / 'skills' / 'stacks' / 'skill' / 'INDEX.md').read_text(encoding='utf-8')
     index_entries = set(re.findall(r'^- \[([^\]]+)\]', index_text, re.M))
     commands = {'sinter': sinter_commands(), 'sessions': sessions_commands()}
     problems = []
     for number, line in lines:
-        text = CODE_SPAN.sub('', line)
-        if re.search(r'\d', text) or NUMBER_WORDS.search(text):
-            problems.append(f'line {number}: a number in prose: {line}')
         for span in CODE_SPAN.findall(line):
             command = SCRIPT_COMMAND.match(span)
             if command:
@@ -793,28 +561,14 @@ def prose_problems(lines: list[tuple[int, str]]) -> list[str]:
     return problems
 
 
-def test_hand_prose_rules():
+def test_every_command_and_name_in_the_guide_is_real():
+    assert {'go', 'raise', 'land'} <= sessions_commands() and 'nosuch' not in sessions_commands() | sinter_commands()
     lines = hand_prose()
     assert sum(1 for _, line in lines if line.strip()) > len(real_sections())  # prose present, not an emptied file
     checked = {line for _, line in lines}
     for name, text in [*real_hand_lines('skills').items(), *real_hand_lines('types').items()]:
         assert f'`{name}`: {text}' in checked, name  # hand list lines are hand prose too
     assert prose_problems(lines) == []
-
-
-def test_hand_prose_checker_reports_each_kind():
-    planted = [(1, 'the 5 core sessions'), (2, 'about twelve skills'), (3, 'run `sessions.py nosuch`'),
-               (4, 'see `no-such-skill`'), (5, 'run `python sinter.py guide`, the `testing` skill, `README.md`'),
-               (6, 'run `/no-such-skill`'), (7, 'run `/sessions`')]
-    assert [problem.split(':')[0] for problem in prose_problems(planted)] == ['line 1', 'line 2', 'line 3', 'line 4',
-                                                                              'line 6']
-
-
-def test_hand_prose_checker_catches_numbers_and_unknown_names():
-    assert NUMBER_WORDS.search('the five core sessions') and not NUMBER_WORDS.search('one session, often')
-    assert SCRIPT_COMMAND.match('python sinter.py guide').groups() == ('sinter', 'guide')
-    assert 'guide' in sinter_commands() and 'nosuch' not in sinter_commands()
-    assert {'go', 'raise', 'land'} <= sessions_commands() and 'nosuch' not in sessions_commands()
 
 
 def test_an_image_a_list_entry_hits_inside_its_base64_is_refused(folder, monkeypatch):

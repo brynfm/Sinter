@@ -178,6 +178,12 @@ def machine_line(view: MachineView, wrote: bool, asked: bool = False) -> str | N
     return line
 
 
+def over_numbers(view: MachineView) -> str:
+    """machine_line past the total, for a reader outside Claude: the others' folder names are not this project's to tell,
+    and its list of private names does not know them."""
+    return f'Machine: {view.working} chats working, past the recommended {view.total}.'
+
+
 def _with_row(view: MachineView, name: str, held: int) -> MachineView:
     """The view with this project's row added from memory: its record could not be written (its file, if any, was
     left out of `view`, so it counts once)."""

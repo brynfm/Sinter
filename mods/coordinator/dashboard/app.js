@@ -200,12 +200,39 @@ const fillOf = (context                           , cap                         
 const columnOf = (s              , board       )                                                         =>
   ({ height: heightOf(s, board), fill: fillOf(s.context, board.contextCap), cold: Boolean(s.cold) })
 
+// A coordinator whose chat runs outside Claude (`harness`): its id is a role member's, so nothing here opens it.
+const isOutsideClaude = (co                                     )          =>
+  Boolean(co && co.harness && co.harness !== 'claude')
+
+// The coordinator outside Claude, from the page's roles: they change with the seat, the rest of the data may be older.
+const outsideHolder = (board                          )                    => {
+  const line = board && Array.isArray(board.roles) ? board.roles.find(role => role.role === 'coordinator') : undefined
+  const holder = line ? line.holder : null
+  return holder && holder.harness && holder.harness !== 'claude' ? holder : null
+}
+const coordinatesFrom = (holder            )         => `${holder.label} coordinates from ${holder.harnessLabel || holder.harness}`
+// Who brings the page up to date then; null: the coordinator's own Claude chat does.
+const outsideKeeps = (board                              )                => {
+  const holder = outsideHolder(board)
+  if (!holder) return null
+  return `${coordinatesFrom(holder)}. ` + (board && board.noMachineId
+    ? 'This machine has no machine id, so nothing brings this page up to date by itself.'
+    : 'An open Claude chat or a VS Code window on this project brings this page up to date.')
+}
+// What a press of the side bar waits for.
+const pendingText = (board                              )         => {
+  const holder = outsideHolder(board)
+  if (!holder) return 'pending: waiting for the coordinator mod'
+  return board && board.noMachineId ? `not applied while ${coordinatesFrom(holder)}: this machine has no machine id`
+    : 'pending: applied within about 2 minutes'
+}
+
 // The coordinator's bar (j381, the user 2026-10-20): first in the graph and set apart, drawn from its own turn as a
-// session's is; counted in nothing. Null while it is not running.
+// session's is; counted in nothing. Null while it is not running, and outside Claude, whose turn nobody reads.
 const coordinatorBar = (board
                                             ) => {
   const co = board && board.coordinator
-  if (!board || !co || !co.running) return null
+  if (!board || !co || !co.running || isOutsideClaude(co)) return null
   const busy = Boolean(co.isBusy)
   const needs = needsOf(board).some(n => n.term === co.id)
   return { id: co.id, name: co.name || 'coordinator', height: heightFor(busy, co.idleMinutes, co.warmUntil, needs, board), busy, needs,
@@ -365,7 +392,7 @@ const renderSinterUpdate = (board                          )       => {
     onclick: () => vscode.postMessage({ type: 'updateSinter' }) }, 'Update Sinter')) : null] : null)
 }
 
-const renderHeader = (board              , needs        )       => {
+const renderHeader = (board              )       => {
   byId('project').textContent = board ? board.projectName : 'Session board'
 
   const roadmap = byId('roadmap')
@@ -412,7 +439,7 @@ const renderHeader = (board              , needs        )       => {
   testsEl.title = board && board.tests ? testsTitle(board.tests) : ''
 
   renderGauges(board)
-  renderGraph(board, needs)
+  renderGraph(board)
 }
 
 const trackPercent = (fraction        )         => `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`
@@ -458,6 +485,14 @@ const totalChoices = (total               , started        )                    
       { label: 'unlimited', title: 'No total: the day may start any number of tasks', payload: { total: null } }]
     : [{ label: 'set', title: 'Set a total: what started plus five', payload: step('total', null, 0, started) }]
 
+// The board text's _places_text (sessions_board_text.py), said to the user: `2 of 2 in use, 1 more with you`.
+const placesText = (held        , limit        , spoken        )         => {
+  const over = Math.max(0, held - limit)
+  const withUser = Math.min(over, spoken)
+  return `${held - over} of ${limit}${over ? ' in use' : ''}${withUser ? `, ${withUser} more with you` : ''}`
+    + (over > withUser ? `, ${over - withUser} over the limit` : '')
+}
+
 const renderGauges = (board                          )       => {
   const rows                = []
   const now = Date.now()
@@ -475,7 +510,7 @@ const renderGauges = (board                          )       => {
     // this row's title (the user, 2026-10-30: never in its text).
     const holders = placeHolders(board)
     rows.push(h('dt', {}, 'Places'), h('dd', { title: holders || null }, h('span.slots', { 'aria-hidden': 'true' }, slots),
-      `${day.working} of ${limit}${note ? ` (${note})` : ''}`,
+      `${placesText(day.working, limit, board.sessions.filter(s => s.place && s.spokenAt && !s.cleared).length)}${note ? ` (${note})` : ''}`,
       controls(control('−', 'Lower the limit', step('atOnce', base, -1)), control('+', 'Raise the limit', step('atOnce', base, 1)),
         control('pace', "Follow the week's pace: places scale with the pace the allowance left can keep until the resets",
           { pace: !pace }, pace))))
@@ -506,7 +541,7 @@ const renderGauges = (board                          )       => {
   const system = document.getElementById('system') // an older index.html has none
   if (system && systemOpens(accountsNoteShown, note)) system.setAttribute('open', '')
   accountsNoteShown = note
-  if (vscode && pending > 0) rows.push(h('dt', {}), h('dd.warn', {}, 'pending: waiting for the coordinator mod'))
+  if (vscode && pending > 0) rows.push(h('dt', {}), h('dd.warn', {}, pendingText(board)))
   for (const r of recentResults(data && data.mod && data.mod.requests, now))
     rows.push(h('dt', {}), h(`dd${r.ok ? '.muted' : '.warn'}`, {}, r.said))
   const fableLine = gaugeFableText(accounts, board && board.fableGuard, now)
@@ -530,11 +565,13 @@ const WORK_WEEKS                             = [[5, '5 d', 'Monday to Friday: a 
   [7, '7 d', 'Every day: a seventh of the week a day; even pace over all seven days'],
   [0, 'off', 'No daily budget; even pace over all seven days']]
 // The day's mode, by the work week at the bottom (j104): a pair of switches in the side bar, the word on a page.
-// Remote on (j631): " · remote" after the mode; with no day open the line is "Remote: on" alone.
-const remoteMark = (board                          )         => board && board.remote ? ' · remote' : ''
+// Remote on (j631): " · remote" after the mode; with no day open the line is "Remote: on" alone. Each says so when remote
+// went on again over a prompt the user had typed: the coordinator can switch it on, and decides while it is.
+const awayAgainText = (board       )         => board.awayAgain ? `, away again since ${relayedWhen(board.awayAgain)}` : ''
+const remoteMark = (board                          )         => board && board.remote ? ` · remote${awayAgainText(board)}` : ''
 const dayModeText = (board                          , mode                    )         => {
   const day = board && board.day
-  if (!(day && day.open)) return board && board.remote ? 'Remote: on' : ''
+  if (!(day && day.open)) return board && board.remote ? `Remote: on${awayAgainText(board)}` : ''
   return `Day mode: ${mode === 'auto' ? 'autonomous' : 'manual'}${remoteMark(board)}`
 }
 const renderDayMode = (board                          )       => {
@@ -1202,7 +1239,7 @@ const dayTasks = (day          )                                                
 const coordinatorLine = (board       )                                         => {
   const co = board.coordinator
   if (!co) return { text: 'No coordinator is set up in this project.', warn: false }
-  return co.running ? null : { text: 'Coordinator not running', warn: true }
+  return co.running ? null : { text: isOutsideClaude(co) ? "The coordinator's chat has left" : 'Coordinator not running', warn: true }
 }
 
 // Today's use against its share of the week (sessions.py's ledger); null in data from before the budget.
@@ -1465,7 +1502,7 @@ const setAgents = (col             , id        , count                    , coor
   return col
 }
 
-const renderGraph = (board              , needs        )       => {
+const renderGraph = (board              )       => {
   const box = byId('bars')
   box.style.setProperty('--cold', String(GRAPH_COLD / 100)) // the cold line's height: style.css .graph-cold
   const strip = document.getElementById('agents-strip') // an older index.html has none
@@ -1510,14 +1547,14 @@ const renderGraph = (board              , needs        )       => {
   }
   for (const [id, bar] of bars) if (!seen.has(id)) { bar.remove(); bars.delete(id) }
   for (const [id, col] of agentCols) if (!seen.has(id)) { col.remove(); agentCols.delete(id) }
-  renderReadout(board, needs)
+  renderReadout(board)
 }
 
 const point = (id               )       => {
   pointed = id
   for (const [key, bar] of bars) bar.classList.toggle('pointed', key === id)
   for (const [key, col] of agentCols) col.classList.toggle('pointed', key === id)
-  renderReadout(data && data.board, null)
+  renderReadout(data && data.board)
 }
 
 // A terminal cursor: blinks while the mod writes on time, solid red when its data is stale (CSS, `.board.stale`).
@@ -1532,7 +1569,7 @@ const readoutWords = (board       , needs        )           => {
     ...(kinds.empty ? [`${kinds.empty} no tasks`] : []), ...(kinds.unknown ? [`${kinds.unknown} unknown`] : []), ...(agents ? [`${agents} agent${agents === 1 ? '' : 's'}`] : [])]
 }
 
-const renderReadout = (board                          , needsList               )       => {
+const renderReadout = (board                          )       => {
   const out = byId('readout')
   out.title = ''
   if (!board) return fill(out)
@@ -1552,8 +1589,7 @@ const renderReadout = (board                          , needsList               
     return fill(out, h('b', {}, nameOf(s)), '  ', h(`span${st.tone ? `.${st.tone}` : ''}`, {}, st.text),
       ...agentsNote(s.agents), s.place ? ` · ${placeWhy(s)}` : null, cursor(), what ? h('span.what', {}, what) : null)
   }
-  const needs = needsList ? needsCount(needsList) : boardNeedsCount(board)
-  const parts = readoutWords(board, needs).map(word => (/ needs? you$/.test(word) ? h('span.warn', {}, word)
+  const parts = readoutWords(board, boardNeedsCount(board)).map(word => (/ needs? you$/.test(word) ? h('span.warn', {}, word)
     : / no tasks$/.test(word) ? h('span.empty-count', {}, word) : / agents?$/.test(word) ? h('span.on', {}, word) : word))
   // What the graph's marks mean: its title, never on show (the user, 2026-10-30).
   const legend = `Taller: worked more recently · over the dashed line: cache warm, the height over it the time left${board.contextCap ? ` · fill: context used of ${Math.round(board.contextCap / 1000)}k` : ''}` +
@@ -1571,12 +1607,70 @@ const renderReadout = (board                          , needsList               
 // done whatever turns come between (j444); `now`, a prompt waiting on your reply now, not only something owed. `term`
 // is the session it shows and opens (the coordinator's too: needOpens); `id` a session's own, none for the
 // coordinator; `session` and `ask` are what a run click carries.
-const needsOf = (board       )         => {
+// The words of a question this page's data does not hold: the row stays, the chat knows.
+const WORDS_MISSING = 'Its words are not in this data: ask the chat.'
+const agoMinutes = (at        )                => {
+  const age = (Date.now() - ms(at)) / MIN
+  return Number.isFinite(age) ? Math.max(0, age) : null
+}
+const askQuestion = (a          )         => a.dialog ? `${a.why} (dialog open: answer at the PC)` : a.why
+const promptQuestion = (waitingFor                           , unverified                     )         => {
+  const waits = waitingFor ? ` for ${waitingFor}` : ' for your answer in its window'
+  return unverified ? `May be waiting${waits} (its process could not be checked).` : `Waiting${waits}.`
+}
+
+// What waits on you: sessions.py's one list, in its order, each item drawn from the row it names. An item whose row,
+// words or kind this page lacks is drawn all the same: a dropped one is a question nobody sees.
+const needsOf = (board       )         => board.needs ? board.needs.items.map(item => needOf(board, item)) : olderNeeds(board)
+
+const needOf = (board       , item           )       => {
+  const id = item.session ?? null
+  const session = board.sessions.find(s => s.id === id)
+  const coordinator = board.coordinator && board.coordinator.id === id ? board.coordinator : null
+  const closed = session || coordinator?.running ? undefined : (board.notRunning ?? []).find(g => g.id === id)
+  const own = item.own
+  const need       = { id: session ? session.id : null, term: id, space: session?.space || closed?.space || null,
+    name: session ? nameOf(session) : own?.name || coordinator?.name || closed?.name || (id ? id.slice(0, 8) : 'Sinter'),
+    question: item.text || own?.why || WORDS_MISSING, age: null, job: null, atPc: item.atPc,
+    ...(item.now ? { now: true } : {}), ...(item.also?.length ? { also: item.also } : {}) }
+  const isGone = Boolean(own?.gone || closed?.transcriptGone)
+  const reopen = closed && !isGone ? { closed: closed.id, ...(closed.terminalTab === true ? { closedTerminal: true } : {}) } : {}
+  switch (item.kind) {
+    case 'ask': {
+      const held = asksOf(session ?? coordinator ?? {}).find(a => a.id === item.ask)
+      const ask                  = held ?? (own && item.ask !== undefined ? { ...own, id: item.ask } : null)
+      const away = !session && !coordinator?.running
+      return { ...need, session: id ?? undefined, askId: item.ask, ...(away ? { away, ...reopen } : {}), ...(isGone ? { gone: true } : {}),
+        ...(ask ? { question: askQuestion(ask), age: agoMinutes(ask.at), job: id ? askJobOf(board, ask, id) : null } : {}),
+        ...(ask?.later ? { later: true } : {}), ...(ask?.run ? { run: ask.run, ask: { id: ask.id, at: ask.at, run: ask.run } } : {}) }
+    }
+    case 'stuck':
+      if (own?.outside) // its words come marked as outside text; `session`: its own key, and nothing here opens it
+        return { ...need, session: id ?? undefined, question: own.why, job: currentJobOf(board, id), age: agoMinutes(own.at) }
+      return { ...need, question: session?.status?.stuck || coordinator?.stuck || need.question, job: currentJobOf(board, id),
+        age: session?.status ? since(session.status.ageMinutes, board) : null }
+    case 'prompt':
+      return { ...need, question: promptQuestion(session?.waitingFor, item.unverified), job: currentJobOf(board, id), waiting: true }
+    case 'open':
+      return { ...need, term: null, question: closed ? openMeText(closed, board.lineMax) : need.question, ...reopen, closed: id ?? undefined }
+    case 'offer': {
+      const offer = (board.offers ?? []).find(o => o.uuid === item.offer)
+      return { ...need, offer: item.offer, ...(offer
+        ? { name: offer.name, question: `new session, start it: ${offer.why}`, age: agoMinutes(offer.at) } : {}) }
+    }
+    case 'reports':
+      return { ...need, name: 'Reports', other: item.kind }
+    default:
+      return { ...need, other: item.kind }
+  }
+}
+
+// The same rows from data written before the list: built from each row's own fields. Never counted.
+const olderNeeds = (board       )         => {
   const out         = []
   const asked = (holder                                 , id               , name        , space                = null)         => openAsksOf(holder).map(a => {
-    const age = (Date.now() - ms(a.at)) / MIN
-    const need       = { id, session: holder.id, term: holder.id, name, space, question: a.dialog ? `${a.why} (dialog open: answer at the PC)` : a.why, askId: a.id,
-      age: Number.isFinite(age) ? Math.max(0, age) : null, job: askJobOf(board, a, holder.id), now: Boolean(a.now),
+    const need       = { id, session: holder.id, term: holder.id, name, space, question: askQuestion(a), askId: a.id,
+      age: agoMinutes(a.at), job: askJobOf(board, a, holder.id), now: Boolean(a.now),
       ...(a.later ? { later: true } : {}), ...(a.sameAs ? { sameAs: a.sameAs } : {}) }
     return a.run ? { ...need, run: a.run, ask: { id: a.id, at: a.at, run: a.run } } : need
   })
@@ -1587,9 +1681,8 @@ const needsOf = (board       )         => {
     if (stuck && !asksOf(who).some(a => a.why === stuck))
       found.push({ id, term: who.id, name, space, question: stuck, age: who.age, job: currentJobOf(board, who.id) })
     // T2: an unchecked process's prompt may be open: kept, said so, never `now` (its row says unknown).
-    const waits = who.waitingFor ? ` for ${who.waitingFor}` : ' for your answer in its window'
     if (who.state === 'waiting')
-      found.push({ id, term: who.id, name, space, question: who.unverified ? `May be waiting${waits} (its process could not be checked).` : `Waiting${waits}.`,
+      found.push({ id, term: who.id, name, space, question: promptQuestion(who.waitingFor, who.unverified),
         age: null, job: currentJobOf(board, who.id), now: !who.unverified, waiting: true })
     return found
   }
@@ -1597,7 +1690,7 @@ const needsOf = (board       )         => {
   // j443: one ask per action, the session's first: a coordinator's ask for a command a session asks for is not shown.
   const command = (run        )         => run.split(/\s+/).filter(Boolean).join(' ').toLowerCase()
   const sessionRuns = new Set(board.sessions.flatMap(s => asksOf(s)).filter(a => a.run).map(a => command(a.run)))
-  if (co && co.running)
+  if (co && co.running && !isOutsideClaude(co))
     out.push(...question({ id: co.id, state: co.state, stuck: co.stuck, stuckKind: co.stuckKind, stuckAnswered: co.stuckAnswered, age: null, asks: co.asks }, null, co.name, null),
       ...asked(co, null, co.name).filter(n => !n.run || !sessionRuns.has(command(n.run))))
   for (const s of sorted(board)) {
@@ -1612,12 +1705,14 @@ const needsOf = (board       )         => {
       out.push({ id: null, term: null, name: g.name || `(no name) ${String(g.id).slice(0, 8)}`, space: g.space || null,
         question: openMeText(g, board.lineMax), age: null, job: null, closed: g.id,
         ...(g.terminalTab === true ? { closedTerminal: true } : {}) })
+  // A session offered, not started yet: VS Code's question starts it, never this page (a chat can write the page's files).
+  for (const o of board.offers ?? [])
+    out.push({ id: null, term: null, name: o.name, space: null, question: `new session, start it: ${o.why}`, offer: o.uuid,
+      age: agoMinutes(o.at), job: null })
   // Sinter work raised from anywhere: yours to take up or drop, no session holds it (j1). A file's or an issue's title.
-  for (const r of board.raised ?? []) {
-    const age = (Date.now() - ms(r.at)) / MIN
+  for (const r of board.raised ?? [])
     out.push({ id: null, term: null, name: 'Raised', space: null, question: `${r.where}: ${r.title}`, raised: r.where,
-      age: Number.isFinite(age) ? Math.max(0, age) : null, job: null })
-  }
+      age: agoMinutes(r.at), job: null })
   return [...out.filter(n => n.now), ...out.filter(n => !n.now)] // what waits on your reply now, first
 }
 
@@ -1650,7 +1745,10 @@ const askJobOf = (board       , a          , holder        )                => {
   return { handle: `j${a.job}`, stage: job ? job.stage : 'done' }
 }
 
-const needKey = (n      )         => n.raised ? `raised#${n.raised}` : n.closed ? `closed#${n.closed}`
+// A closed session's question keeps its own key: its Reopen's `closed` names the session, not the row.
+const needKey = (n      )         => n.offer ? `offer#${n.offer}` : n.raised ? `raised#${n.raised}`
+  : n.closed && n.askId === undefined ? `closed#${n.closed}`
+  : n.other === 'reports' ? 'reports' : n.other ? `${n.other}#${n.term || ''}#${n.question}`
   : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now || n.waiting ? '#now' : ''}`
 
 // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
@@ -1659,22 +1757,39 @@ const isCommand = (n      )                   => Boolean(n.ask)
 // Keep the exact action off HTML attributes. A reissued ask must never inherit the old Run focus.
 const runIdentity = new WeakMap                 ()
 const runLine = (n             )              => {
-  if (!vscode) return h('p.run', {}, h('code', {}, n.run))
+  if (!vscode || n.away) return h('p.run', {}, h('code', {}, n.run))
   const button = h('button.run', { type: 'button', 'data-focus': 'run', title: 'Type it into its terminal, unrun: read it there, then press Enter',
     onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'run', session: n.session, ask: n.ask }) },
     onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
   runIdentity.set(button, JSON.stringify([n.session, n.ask.id, n.ask.at, n.ask.run]))
   return button
 }
-// An open-me closed session's Reopen (j161), in the side bar only, as the Not running fold's (goneRow).
+// A closed session's Reopen, in the side bar only, as the Not running fold's (goneRow). Its focus key names the row: one
+// session can have several.
 const reopenLine = (n      )                     => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', 'data-focus': `reopen:${id}`, title: reopenTitle(n.closedTerminal),
+    ? h('button.ctl.reopen', { type: 'button', 'data-focus': `reopen:${needKey(n)}`, title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null
 }
+
+// An offered session's button, in the side bar only: VS Code asks its question again.
+const offerLine = (n      )                     => {
+  const uuid = n.offer
+  return vscode && uuid
+    ? h('button.ctl.reopen', { type: 'button', 'data-focus': `offer:${uuid}`, title: 'VS Code asks you once more: Start or Not now',
+        onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'offer', uuid }) },
+        onkeydown: e => e.stopPropagation() }, 'start…')
+    : null
+}
+
+// Who else asks the same, and that a closed session cannot come back for its answer.
+const needNotes = (n      )                         => [
+  n.also ? h('p.need-note', {}, `also asked by ${n.also.join(', ')}`) : null,
+  n.gone ? h('p.need-note', {}, 'its chat cannot be reopened') : null,
+]
 
 // What a card opens on a click (j389): the session its term shows, the coordinator included, as its bar does; the
 // session's own name, as a bar passes it. Null when that session is not running.
@@ -1686,11 +1801,13 @@ const needOpens = (board                          , n      )                    
 }
 
 // T2 (the user, 2026-11-04: one session's name, term, age and job typed once, not on each item): needs grouped by
-// holder in needsOf's order, so coordinator first and `now` first still hold; raised work under its own header.
+// holder in needsOf's order, so coordinator first and `now` first still hold; raised work under its own header. A holder
+// with something in both parts has a group in each; the PC part's key says so, so a group shut there never hides a
+// question.
 const needGroups = (needs        )              => {
   const groups = new Map                   ()
   for (const n of needs) {
-    const key = n.raised ? 'raised' : n.term || n.session || n.id || n.name
+    const key = `${n.raised ? 'raised' : n.term || n.session || n.id || n.closed || n.name}${n.atPc ? '#pc' : ''}`
     let group = groups.get(key)
     if (!group) groups.set(key, group = { key, name: n.name, term: n.term, space: n.space, needs: [], now: false, age: null, job: '', jobsDiffer: false })
     group.needs.push(n)
@@ -1705,11 +1822,28 @@ const needGroups = (needs        )              => {
   return [...groups.values()]
 }
 
+// The two parts in the items' order, which puts what waits now first; an empty one is not there. None in older data.
+const needParts = (groups             )             => {
+  const parts = new Map                  ()
+  for (const group of groups) {
+    const { atPc } = group.needs[0]
+    if (atPc === undefined) return []
+    const title = atPc ? 'At the PC' : 'Questions'
+    const part = parts.get(title) ?? { title, count: 0, groups: [] }
+    part.count += group.needs.length
+    part.groups.push(group)
+    parts.set(title, part)
+  }
+  return [...parts.values()]
+}
+
 // A header's count with its reasons, "3: 2 questions, 1 command": a prompt open now, an ask, a command to run, a
 // stuck line on you, raised work.
 const NEED_KINDS                             = [['waiting', 'waiting', 'waiting'], ['question', 'question', 'questions'],
-  ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised'], ['open', 'to open', 'to open']]
-const needKind = (n      )         => n.raised ? 'raised' : n.closed ? 'open' : isCommand(n) ? 'command' : n.askId !== undefined ? 'question'
+  ['command', 'command', 'commands'], ['stuck', 'stuck', 'stuck'], ['raised', 'raised', 'raised'], ['open', 'to open', 'to open'],
+  ['offer', 'to start', 'to start'], ['other', 'other', 'other']]
+const needKind = (n      )         => n.offer ? 'offer' : n.raised ? 'raised' : n.other ? 'other' : isCommand(n) ? 'command'
+  : n.askId !== undefined ? 'question' : n.closed ? 'open'
   : n.waiting ? 'waiting' : 'stuck'
 const needCount = (needs        )         => NEED_KINDS.map(([kind, one, more]) => {
   const count = needs.filter(n => needKind(n) === kind).length
@@ -1747,21 +1881,16 @@ const askMarks = (n      )                                               => ({
   className: n.later ? 'later' : null,
   suffix: `${n.later ? ' (when you can)' : ''}${n.sameAs ? ` (same as ${n.sameAs})` : ''}`,
 })
-// The title's count: a `sameAs` duplicate is shown, never counted (its older ask is).
-const needsCount = (needs        )         => needs.filter(n => !n.sameAs).length
-// j171 M1: the readout and the window title count as the Needs you title does.
-const boardNeedsCount = (board                          )         => (board ? needsCount(needsOf(board)) : 0)
-// j171 D4: the line under the title from the board's askSummary; null when absent (older sessions.py) or none open.
+// The one number (title, readout, window title): sessions.py's, never a count of rows. 0 in older data: no number.
+const boardNeedsCount = (board                          )         => board?.needs?.count ?? 0
+// The line under the title: the oldest question, no number; null when none is open or the data is from before it.
 const askSummaryText = (summary                                        , now        )                => {
-  if (!summary || !(summary.open > 0)) return null
-  // j171 M4: the text board's Questions line, word for word; the page's own age format.
-  const head = `Questions: ${summary.open} open (${summary.newToday} new today)`
-  const oldest = summary.oldest
-  if (!oldest) return `${head}.`
+  const oldest = summary && summary.open > 0 ? summary.oldest : null
+  if (!oldest) return null
   const age = (now - ms(oldest.at)) / MIN
-  return `${head}; oldest ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
+  return `Oldest: ${oldest.name} a${oldest.id}${Number.isFinite(age) ? `, ${span(age)}` : ''}.`
 }
-// j385: the text board's nudge line under the Questions line, copied as sessions.py writes it (its thresholds live
+// The text board's nudge line under its count, copied as sessions.py writes it (its thresholds live
 // there); null when none or no asks open.
 const askNudgeText = (summary                                        )                =>
   summary && summary.open > 0 && summary.nudge ? summary.nudge : null
@@ -1776,7 +1905,7 @@ const needRow = (board              , n      , arrived             )            
     h('div.row-name', {}, h('span.name', {}, n.name)),
     h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age)),
     h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question + marks.suffix),
-    isCommand(n) ? runLine(n) : null, reopenLine(n))
+    ...needNotes(n), isCommand(n) ? runLine(n) : null, reopenLine(n), offerLine(n))
 }
 
 // A group's header (name, term, space, newest age, count and reasons, a shared job) and, open, its items with only
@@ -1791,7 +1920,7 @@ const needGroupRow = (board              , group           , arrived            
       onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
       group.jobsDiffer && n.job ? h('span.muted', {}, needLead(n)) : null, n.question + askMarks(n).suffix),
-    isCommand(n) ? runLine(n) : null, reopenLine(n)))) : null
+    ...needNotes(n), isCommand(n) ? runLine(n) : null, reopenLine(n), offerLine(n)))) : null
   // Open, the new item flashes, not the whole group.
   return h(`li.row.needs.need-group${!open && group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
     h('div.need-head', { onclick: toggle },
@@ -1806,48 +1935,66 @@ const needGroupRow = (board              , group           , arrived            
 
 // j377 G10: one relayed answer as the text board writes it (sessions_relayed.relay_line, uncut): words on one line,
 // the relay's local day and time.
-const relayedText = (item              )         => {
-  const moment = new Date(ms(item.at))
-  const when = Number.isFinite(moment.getTime())
+const relayedWhen = (at        )         => {
+  const moment = new Date(ms(at))
+  return Number.isFinite(moment.getTime())
     ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][moment.getDay()]} ${pad(moment.getHours())}:${pad(moment.getMinutes())}`
-    : item.at
-  const words = item.words.split(/\s+/).filter(Boolean).join(' ')
-  return `${item.session} a${item.ask}: "${words}" (${item.recorder ?? 'recorder unknown'}, ${when})`
+    : at
 }
+const onOneLine = (text        )         => text.split(/\s+/).filter(Boolean).join(' ')
+const relayedText = (item              )         =>
+  `${item.session} a${item.ask}: "${onOneLine(item.words)}" (${item.recorder ?? 'recorder unknown'}, ${relayedWhen(item.at)})`
 
-// The relayed answers under Needs you, for the user to spot one never given; hidden when none. Text nodes only (h):
-// words and names come from other sessions.
+// The same for what the coordinator decided for the user (sessions_relayed.decided_row).
+const decidedText = (item              )         =>
+  `${item.session} a${item.ask}: ${onOneLine(item.question)} -> ${onOneLine(item.option)} (${item.state}, ${relayedWhen(item.at)})`
+
+// The text board's one line for every decision no digest has shown (sessions_digest.Unshown.line).
+const decidedSinceText = (found                                    )         =>
+  `Decided for you since ${relayedWhen(found.since)}: ${found.count}, taste ${found.taste}: digest`
+
+// Under Needs you: what was decided for the user, then the relayed answers, for the user to spot one never given, each
+// under its own head; hidden when none. Decided rows past the board's cap are counted: days of them would push the rest
+// of the side bar down. Text nodes only (h): words and names come from other sessions.
 const renderRelayed = (board              )       => {
   const list = byId('needs-relayed')                       // absent in a page from before j377
   if (!list) return
-  const items = board?.relayedAnswers ?? []
-  fill(list, items.length ? [h('li.relayed-head', {}, 'Relayed answers'), ...items.map(item => h('li', {}, relayedText(item)))] : [])
-  list.hidden = items.length === 0
+  const block = (head        , lines          )                =>
+    lines.length ? [h('li.relayed-head', {}, head), ...lines.map(line => h('li', {}, line))] : []
+  const decided = board?.decidedAnswers ?? []
+  const more = Math.max(0, decided.length - (board?.decidedMost ?? decided.length))
+  const rows = [
+    ...(board?.decidedSince ? [h('li', {}, decidedSinceText(board.decidedSince))] : []),
+    ...block('Decided for you', [...decided.slice(more).map(decidedText), ...(more ? [`+${more} more`] : [])]),
+    ...block('Relayed answers', (board?.relayedAnswers ?? []).map(relayedText)),
+  ]
+  fill(list, rows)
+  list.hidden = rows.length === 0
 }
 
 const renderNeeds = (board              , needs        , arrived             )       => {
   const box = byId('needs')
   box.classList.toggle('has-items', needs.length > 0)
-  const count = needsCount(needs)
+  const count = boardNeedsCount(board)
   const toggle = document.getElementById('needs-toggle')
   if (toggle) {
-    toggle.hidden = !count
+    toggle.hidden = !needs.length
     const rows = byId('needs-rows')
     const expand = (open         )       => {
       rows.hidden = !open
       toggle.setAttribute('aria-expanded', String(open))
       toggle.textContent = open ? 'Collapse' : 'Show all'
     }
-    expand(!rows.hidden || !count || arrived.size > 0)
+    expand(!rows.hidden || !needs.length || arrived.size > 0)
     toggle.onclick = () => expand(Boolean(rows.hidden))
   }
   fill(byId('needs-title'), 'Needs you', count ? h('span.count', {}, ` ${count}`) : null)
   const summary = byId('needs-summary')                       // absent in a page from before j171
   if (summary) {
     const line = askSummaryText(board?.askSummary, Date.now())
-    const nudge = line === null ? null : askNudgeText(board?.askSummary)
-    fill(summary, line ?? '', nudge ? h('br') : null, nudge)
-    summary.hidden = line === null
+    const nudge = askNudgeText(board?.askSummary)
+    fill(summary, line, line && nudge ? h('br') : null, nudge)
+    summary.hidden = !line && !nudge
   }
   renderRelayed(board)
   const groups = needGroups(needs)
@@ -1857,9 +2004,30 @@ const renderNeeds = (board              , needs        , arrived             )  
   for (const group of groups)
     if (chosen[group.key]?.open === false && nowKeys(group).some(key => arrived.has(key))) delete chosen[group.key]
   if (Object.keys(chosen).length !== Object.keys(read).length) writeNeedsOpen(chosen)
-  const rows = groups.map(group =>
-    group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))
+  const row = (group           )              =>
+    group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen))
+  const parts = needParts(groups)
+  const rows = parts.length ? parts.map(part => h('li.needs-part', {},
+    h('h3.group-title', {}, part.title, ' ', h('span.count', {}, String(part.count))), h('ul.rows', {}, part.groups.map(row)))) : groups.map(row)
   fill(byId('needs-rows'), rows.length ? rows : h('li.nothing', {}, board ? 'Nothing needs you.' : ''))
+  renderReports(board)
+}
+
+// The reports fold below Needs you: whoever coordinates takes these up, never the user, so nothing in it is amber or
+// flashes. Titles are text from anywhere: text nodes only (h).
+const renderReports = (board              )       => {
+  const box = document.getElementById('reports-box') // an older index.html has none
+  if (!box) return
+  const reports = board?.reports
+  const count = reports ? reports.raised + reports.undelivered : 0
+  box.hidden = !count
+  fill(byId('reports-title'), count ? `Reports for the coordinator ${count}` : null)
+  const undelivered = reports?.undelivered ?? 0
+  fill(byId('reports-rows'), count ? (board?.raised ?? []).map(r => {
+    const age = agoMinutes(r.at)
+    return h('li', {}, `${r.where}: ${r.title}`, age === null ? null : h('span.dim', {}, ` raised ${span(age)} ago`))
+  }) : null, undelivered
+    ? h('li', {}, `${undelivered} undelivered message${undelivered === 1 ? '' : 's'} between chats in the last day`) : null)
 }
 
 // Board page part: Tasks (jobs) and Projects, pure and drawn.
@@ -2256,7 +2424,7 @@ const termTarget = (board                          , id               )         
   const s = board.sessions.find(x => x.id === id)
   if (s) return { id: s.id, name: nameOf(s) }
   const co = board.coordinator
-  return co && co.running && co.id === id ? { id: co.id, name: co.name || 'coordinator' } : null
+  return co && co.running && co.id === id && !isOutsideClaude(co) ? { id: co.id, name: co.name || 'coordinator' } : null
 }
 
 // The side bar's term, beside a running session's name wherever it appears (user, 2026-10-14: no scrolling to
@@ -2275,13 +2443,20 @@ const termControl = (board                          , id               )        
 // own, counted in nothing (sessions.py leaves it out of `sessions` and of the day's working). Null with no coordinator
 // or when the filter leaves it out.
 const coordinatorBusy = (co                  )          => co.isBusy ?? (co.state === 'busy')
+// Outside Claude nobody can look into the chat: when it was last seen; `running` false says it has left.
+const outsideSeatState = (co                  )                                 => {
+  const seen = ms(co.lastSeen)
+  return !co.running ? { text: 'its chat has left', tone: 'warn' }
+    : { text: Number.isFinite(seen) ? `last seen ${dateClockOf(seen)}` : 'never seen', tone: '' }
+}
 const coordinatorEntry = (board                          , query = '')                                                                             => {
   const co = board && board.coordinator
   if (!co) return null
   const name = co.name || 'coordinator'
   const q = String(query || '').trim().toLowerCase()
   if (q && !name.toLowerCase().includes(q) && !'coordinator'.includes(q)) return null
-  const state = !co.running ? { text: 'not running', tone: 'warn' }
+  const state = isOutsideClaude(co) ? outsideSeatState(co)
+    : !co.running ? { text: 'not running', tone: 'warn' }
     : co.state === 'waiting' ? { text: 'waiting for you', tone: 'warn' }
       : coordinatorBusy(co) ? { text: 'busy', tone: 'on' } : { text: co.state === 'busy' ? 'idle' : co.state || 'idle', tone: '' }
   return { id: co.id, name, state }
@@ -2291,7 +2466,7 @@ const coordinatorItem = (board       , query        )                     => {
   const co = coordinatorEntry(board, query)
   if (!co) return null
   return h('li.row.coordinator', { id: `row-${co.id}` },
-    h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+    h('div.row-top.wraps', {}, sessionLink(isOutsideClaude(board.coordinator) ? null : co.id, co.name),
       h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
       ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
       fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))
@@ -2368,8 +2543,11 @@ const agBlock = (board                          , query        )                
 // The Pi group, under it (j381); null when the board has none or is older data without `piSessions`.
 const piBlock = (board                          , query        )                     => outsideGroup('Pi', 'pi', piEntries(board, query))
 // The Codex group, under Pi's (j636 S1d): role members, the shared state (never seen until Codex has hooks); null when
-// the board has none or is older data without `codexSessions`.
-const codexEntries = (board                          , query        )            => outsideKept(board && board.codexSessions, query).map(outsideEntry)
+// the board has none or is older data without `codexSessions`. The one that coordinates has the coordinator's row.
+const codexEntries = (board                          , query        )            => {
+  const lead = board && isOutsideClaude(board.coordinator) ? board.coordinator?.id : null
+  return outsideKept(board && board.codexSessions?.filter(row => row.id !== lead), query).map(outsideEntry)
+}
 const codexBlock = (board                          , query        )                     => outsideGroup('Codex', 'codex', codexEntries(board, query))
 
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
@@ -2574,7 +2752,7 @@ const byActivity = (board       , pick                )        => {
   const outside = (row            )          => Number.isFinite(ms(row.seenAt)) &&
     !Number.isFinite(row.quietSeconds) && Boolean(row.busy) === (pick === 'busy')
   return { ...board,
-    coordinator: co?.running && co.state !== 'waiting' && coordinatorBusy(co) === (pick === 'busy') ? co : null,
+    coordinator: co?.running && !isOutsideClaude(co) && co.state !== 'waiting' && coordinatorBusy(co) === (pick === 'busy') ? co : null,
     sessions: board.sessions.filter(s => !s.unverified && s.state !== 'waiting' && busyNow(s) === (pick === 'busy')),
     antigravity: board.antigravity?.filter(outside),
     piSessions: board.piSessions?.filter(outside),
@@ -2814,7 +2992,8 @@ const drawSessions = (whole                          , changed             )    
   if (byRole) { // T3: the coordinator, the roles by state group, then No role; a narrowed list drops roles it emptied
     roleRowsDrawn = true
     const narrowed = activityFilter !== 'all' || Boolean(filterText.trim())
-    const rows = [byRole.coordinator, ...byRole.roles].filter((r)               => r !== null && (!narrowed || r.chats.length > 0))
+    const rows = [byRole.coordinator, ...byRole.roles].filter((r)               => r !== null
+      && (!narrowed || r.chats.length > 0 || r.standby.some(s => s.chat)))
     const lead = byRole.coordinator ? null : co
     const rest = noRoleBlock(byRole.noRole, changed, Boolean(bySpace), filterText, board)
     return fill(groups, switcher, lead, rows.map(r => roleGroup(r, board, changed, Boolean(bySpace), filterText)),
@@ -2873,6 +3052,7 @@ const showRow = (id        )       => {
       renderSessions(board, new Set())
     }
   }
+  if (!byId(`row-${id}`) && board && roleRowsDrawn && openStandbyOf(board, id)) renderSessions(board, new Set())
   const row = byId(`row-${id}`)
   if (!row) return
   row.querySelector                   ('button.name')?.focus({ preventScroll: true })
@@ -2910,8 +3090,25 @@ const roleSinceText = (iso               , now        )                => {
   return new Date(at).toDateString() === new Date(now).toDateString() ? clockOf(at) : dayClockOf(at)
 }
 
-// The role's line: `<role>: <holder label> (<harness label>), since <time>, <state>`, or `vacant` / `reserved for <label>`.
+// A chat's name now; else the label it joined with (older data, or no name to show).
+const chatNameOf = (member            )         => shown(member.chatName, shown(member.label, member.member))
+
+// `3 open jobs`, `3 open jobs, shared with rivers` (one list for two roles); '' for none, no count, and older data.
+const roleJobsText = (role          )         => {
+  const count = role.openJobs
+  if (!Number.isSafeInteger(count) || (count          ) <= 0) return ''
+  const others = Array.isArray(role.sharedWith) ? role.sharedWith.filter(name => typeof name === 'string' && ROLE_ID.test(name)) : []
+  return `${count} open job${count === 1 ? '' : 's'}${others.length ? `, shared with ${others.join(' and ')}` : ''}`
+}
+// sessions.py's own words for a role without a holder; '' when held, for a role with powers, and in older data.
+const noHolderText = (role          )         =>
+  role.holder || typeof role.shownAs !== 'string' ? '' : shown(role.shownAs, '')
+
+// The role's line: `<role>: <holder label> (<harness label>), since <time>, <state>`, or `nobody holds it` / `waiting for
+// <chat>` (older data: `vacant` / `reserved for <label>`); then its open jobs.
 const roleLineText = (role          , now        )         => {
+  const jobs = roleJobsText(role), noHolder = noHolderText(role)
+  if (noHolder) return `${role.role}: ${[noHolder, jobs].filter(Boolean).join(', ')}`
   if (role.state === 'vacant' || (!role.holder && role.state !== 'reserved')) return `${role.role}: vacant`
   if (role.state === 'reserved') {
     const member = (role.members || []).find(m => m && m.member === role.reservedFor)
@@ -2920,10 +3117,12 @@ const roleLineText = (role          , now        )         => {
   }
   const holder = role.holder
   const harness = holder.harnessLabel && shown(holder.harnessLabel, holder.harness || '')
-  const parts = [`${shown(holder.label, holder.member || role.role)}${harness ? ` (${harness})` : ''}`]
+  const held = holder.member ? (role.members || []).find(m => m && m.member === holder.member) : undefined
+  const parts = [`${shown(held?.chatName, shown(holder.label, holder.member || role.role))}${harness ? ` (${harness})` : ''}`]
   const since = roleSinceText(role.since, now)
   if (since) parts.push(`since ${since}`)
   parts.push(role.state)
+  if (jobs) parts.push(jobs)
   return `${role.role}: ${parts.join(', ')}`
 }
 
@@ -2931,7 +3130,36 @@ const roleLineText = (role          , now        )         => {
 const roleMemberText = (member            )         => {
   const harness = shown(member.chat?.label, member.chat?.harness || member.harness || '')
   const mode = member.chat?.mode || 'unknown'
-  return `${shown(member.label, member.member)}${harness ? ` (${harness})` : ''}: ${mode}${member.leftAt ? ', left' : ''}`
+  return `${chatNameOf(member)}${harness ? ` (${harness})` : ''}: ${mode}${member.leftAt ? ', left' : ''}`
+}
+
+// The chat an unheld role is kept for; never one in older data, whose lines stay as they were.
+const isAwaited = (member                , role           )          => Boolean(role && !role.holder
+  && role.reservedFor === member.member && typeof member.standby === 'boolean' && !member.leftAt)
+const AWAITED = 'takes over next'
+
+// A standby chat's line: `standby: <name> (<harness label>), running, 2 jobs of its own`; `lead` for the awaited one.
+const standbyText = (member                , lead = 'standby')         => {
+  const harness = shown(member.chat?.label, member.chat?.harness || member.harness || '')
+  const mode = member.chat?.mode, state = member.state
+  const chat = state === 'closed' ? 'closed' : mode === 'running' || state === 'busy' || state === 'idle' ? 'running'
+    : state === 'quiet' ? 'quiet' : mode === 'resume' || mode === 'recover' ? 'closed' : 'unknown'
+  const own = Number.isSafeInteger(member.ownJobs) ? member.ownJobs           : 0
+  return [`${lead}: ${chatNameOf(member)}${harness ? ` (${harness})` : ''}`, chat,
+    own > 0 ? `${own} job${own === 1 ? '' : 's'} of its own` : ''].filter(Boolean).join(', ')
+}
+
+// A member drawn as a line: a standby chat's; `member: <name> (holds <role>)` for one whose place is another role; else
+// as roleMemberText, with its state. Older data has no `standby` mark: always the last.
+const roleMemberLine = (member                , role           , roles             = [])         => {
+  const awaited = isAwaited(member, role)
+  if (typeof member.standby === 'boolean' && !member.leftAt) {
+    const held = roles.filter(other => other.role !== role?.role && other.holder && !other.holder.legacy
+      && other.holder.member === member.member).map(other => other.role)
+    if (held.length) return `${awaited ? AWAITED : 'member'}: ${chatNameOf(member)} (holds ${held.join(' and ')})`
+    if (member.standby) return standbyText(member, awaited ? AWAITED : undefined)
+  }
+  return `${awaited ? `${AWAITED}: ` : ''}${roleMemberText(member)}${member.state ? `, ${member.state}` : ''}`
 }
 
 const renderRoles = (container             , board              )       => {
@@ -2946,15 +3174,16 @@ const renderRoles = (container             , board              )       => {
     roleLineText(role, now),
     h('ul.relayed.muted', {}, (role.members || [])
       .filter(member => member && typeof member.member === 'string' && ROLE_ID.test(member.member))
-      .map(member => h('li', {}, roleMemberText(member))))))))
+      .map(member => h('li', {}, roleMemberLine({ ...member, state: undefined }, role, roles))))))))
   container.hidden = false
 }
 
 // ---- Role rows (j614 S6 T3, n63): the Sessions list by role ------------------------------------------------------
 // The coordinator's role first; then one row per role by its holder's state group (GROUPS order), a vacant role by
 // its best member's; each with its chats' own rows (joined from sessions[], antigravity[], piSessions[],
-// codexSessions[] by `chats[].row`; a Codex chat through its member's `row`) and its other members as lines; then
-// No role: the chats in none, by tool. Null for older data (no chats[] or no roles): the page draws as before.
+// codexSessions[] by `chats[].row`; a Codex chat through its member's `row`), holder first, a line per standby chat with
+// its row folded behind it, and its other members as lines; then No role: the chats in none, by tool. Null for older
+// data (no chats[] or no roles): the page draws as before.
 
 const COORDINATOR_ROLE = 'coordinator'
 // A member state's GROUPS place: busy -> Working, idle -> No tasks, quiet -> Unknown; closed, then none, after all.
@@ -2977,12 +3206,12 @@ const codexChatRow = (chat           )                => ({ name: chat.row, id: 
 
 const roleTitle = (role          , holder                      , held                            ,
   current        , now        )         => {
-  if (role.state === 'reserved' || (role.holder && role.holder.legacy)) return roleLineText(role, now)
+  if (noHolderText(role) || role.state === 'reserved' || (role.holder && role.holder.legacy)) return roleLineText(role, now)
   if (!role.holder || role.state === 'vacant') return `${role.role}: vacant, ${current} member${current === 1 ? '' : 's'}`
   const tool = role.holder.harnessLabel ? shown(role.holder.harnessLabel, role.holder.harness || '') : ''
-  const name = holder ? holder.name : shown(role.holder.label, role.holder.member || role.role)
+  const name = shown(held?.chatName, holder ? holder.name : shown(role.holder.label, role.holder.member || role.role))
   const state = held?.state || (role.state === 'holder-gone' ? 'closed' : 'unknown')
-  return `${role.role}: ${[tool, name, state].filter(Boolean).join(', ')}${role.state === 'holder-gone' ? ', holder gone' : ''}`
+  return `${role.role}: ${[tool, name, state, role.state === 'holder-gone' ? 'holder gone' : '', roleJobsText(role)].filter(Boolean).join(', ')}`
 }
 
 const roleRowOf = (role          , chats            , now        )          => {
@@ -2994,8 +3223,16 @@ const roleRowOf = (role          , chats            , now        )          => {
   const rank = holder ? holder.rank : held ? stateRank(held.state)
     : Math.min(stateRank(null), ...chats.map(c => c.rank), ...current.map(m => stateRank(m.state)))
   const rows = new Set(chats.map(c => c.chat.row)), joined = new Set(chats.map(c => c.chat.member).filter(Boolean))
-  return { role, title: roleTitle(role, holder, held, current.length, now), chats, rank,
-    members: members.filter(m => !joined.has(m.member) && !(typeof m.row === 'string' && rows.has(m.row))) }
+  const waiting = current.filter(m => m.standby === true && m.member !== holderId)
+  const isWaiting = (id                           )          => waiting.some(m => m.member === id)
+  const apart = members.filter(m => !joined.has(m.member) && !(typeof m.row === 'string' && rows.has(m.row)) && !isWaiting(m.member))
+  const first = apart.find(m => m === held && typeof m.standby === 'boolean') || null
+  return { role, title: roleTitle(role, holder, held, current.length, now), rank, first,
+    chats: chats.filter(c => !isWaiting(c.chat.member)),
+    standby: waiting.map(m => ({ key: `${role.role}:${m.member}`, name: chatNameOf(m),
+      text: standbyText(m, isAwaited(m, role) ? AWAITED : undefined),
+      chat: chats.find(c => c.chat.member === m.member) || null })),
+    members: apart.filter(m => m !== first) }
 }
 
 const roleBoard = (board       , query = '')                   => {
@@ -3036,13 +3273,13 @@ const roleBoard = (board       , query = '')                   => {
   const drawn = new Map                    ()
   for (const chat of chats) {
     const place = placeOf(chat)
-    if (!place || (co && chat.row === co.id)) continue
+    if (!place || (co && (chat.row === co.id || place.member === co.id))) continue // co.id outside Claude: the member's
     const found = join({ ...chat, ...place })
     if (found) drawn.set(place.role, [...(drawn.get(place.role) || []), found])
   }
   if (co && named.has(COORDINATOR_ROLE)) // the coordinator's row heads its role, running or not
-    drawn.set(COORDINATOR_ROLE, [{ chat: { row: co.id, tool: 'claude', role: COORDINATOR_ROLE, holder: true, open: co.running,
-      busy: coordinatorBusy(co), member: chats.find(c => c.row === co.id)?.member ?? null }, kind: 'coordinator',
+    drawn.set(COORDINATOR_ROLE, [{ chat: { row: co.id, tool: co.harness || 'claude', role: COORDINATOR_ROLE, holder: true, open: co.running,
+      busy: coordinatorBusy(co), member: isOutsideClaude(co) ? co.id : chats.find(c => c.row === co.id)?.member ?? null }, kind: 'coordinator',
       name: co.name || 'coordinator', rank: 0 },
     ...(drawn.get(COORDINATOR_ROLE) || []).map(c => ({ ...c, chat: { ...c.chat, holder: false } }))])
   const now = Date.now()
@@ -3076,20 +3313,45 @@ const parentName = (s              , board       , near             )           
   return parent ? nameOf(parent                ) : null
 }
 
-// A member drawn as a line: `<label> (<harness label>): <chat mode>, <state>`, `, left` once it left.
-const roleMemberLine = (member                )         => `${roleMemberText(member)}${member.state ? `, ${member.state}` : ''}`
-
 const roleChatItem = (c          , board       , changed             , showSpace         , query        )                     =>
   c.kind === 'session' ? sessionRow(c.session                , board, changed, showSpace, 0,
     parentName(c.session                , board, new Set()))
     : c.kind === 'coordinator' ? coordinatorItem(board, query)
       : outsideItem(c.kind, c.kind === 'pi' ? piEntry(c.outside              ) : outsideEntry(c.outside              ))
 
-const roleGroup = (r         , board       , changed             , showSpace         , query        )              =>
-  h(`div.group.role${r.role.role === COORDINATOR_ROLE ? '.honorary' : ''}`, {},
+const openStandby = new Set        () // standby lines the viewer opened, by RoleStandby.key
+const toggleStandby = (key        )       => {
+  if (!openStandby.delete(key)) openStandby.add(key)
+  renderSessions(data && data.board, new Set())
+}
+// Opens the standby line that `id`'s row is folded behind; false: none is.
+const openStandbyOf = (board       , id        )          => {
+  const byRole = roleBoard(board)
+  const line = byRole && [byRole.coordinator, ...byRole.roles].flatMap(r => r?.standby || []).find(s => s.chat?.chat.row === id)
+  if (!line) return false
+  openStandby.add(line.key)
+  return true
+}
+const standbyItem = (s             , board       , changed             , showSpace         , query        )              => {
+  if (!s.chat) return h('li', {}, h('div.standby.muted', {}, s.text))
+  // A filter's matches, by text or by activity, are never behind a fold
+  const open = openStandby.has(s.key) || query.trim() !== '' || activityFilter !== 'all'
+  return h('li', {},
+    h('div.standby.muted', {}, h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), 'data-focus': `standby-fold:${s.key}`,
+      title: open ? `Fold ${s.name} to one line` : `Show all of ${s.name}`, onclick: () => toggleStandby(s.key) }, foldMark(open)), ' ', s.text),
+    open ? h('ul.group-rows', {}, roleChatItem(s.chat, board, changed, showSpace, query)) : null)
+}
+
+const roleGroup = (r         , board       , changed             , showSpace         , query        )              => {
+  const lines = (members                  )                     => members.length
+    ? h('ul.relayed.muted', {}, members.map(m => h('li', {}, roleMemberLine(m, r.role, rolesOf(board) || [])))) : null
+  return h(`div.group.role${r.role.role === COORDINATOR_ROLE ? '.honorary' : ''}`, {},
     h('h3.group-title', {}, r.title),
+    lines(r.first ? [r.first] : []),
     r.chats.length ? h('ul.group-rows', {}, r.chats.map(c => roleChatItem(c, board, changed, showSpace, query))) : null,
-    r.members.length ? h('ul.relayed.muted', {}, r.members.map(m => h('li', {}, roleMemberLine(m)))) : null)
+    r.standby.length ? h('ul.group-rows', {}, r.standby.map(s => standbyItem(s, board, changed, showSpace, query))) : null,
+    lines(r.members))
+}
 
 // Board page part: not running, the live parts (clock, heartbeat, data age), rendering and new data.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
@@ -3146,6 +3408,8 @@ const footLines = (hasData         , stale         , minutes               )    
           'Check that the session is open and the mod is enabled.' }
     : null
 
+const MISSED_TWO = 'The coordinator mod has missed two updates: check that the coordinator session is open and the mod is enabled.'
+
 const live = ()       => {
   const now = Date.now()
   byId('clock').textContent = clockOf(now)
@@ -3168,12 +3432,16 @@ const live = ()       => {
   if (nextBeat) nextBeat.textContent = !Number.isFinite(next) ? 'unknown' : next > now ? `in ${seconds(next - now)}` : 'due now'
 
   const foot = footLines(Boolean(data), stale, minutes)
+  const keeps = outsideKeeps(data && data.board)
+  if (foot && keeps) foot.text = keeps
+  byId('stale-flag').title = keeps || MISSED_TWO
   fill(byId('foot'), foot ? [h('span.stale', {}, foot.flag), h('br'), foot.text] : null)
 
   const needs = boardNeedsCount(data && data.board)
   const project = data && data.board ? data.board.projectName : 'Session'
   document.title = needs ? `(${needs}) needs you – ${project}` : `${project} board`
-  setIcon(needs > 0 ? 'needs' : data && stale ? 'stale' : 'ok')
+  const isWaiting = Boolean(data && data.board && needsOf(data.board).length) // older data has rows and no number
+  setIcon(isWaiting ? 'needs' : data && stale ? 'stale' : 'ok')
 }
 
 // The tab icon's colours: the page tokens of the theme showing (`read`: a token's value, any spacing). A token that
@@ -3241,7 +3509,7 @@ const render = (fresh          )       => keepVisibleFocus(document, () => {
   }
   const rise = !rendered && board && !still
   if (rise) root.classList.add('rising')
-  renderHeader(board, needs)
+  renderHeader(board)
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
   keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
   keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
@@ -3266,8 +3534,7 @@ const renderNotice = (board                          )       => {
   let notice = null
   if (!data)
     notice = h('p.notice', {}, h('b', {}, 'No data yet. '),
-      'This page shows what the coordinator mod writes, at least every two minutes, from the session that holds the ' +
-      'coordinator role. If this lasts, check that the mod is installed and the coordinator session is open.')
+      "The coordinator's Claude chat writes this page; while another tool coordinates, any open Claude chat does.")
   // A failed read's error is said once, in #trouble (troubleLines); with the last board still showing, there alone.
   else if (!board && data.error)
     notice = h('p.notice', {}, h('b', {}, 'The board could not be read.'))
@@ -3301,7 +3568,7 @@ const accept = (next         )       => {
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, runLine, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, runLine, askMarks, boardNeedsCount, askSummaryText, askNudgeText, relayedText, decidedText, renderRelayed, renderNeeds, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf, byActivity, needChanges, needRow, needGroupRow, spaceForRow,
     spaceGroups, boardView, foldKey, pageColors, pagePainter, sidebarTheme,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
@@ -3311,7 +3578,7 @@ if (typeof module === 'object' && module.exports)
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, levelMark, renderLevelMark, levelRow, extensionSetsLevel, renderAccounts, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
-    renderRoles, roleLineText, roleMemberText, roleBoard, roleMemberLine }
+    renderRoles, roleLineText, roleMemberText, roleBoard, roleGroup, roleMemberLine }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {

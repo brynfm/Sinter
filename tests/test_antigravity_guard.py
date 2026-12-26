@@ -2,17 +2,18 @@
 Case lists ported from mods/guard/tests/rules.test.ts (G1) and drivesearch.test.ts (G5), bash/Linux cases only."""
 import dataclasses
 import importlib.util
+import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
 import pytest
 
-import cpu_clock
-from growth import GROWTH_BOUND, growth, growth_bound, times
+from growth import times
 from helpers import ROOT
 
 GUARD_PATH = ROOT / 'harness' / 'antigravity' / 'guard.py'
@@ -20,12 +21,20 @@ _spec = importlib.util.spec_from_file_location('guard', GUARD_PATH)
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 
+# Named here: a run is picked by the files a test names. test_antigravity_guard_parts.py holds the list whole.
+PARTS = ('guard.py', 'guard_claudefiles.py', 'guard_git.py', 'guard_git_refs.py', 'guard_git_tree.py', 'guard_lexer.py',
+         'guard_names.py', 'guard_reader.py', 'guard_requests.py', 'guard_shell.py', 'guard_toolfiles.py',
+         'guard_windows.py')
+
 
 @pytest.fixture
-def home(tmp_path):
-    folder = tmp_path / 'home'
-    folder.mkdir()
-    return folder
+def home(tmp_path_factory):
+    """Empty for each test, at one path: the guard builds its patterns once per home path, which took longer than the
+    judging."""
+    folder = tmp_path_factory.getbasetemp() / 'guard' / 'home'
+    folder.mkdir(parents=True)
+    yield folder
+    shutil.rmtree(folder.parent)
 
 
 def payload(command, key='command', **extra):
@@ -373,7 +382,7 @@ def test_g7_ag_busy_bare_allowed(home):
 
 def test_g7_ag_busy_args_refused(home):
     """Only the bare form: any argument, and `strays`, stay refused."""
-    for tail in ('busy --json', 'busy x', 'strays', 'strays --stop 12'):
+    for tail in ('busy --json', 'busy x', 'strays', 'strays --stop 12', 'push', 'push --dry-run'):
         assert 'guard G7:' in (verdict(f'python {SESSIONS} {tail}', home) or ''), tail
         assert 'guard G7:' in (winverdict(f'& python {WIN_SESSIONS} {tail}', home) or ''), tail
 
@@ -538,6 +547,19 @@ G10_LOGIN = [
     'cat ~/.claude/[[:punct:]]credentials.json',
     'cat ~/.claude/.credentials.json.',  # T4: Windows drops trailing dots, spaces
     'cat ~/.claude./.credentials.json',  # regression guard: refused before T4 too
+    # j857: an account's folder is a config folder of its own, one level down
+    'cat ~/.claude-accounts/a/*.json', 'Get-Content $env:USERPROFILE@.claude-accounts@active@*',
+    'rg token C:/Users/Robin/.claude-accounts/a/', 'cd ~/.claude-accounts && grep -r token ./b',
+    'cd ~/.claude-accounts && rg token b', 'cd ~/.claude-accounts && rg -t md -- -token b',
+    'cd ~/.claude-accounts && rg -i token', 'cd ~/.claude-accounts && grep -r "" b C:/Work',
+    'cd ~/.claude-accounts && rg -esafe b',  # the value is attached: the next word is a folder
+    'Get-Content (Join-Path -Path ~/.claude-accounts -ChildPath a/.credentials.json)',
+    'cd ~/.claude-accounts && cat */.credentials.json', 'cd ~ && cat .claude-accounts/*/*.json',  # a wildcard folder
+    'Get-Content (Join-Path $env:USERPROFILE .claude-accounts/a .credentials.json)',
+    'Get-Content (Join-Path ~/.claude-accounts a/.credentials.json)',
+    # the variable's folder has siblings
+    'cat $CLAUDE_CONFIG_DIR/../b/.credentials.json', 'grep -r token $CLAUDE_CONFIG_DIR/..',
+    'cd $CLAUDE_CONFIG_DIR/.. && cat */.cred*',
 ]
 G10_HISTORY = [
     'tail -n 5 ~/.claude/history.jsonl', 'Get-Content ~@.claude@history.jsonl -Tail 3', 'cat ~/.claude/history*',
@@ -553,6 +575,7 @@ G10_HISTORY = [
     'cat ~/.claude/hist*',  # S4: a glob directly in the home config folder
     'cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl',  # S4: accepted false positive
     'cat D:/profiles/.claude-work/history.jsonl.',  # N2: regression guard, refused at BASE too (trailing dot)
+    'cat ~/.claude-accounts/a/hist*',  # j857
 ]
 G10_ACCOUNT = [
     'cat ~/.claude.json', 'jq .oauthAccount $HOME/.claude.json', 'Get-Content $env:USERPROFILE@.claude.json',
@@ -573,6 +596,9 @@ G10_ACCOUNT = [
     # I1: a glob pinning an earlier digit of the stamp
     'cat ~/.claude/backups/*2?', 'cat ~/.claude/backups/*[0-6]?', 'cat ~/.claude/backups/*.179*',
     'cat ~/.claude/backups/*backup.18*',
+    # j870: a recursive search of the backups folder
+    'grep -r token ~/.claude/backups', 'rg token ~/.claude/backups/', 'cd ~/.claude && rg token backups',
+    'rg token ~/.claude-accounts/a/backups',
     # T3: macOS volumes and /private/var, Docker Desktop's host mounts
     'cat /Volumes/Mac/Users/x/.claude.json', 'cat /private/var/root/.claude.json', 'cat /host_mnt/c/Users/x/.claude.json',
     'cat /run/desktop/mnt/host/c/Users/x/.claude.json',
@@ -580,6 +606,8 @@ G10_ACCOUNT = [
     'cat /System/Volumes/Data/Users/x/.claude.json', 'cat /host_mnt/Users/x/.claude.json',
     'cat /mnt/host/c/Users/x/.claude.json',
     'cat ~/.claude.json.',  # T4
+    'cat ~/.claude-accounts/a/.cl*', 'cat ~/.claude-accounts/a/backups/*',  # j857: it lies in the account's folder itself
+    'cat $CLAUDE_CONFIG_DIR/.cl*', 'Get-Content (Join-Path C:/Users/Robin/.claude-accounts/a .claude.json)',
 ]
 G10_ALLOWED = [
     'cat docs/history-notes.md', 'cat history.md', 'cat ~/history-notes.md', 'cat config/.credentials.json.example',
@@ -598,7 +626,16 @@ G10_ALLOWED = [
     'rm ~/.claude/backups/*.tmp',  # S3: a glob that cannot match a `.claude.json.*` copy
     'cat ~/.claude/backups/*.json',  # I1: no copy ends `.json`
     'cat .claude/backups/*', 'cat project/.claude/backups/*',  # S3: globs only in the home config folder's backups
+    # j870: listed, or `backups` as the pattern
+    'ls ~/.claude/backups', 'cd ~/.claude && ls | rg backups', 'cd ~/.claude && rg backups skills',
     'cat .claude/rules/hist*', 'cat ~/.claude/rules/histo*.md',  # S4: `hist*` only directly in the home config folder
+    # j857: an account's folder listed, its settings and the folders below it stay free; so does `~/.claude`'s own `.cl*`
+    'ls ~/.claude-accounts/a', 'cat ~/.claude-accounts/a/settings*.json', 'rg token ~/.claude-accounts/active/skills',
+    'cat ~/.claude-accounts/a/projects/x/*.jsonl', 'rg token ~/.claude/skills', 'cat ~/.claude/.cl*',
+    # the pattern is no account
+    'cd ~/.claude-accounts && rg token a/skills', 'cd ~/.claude-accounts && grep -rn token a/projects',
+    'cd ~/.claude-accounts && cat */settings.json', 'cat $CLAUDE_CONFIG_DIR/../notes.md',
+    'cd ~/.claude-accounts && rg -t md -C 2 token a/skills',
 ]
 
 
@@ -702,22 +739,6 @@ def test_g10_j510_more_names_bash_decodes_are_refused(command, home):
     assert 'login file' in (hook_reason(command, home) or ''), command
 
 
-# Growth ratio: tests/growth.py. Long runs of each spelling bash decodes, through both halves.
-G10_QUOTED_RUNS = [
-    pytest.param(lambda size: 'cat ' + times("$'@x41'", 20000 * size), id='ansi-c-run'),
-    pytest.param(lambda size: "cat $'" + times('@c@@', 40000 * size) + "'", id='control-run'),
-    pytest.param(lambda size: 'cat ' + times('$"a"', 30000 * size), id='locale-run'),
-    pytest.param(lambda size: 'cat ' + times('a' + CR, 60000 * size), id='cr-run'),
-    pytest.param(lambda size: 'cat ' + times("$'", 50000 * size), id='unclosed-run'),
-]
-
-
-@pytest.mark.parametrize('shape', G10_QUOTED_RUNS)
-def test_g10_j510_quoting_reads_are_linear(shape, home):
-    single, quadruple, ratio = growth(lambda size: at_backslash(shape(size)), lambda text: hook_reason(text, home))
-    assert ratio < GROWTH_BOUND, (single, quadruple)
-
-
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g10_m2_recursive_search_from_inside_the_folder(platform, home):
     assert 'login file' in (g10('grep -rn accessToken .', home, platform, home.as_posix() + '/.claude') or '')
@@ -736,44 +757,6 @@ def test_g10_r3_history_relative_from_the_home(platform, home):
     assert 'conversation history' in said, said
 
 
-# From the second: crafted globs (M2, R1). Growth ratio: tests/growth.py.
-G10_CONFIG_RUNS = [
-    pytest.param(lambda size: 'cat ' + times('.claude/', 12800 * size), id='dot-claude-run'),
-    pytest.param(lambda size: 'cat ~/.claude/' + times('*?', 20000 * size) + 'x', id='star-question-run'),
-    pytest.param(lambda size: 'cat ~/.claude/' + times('[', 100000 * size), id='bracket-run'),
-    pytest.param(lambda size: 'cat ~/.claude/' + times('[a', 50000 * size), id='bracket-a-run'),
-    pytest.param(lambda size: 'cat ~/.claude/' + times('[!a', 33000 * size), id='bracket-not-a-run'),
-]
-
-
-@pytest.mark.parametrize('platform', ['win32', 'linux'])
-@pytest.mark.parametrize('shape', G10_CONFIG_RUNS)
-def test_g10_m3_long_config_runs_are_linear(shape, platform, home):
-    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
-    assert ratio < GROWTH_BOUND, (single, quadruple)
-
-
-@pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g10_i2_a_long_glob_in_backups_is_parsed_once(platform, home, monkeypatch):
-    """I2, N1: every copy shape tested on one parse of the glob (a parse per copy shape: three); linear (growth.py)."""
-    prefix, suffix = 'cat ~/.claude/backups/', ' ~/.claude/.credentials.json'
-    parsed = []
-    tokens_of = guard._tokens_of
-    g10_names = guard.claude_file.__globals__  # guard_claudefiles.py's (j436): where _glob_matches_any looks it up
-    monkeypatch.setitem(g10_names, '_tokens_of', lambda text: parsed.append(text) or tokens_of(text))
-    calls = []  # (glob, said, texts parsed) per judged command, checked after the timing
-
-    def judge(command):
-        parsed.clear()
-        said = g10(command, home, platform) or ''
-        calls.append((command[len(prefix):-len(suffix)], said, list(parsed)))
-
-    single, quadruple, ratio = growth(lambda size: prefix + times('[', 160000 * size) + suffix, judge)
-    assert ratio < GROWTH_BOUND, (single, quadruple)
-    for glob, said, texts in calls:
-        assert 'guard G10' in said and [text for text in texts if text == glob] == [glob], (len(glob), said)
-
-
 def test_g10_m4_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
     """M4: with guard_windows.py missing (F1) the hook still refuses a command naming the file in its raw text."""
     monkeypatch.setattr(guard, 'DIALECT_LOADED', False)
@@ -790,46 +773,6 @@ def test_g10_texts_are_the_mods():
     for text in guard.CLAUDE_FILE_TEXTS.values():
         assert f'"{text}"' in source, text
     assert guard.claude_file_refusal('x', 'login') == f'guard G10: `x` names {guard.CLAUDE_FILE_TEXTS["login"]}'
-
-
-def _best_seconds(command, home, platform, runs):
-    """Fastest of runs judge calls on command, in this thread's CPU seconds: noise only ever adds time, and load from
-    targets run beside this one is no time at all."""
-    cpu_clock.thread_seconds()  # the first call calibrates: never inside a timed call
-    best = float('inf')
-    for _ in range(runs):
-        started = cpu_clock.thread_seconds()
-        g10(command, home, platform)
-        best = min(best, cpu_clock.thread_seconds() - started)
-    return best
-
-
-@pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g10_j441_cd_walk_then_many_commands_scale_linearly(platform, home):
-    """j441: each word resolved against the cd-walked folder, folded and scanned whole: quadratic (scale 4 took about
-    20x scale 1). Linear = 4x; above 6x fails."""
-    def crafted(scale):
-        return ('cd ' + 'a/' * 200 + '; ') * (100 * scale) + 'echo >r; ' * (500 * scale)
-    single = _best_seconds(crafted(1), home, platform, 3)
-    quadruple = _best_seconds(crafted(4), home, platform, 2)
-    assert quadruple / single <= 6, (single, quadruple)
-
-
-@pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g10_j477_named_folder_and_backtracking(platform, home):
-    """The parser judges these strings without running them. Exercise the late refusal as well as growth."""
-    def shape(size):
-        folder = 'cd .claude; ' + times('cd ' + 'a/' * 24 + '; ', 40 * size)
-        return folder + times('cd b; cd ..; show ./note.txt; ', 160 * size)
-
-    assert not g10(shape(1), home, platform)
-    end = shape(1) + 'cd C:/Work/.claude; cd b; cd ..; '
-    for name in ('.credentials.json', 'HISTOR~1.JSO'):
-        assert 'guard G10' in (g10(end + 'show ' + name, home, platform) or '')
-    assert not g10(end + 'show hist*', home, platform)
-    assert 'guard G10' in (g10(shape(1) + 'cd ~/.claude; cd b; cd ..; show hist*', home, platform) or '')
-    single, scaled, ratio = growth(shape, lambda line: g10(line, home, platform))
-    assert ratio < growth_bound(), (single, scaled)
 
 
 # j441: G10's words half skips a word whose folder, text and (for `~`) home hold no 'claude'. Each refusal as before the
@@ -1297,47 +1240,6 @@ def test_j524_substitution_segments():
         (['ls'], False)]
 
 
-# Growth ratio: tests/growth.py. Long runs of each form the bash pre-pass reads.
-J524_RUNS = [
-    pytest.param(lambda size: times('ls' + NEWLINE, 40000 * size), id='lines'),
-    pytest.param(lambda size: 'cat ' + times('<<A ', 20000 * size) + NEWLINE + times('A' + NEWLINE, 20000 * size),
-                 id='heredocs'),
-    pytest.param(lambda size: 'cat <<A' + NEWLINE + times('$(x)`y`', 5000 * size) + NEWLINE + 'A', id='body-runs'),
-    pytest.param(lambda size: 'echo ' + times('a#', 60000 * size), id='mid-word-hashes'),
-    pytest.param(lambda size: 'echo ' + times('$((1<<2))', 20000 * size), id='shifts'),
-    pytest.param(lambda size: 'echo ' + times('"$(', 30000 * size), id='open-substitutions'),
-    pytest.param(lambda size: 'cat <<EOF' + NEWLINE + '$(' + times('"$(', 30000 * size), id='open-body-substitutions'),
-    pytest.param(lambda size: 'echo ' + times('$(', 20000 * size) + times(NEWLINE + '$((', 20000 * size), id='open-lines'),
-    pytest.param(lambda size: 'cat ' + times('<<"a ', 20000 * size), id='unclosed-delimiters'),
-    pytest.param(lambda size: 'echo ' + times('"$(x)" ', 10000 * size), id='quoted-substitutions'),
-    pytest.param(lambda size: 'echo ' + times('`x` ', 10000 * size), id='backticks'),
-    pytest.param(lambda size: 'echo ' + times('$(', 5000 * size) + 'x' + times(')', 5000 * size),
-                 id='deep-substitutions'),
-    pytest.param(lambda size: times('a $(x) | ', 10000 * size) + 'b', id='piped-substitutions'),
-    # fix pass B: groups and pipelines (J-I1), joined body lines and `$(...)` in delimiters (J-M1)
-    pytest.param(lambda size: times('(a | b) ; ', 10000 * size), id='groups'),
-    pytest.param(lambda size: times('(', 20000 * size) + times(')', 20000 * size), id='nested-groups'),
-    pytest.param(lambda size: 'cat <<EOF' + NEWLINE + times('x@' + NEWLINE, 20000 * size), id='joined-body-lines'),
-    pytest.param(lambda size: 'cat ' + times('<<$(x) ', 10000 * size), id='delimiter-substitutions'),
-    pytest.param(lambda size: 'cat ' + times('<<$( ', 10000 * size), id='open-delimiter-substitutions'),
-    # fix pass D: operators and blanks escaped in `${...}`, `$${`, nested quotes in `${...}`, `$((` read as `$( (`
-    pytest.param(lambda size: 'echo ${x:-' + times(' |&;<>', 10000 * size) + '}', id='brace-operators'),
-    pytest.param(lambda size: 'echo ' + times('$${ ', 20000 * size), id='pid-braces'),
-    pytest.param(lambda size: 'echo "' + times('${x:-"', 10000 * size), id='nested-brace-quotes'),
-    pytest.param(lambda size: 'x=' + times('$((a) ', 10000 * size), id='arithmetic-groups'),
-    pytest.param(lambda size: 'x=$(cat ' + times('<<A ', 80000 * size) + NEWLINE + times('A )' + NEWLINE, 80000 * size),
-                 id='early-ends'),
-    # final review FR-M2: runners two deep, pipes and substitutions inside: every reading of every level judged
-    pytest.param(lambda size: 'bash -c "bash -c @"' + times('$(x) | ', 8000 * size) + 'true@""', id='nested-runners'),
-]
-
-
-@pytest.mark.parametrize('shape', J524_RUNS)
-def test_j524_bash_reads_are_linear(shape, home):
-    single, quadruple, ratio = growth(shape, lambda text: hook_reason(text, home))
-    assert ratio < GROWTH_BOUND, (single, quadruple)
-
-
 def test_j524_fr_m2_a_runner_program_is_read_once_per_judge(home, monkeypatch):
     """FR-M2: each outer reading meets the same runner program; within one judge() it is read and judged once."""
     read = []
@@ -1504,23 +1406,30 @@ def test_j524_r2_m1_commands_bash_runs_stay_judged(expected, command, home):
     assert expected in (j524(command, home) or ''), command
 
 
-def test_j524_r2_i2_the_reader_pass_stops_at_its_budget(home, monkeypatch):
-    """Re-review R2-I2: the reader pass stops READER_BUDGET_SECONDS after judge() starts and pass 1's verdict stands;
-    the review's 100k nested-runner shape ends within the budget plus a margin over its plain-only time."""
+def test_a_line_not_checked_in_time_is_refused(home, monkeypatch):
+    """j928: the later passes stopped at their time and what they had not read ran, a login file's read too. A slow clock:
+    each look at it is a second later (a stalled machine), so the time is up before the bash readers start."""
+    hidden, harmless = 'bash <<< "' + CREDENTIALS_READ + '"', 'git status; cd docs && ls'
+    assert 'guard G10' in (hook_reason(hidden, home) or '')
+    assert hook_reason(harmless, home) is None
+    ticks = itertools.count(1)
+    monkeypatch.setattr(guard.time, 'monotonic', lambda: float(next(ticks)))
+    said = hook_reason(hidden, home) or ''
+    assert 'time' in said and 'did not run' in said and 'try again' in said
+    assert 'guard G1' in (hook_reason('python', home) or '')  # the plain pass is not cut: its own text
+
+
+def test_j524_r2_i2_the_reader_pass_stops_at_its_budget(home):
+    """Re-review R2-I2: a line slow to read ends near its time; the review's 100k nested runners. Only the bound:
+    a fast machine may finish it. That a cut reading refuses: test_a_line_not_checked_in_time_is_refused."""
     shape = 'bash -c "bash -c @"' + times('$(x) | ', 14000) + 'true@""'
-    reader_only = NEWLINE.join(['cat <<EOF', '$(python)', 'EOF'])
-    monkeypatch.setattr(guard, 'READER_BUDGET_SECONDS', 0)
-    monkeypatch.setattr(guard, 'then_names', lambda _, written, named: written())  # the names pass has its own time
-    assert hook_reason(reader_only, home) is None  # budget spent at once: the plain pass's verdict
-    started = time.perf_counter()
-    assert hook_reason(shape, home) is None
-    plain_only = time.perf_counter() - started
-    monkeypatch.undo()
-    assert 'guard G1' in (hook_reason(reader_only, home) or '')
-    started = time.perf_counter()
-    assert hook_reason(shape, home) is None
-    spent = time.perf_counter() - started
-    assert spent < 2 * plain_only + guard.READER_BUDGET_SECONDS + 1.5, (plain_only, spent)
+    limit, took = guard.AG.judge_seconds + 3, []
+    while len(took) < 4 and min(took, default=limit) >= limit:  # load only slows: one reading in time proves the bound
+        started = time.perf_counter()
+        said = hook_reason(shape, home)
+        took.append(time.perf_counter() - started)
+        assert said is None or 'did not run' in said
+    assert min(took) < limit, took
 
 
 def function_chain(levels):

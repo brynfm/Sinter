@@ -180,7 +180,7 @@ def test_step_8_licence_carries_the_manifest_field_and_both_spdx_lines():
     missing = [mark for mark in ('`"license"`', '`"UNLICENSED"`', '`"private": true`', '`license-files`', 'PEP 639',
         'build backend supports it', 'Cargo.toml', '`publish = false`', 'No manifest: nothing.',
         '`SPDX-License-Identifier: <id>`', '`SPDX-FileCopyrightText: <year> <holder>`', 'files that take comments',
-        '`.license` sidecar', 'CLAUDE.md Architecture rules',
+        '`.license` sidecar', "project guide's Architecture rules",
         "pyproject.toml `license` + `license-files` (PEP 639, when its build backend supports it: check the backend's "
         "docs; else no field; the licence file alone; none: no field)",
         'package.json `"license"`; none: `"UNLICENSED"` + `"private": true`.',

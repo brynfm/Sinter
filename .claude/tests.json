@@ -1,41 +1,59 @@
 {
   "version": 1,
   "full": {"budget_minutes": 19, "side_by_side": true},
-  "day_budget": {"quiet": 60, "building": 180, "heavy": 360, "building_from_jobs": 3, "heavy_from_jobs": 16},
+  "day_budget": {"quiet": 60, "building": 180, "heavy": 360, "building_from_jobs": 7, "heavy_from_jobs": 20},
   "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**", "rehearsal/guard.py",
                          "skills/sessions/skill/pi/sinter-session/guard/**"]},
   "targets": [
     {
       "name": "testing",
       "budget_seconds": 150,
-      "paths": ["skills/testing/**", ".claude/tests.json"],
-      "inputs": ["machines/**", "mods/sinter-extension/test/**", "mods/build/*.test.mts"],
-      "command": ["{python}", "-m", "pytest", "skills/testing/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "timeout_seconds": 1000,
+      "paths": ["skills/testing/**"],
+      "inputs": ["tests/shared_console.py", "machines/**", "mods/sinter-extension/test/**", "mods/build/*.test.mts"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/testing/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
+      "name": "testing-git",
+      "tier": "full",
+      "note": "the runner's tests answer git's plain questions themselves (quick_git.py): here real git is asked too, and any difference fails",
+      "budget_seconds": 150,
+      "timeout_seconds": 1000,
+      "paths": ["skills/testing/tests/quick_git.py", "skills/testing/skill/git_start.py"],
+      "inputs": ["skills/testing/**"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/testing/tests/test_run.py", "skills/testing/tests/test_once.py",
+                  "skills/testing/tests/test_select.py", "skills/testing/tests/test_proof.py", "skills/testing/tests/test_rerun.py",
+                  "skills/testing/tests/test_quick_git.py", "--git-check", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+                  "-n", "4", "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "--git-check", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "root",
       "budget_seconds": 110,
+      "timeout_seconds": 900,
       "paths": ["tests/**", "sinter.py", "project_backup.py", "sinterlib/**", "harness/**", "rules/**",
                 "machines/**", "settings/**", "hooks/**", "agents/**", "third-party/**", "README.md", "INSTALL.md",
                 ".gitignore", ".claude/skills/**", ".claude/rules/**", ".claude/agents/**", "scripts/sinter_*", "AGENTS.md",
                 "scripts/coder-start.sh", ".gitattributes",
                 "skills/sessions/skill/role_identity.py", "skills/sessions/skill/role_console.py", "skills/sessions/skill/pid_namespace.py", "skills/sessions/skill/role_note_text.py",
+                "skills/sessions/skill/git_start.py",
                 "skills/sessions/skill/sessions_role_store.py", "skills/sessions/skill/sessions_store.py",
                 "skills/sessions/skill/sessions_push_good.py",
                 "skills/knowledge/skill/knowledge_budget_place.py"],
       "inputs": ["skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*", "mods/.claude-plugin/**",
                  "mods/build/**", "mods/coordinator/**", "mods/guard/**", "mods/screen-share/**", "mods/tools/**",
                  "mods/sinter-extension/**", "guide/**", "docs/third-party/sources.json"],
-      "command": ["{python}", "-m", "pytest", "tests", "--ignore=tests/test_split_groups.py", "--ignore-glob=*/test_migrate_*.py",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests", "--ignore=tests/test_split_groups.py", "--ignore-glob=*/test_migrate_*.py",
                   "--ignore-glob=*/test_antigravity_*.py", "-q", "-p", "no:cacheprovider", "--basetemp",
-                  "{basetemp}", "--ignore=tests/test_chat_pack.py", "--ignore=tests/test_coder_start.py",
+                  "{basetemp}", "--ignore=tests/test_private_names.py", "--ignore=tests/test_chat_pack.py", "--ignore=tests/test_coder_start.py",
                   "--ignore=tests/test_chat_pins.py", "--ignore=tests/test_publish.py",
                   "--ignore=tests/test_publish_checks.py", "--ignore=tests/test_publish_repo.py",
                   "--ignore=tests/test_publish_metadata.py", "--ignore=tests/test_publish_scanner.py",
-                  "--ignore=tests/test_join_lines.py", "--ignore=tests/test_sinter_window.py",
+                  "--ignore=tests/test_join_lines.py",
                   "--ignore=tests/test_migrate_machines.py", "--ignore=tests/test_guide_markdown.py",
                   "--ignore=tests/test_guide_sources.py", "--ignore=tests/test_guide.py",
                   "--ignore=tests/test_guide_browser.py", "--ignore=tests/test_scan_places.py",
@@ -44,7 +62,7 @@
                   "--ignore=tests/test_sinter_data_dir.py", "--ignore=tests/test_tracked_path_length.py",
                   "--ignore=tests/test_setup_skill.py", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "repo-scans",
@@ -57,49 +75,54 @@
                 "hooks/**", "machines/**", "mods/**", "rehearsal/**", "rules/**", "scripts/**", "settings/**",
                 "sinterlib/**", "skills/**", "tests/**", "third-party/**"],
       "keys": ["docs/**"],
-      "command": ["{python}", "-m", "pytest", "--rootdir=.", "tests/test_repo_scans.py", "tests/test_rename_after.py",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "--rootdir=.", "tests/test_repo_scans.py", "tests/test_rename_after.py",
                   "tests/test_no_headless_model_call.py", "tests/test_roots.py", "tests/test_sinter_data_dir.py",
                   "tests/test_tracked_path_length.py", "tests/test_setup_skill.py", "-q", "-p", "no:cacheprovider",
                   "--basetemp", "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "root-migrate",
       "main": true,
       "budget_seconds": 150,
-      "paths": ["tests/test_migrate_*.py", "sinter.py", "project_backup.py", "sinterlib/**", "scripts/sinter_*",
-                "settings/**", "machines/**", "tests/helpers.py", "tests/conftest.py"],
-      "inputs": ["tests/old_home.py", "tests/test_rename_after.py"],
+      "tier": "full",
+      "paths": ["tests/test_migrate_*.py", "tests/old_home.py", "sinterlib/migrate*.py", "sinterlib/old_names.py",
+                "sinterlib/old_install.py", "sinterlib/config.py", "sinterlib/plan.py", "sinterlib/apply.py",
+                "sinterlib/status.py", "sinterlib/settings.py", "sinterlib/process.py", "sinterlib/extensions.py", "sinterlib/pack.py",
+                "sinterlib/proven.py", "sinterlib/account_window.py", "tests/helpers.py"],
+      "inputs": ["sinter.py", "project_backup.py", "sinterlib/**", "scripts/sinter_*", "settings/**", "machines/**",
+                 "skills/sessions/skill/outside_hook_core.py", "tests/conftest.py", "tests/shared_console.py", "tests/test_rename_after.py"],
       "keys": ["tests/**", "sinter.py", "project_backup.py", "sinterlib/**", "harness/**", "rules/**", "machines/**",
                "settings/**", "hooks/**", "agents/**", "third-party/**", "README.md", "INSTALL.md", ".gitignore",
                ".claude/skills/**", ".claude/rules/**", "scripts/sinter_*", "AGENTS.md", "scripts/coder-start.sh",
                ".gitattributes", "skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*",
                "mods/.claude-plugin/**", "mods/build/**", "mods/coordinator/**", "mods/guard/**",
                "mods/screen-share/**", "mods/tools/**", "mods/sinter-extension/**", "guide/**"],
-      "command": ["{python}", "-m", "pytest", "tests", "-o", "python_files=test_migrate_*.py",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests", "-o", "python_files=test_migrate_*.py",
                   "--ignore=tests/test_migrate_machines.py", "-q", "-p", "no:cacheprovider", "--basetemp",
                   "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "root-ag",
       "budget_seconds": 90,
       "paths": ["tests/test_antigravity_*.py", "harness/**", "sinter.py", "sinterlib/**", "rules/**", "hooks/**",
-                "third-party/**", "tests/helpers.py", "tests/conftest.py"],
+                "third-party/**", "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py"],
       "inputs": ["skills/*/skill/SKILL.md", "mods/guard/hooks/**", "tests/cpu_clock.py", "tests/growth.py",
-                 "skills/sessions/skill/pi/pi_budget_start.py", "skills/sessions/skill/outside_hook_core.py"],
+                 "skills/sessions/skill/pi/pi_budget_start.py", "skills/sessions/skill/outside_hook_core.py",
+                 "skills/sessions/skill/outside_hook_paths.py"],
       "keys": ["tests/**", "sinter.py", "project_backup.py", "sinterlib/**", "harness/**", "rules/**", "machines/**",
                "settings/**", "hooks/**", "agents/**", "third-party/**", "README.md", "INSTALL.md", ".gitignore",
                ".claude/skills/**", ".claude/rules/**", "scripts/sinter_*", "AGENTS.md", "scripts/coder-start.sh",
                ".gitattributes", "skills/*/*", "skills/*/skill/**", "skills/**/*.md", "mods/*",
                "mods/.claude-plugin/**", "mods/build/**", "mods/coordinator/**", "mods/guard/**",
                "mods/screen-share/**", "mods/tools/**", "mods/sinter-extension/**", "guide/**"],
-      "command": ["{python}", "-m", "pytest", "tests", "-o", "python_files=test_antigravity_*.py", "-q", "-p",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests", "-o", "python_files=test_antigravity_*.py", "-q", "-p",
                   "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "split-groups",
@@ -108,8 +131,8 @@
       "budget_seconds": 20,
       "paths": ["tests/test_split_groups.py", "tests/test_scan_places.py", "tests/scan_places.py", ".claude/tests.json"],
       "inputs": ["skills/*/tests/**", "tests/*.py", "benchmark/tests/**", "rehearsal/tests/**",
-                 "mods/sinter-extension/test/**", "skills/testing/skill/testing.py", "skills/testing/skill/testing_select.py"],
-      "command": ["{python}", "-m", "pytest", "--rootdir=.", "tests/test_split_groups.py", "tests/test_scan_places.py", "-q",
+                 "mods/**", "skills/testing/skill/*.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "--rootdir=.", "tests/test_split_groups.py", "tests/test_scan_places.py", "-q",
                   "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true
     },
@@ -118,32 +141,23 @@
       "budget_seconds": 120,
       "tier": "full",
       "paths": ["tests/test_migrate_machines.py", "tests/fixtures/migrate/**"],
-      "inputs": ["sinterlib/**", "sinter.py", "tests/old_home.py", "tests/helpers.py", "tests/conftest.py",
-                 "tests/test_migrate_apply.py", "tests/test_migrate_plugins.py", "scripts/sinter_window.py",
+      "inputs": ["sinterlib/**", "sinter.py", "tests/old_home.py", "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py",
+                 "tests/test_migrate_apply.py", "tests/test_migrate_plugins.py",
                  "skills/**", "hooks/**", "machines/**", "rules/**", "settings/**", "harness/**", "mods/**",
                  "third-party/**", "agents/**", ".claude/tests.json"],
-      "command": ["{python}", "-m", "pytest", "tests/test_migrate_machines.py", "-q", "-p", "no:cacheprovider",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_migrate_machines.py", "-q", "-p", "no:cacheprovider",
                   "--basetemp", "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
-    },
-    {
-      "name": "window",
-      "budget_seconds": 75,
-      "paths": ["scripts/sinter_window.py", "tests/test_sinter_window.py", "tests/sinter_window_fakes.py"],
-      "inputs": ["sinterlib/extensions.py", "sinterlib/config.py", "sinterlib/process.py", "tests/conftest.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_sinter_window.py", "-q", "-p", "no:cacheprovider", "--basetemp",
-                  "{basetemp}", "-n", "4", "--junitxml={junit}"],
-      "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "publish",
       "main": true,
       "budget_seconds": 70,
       "paths": ["sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/publish_media.py", "sinterlib/publish_repo.py", "sinterlib/join_lines.py", "tests/test_publish*.py",
-                "sinterlib/proven.py",
+                "sinterlib/proven.py", "sinterlib/git_start.py", "sinterlib/process.py",
                 "tests/test_join_lines.py", ".gitattributes", "skills/sessions/skill/prepush_scan.py",
+                "skills/sessions/skill/push_range.py", "skills/sessions/skill/git_start.py",
                 "skills/sessions/skill/privacy_scan.py", "skills/sessions/skill/privacy_readings.py", "skills/sessions/skill/privacy_terms.py",
                 "skills/sessions/skill/privacy_text.py", "skills/sessions/skill/outside_hook_privacy.py",
                 "skills/sessions/skill/outside_hook_core.py", "skills/sessions/skill/outside_hook_paths.py",
@@ -154,12 +168,12 @@
                 "skills/sessions/skill/privacy_metadata_pdf.py", "skills/sessions/skill/privacy_metadata*.py",
                 "skills/sessions/skill/role_fence.py", "skills/sessions/skill/role_identity.py",
                 "skills/sessions/skill/role_console.py", "skills/sessions/skill/pid_namespace.py"],
-      "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py", ".claude/tests.json"],
-      "command": ["{python}", "-m", "pytest", "tests/test_publish.py", "tests/test_publish_checks.py", "tests/test_publish_scanner.py",
+      "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py", ".claude/tests.json"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_publish.py", "tests/test_publish_checks.py", "tests/test_publish_scanner.py",
                   "tests/test_publish_metadata.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "publish-repo",
@@ -167,11 +181,11 @@
       "tier": "full",
       "paths": ["sinterlib/publish_repo.py", "sinterlib/join_lines.py", "sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/publish_media.py",
                 "tests/test_publish_repo.py", "tests/test_join_lines.py"],
-      "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py", ".claude/tests.json"],
-      "command": ["{python}", "-m", "pytest", "tests/test_publish_repo.py", "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider",
+      "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py", ".claude/tests.json"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_publish_repo.py", "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider",
                   "--basetemp", "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "guide",
@@ -181,22 +195,23 @@
                  "machines/**", "skills/*/skill/SKILL.md", "skills/stacks/skill/INDEX.md",
                  "skills/sessions/skill/sessions_base.py", "skills/sessions/skill/sessions.py",
                  "skills/sessions/skill/sessions_*.py", "mods/design-system/sinter/build/tokens.css",
-                 "tests/helpers.py", "tests/conftest.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_guide_markdown.py", "tests/test_guide_sources.py",
+                 "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_guide_markdown.py", "tests/test_guide_sources.py",
                   "tests/test_guide.py", "-q", "-p", "no:cacheprovider", "--basetemp",
                   "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "guide-browser",
       "budget_seconds": 60,
       "tier": "full",
       "paths": ["guide/index.html", "sinterlib/guide_assets/**", "tests/test_guide_browser.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_guide_browser.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "inputs": ["tests/conftest.py", "tests/shared_console.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_guide_browser.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "chat-pack",
@@ -204,11 +219,11 @@
       "tier": "full",
       "paths": ["chat/**", "sinterlib/chat_pack.py", "tests/test_chat_pack.py", "tests/helpers.py", "skills/testing/**", "skills/improve-codebase-architecture-sinter/skill/**", "skills/knowledge/skill/**", "skills/new-project/skill/**", "skills/private-data/skill/**", "skills/production-change/skill/**", "skills/project-analysis/skill/**", "skills/project-design/skill/**", "skills/project-report/skill/**", "skills/routine/skill/**", "skills/stacks/skill/**", "skills/website/skill/**", "rules/**", "third-party/**"],
       "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", ".gitattributes", "skills/**",
-                 "third-party/**", "rules/**", ".claude/tests.json", "tests/conftest.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+                 "third-party/**", "rules/**", ".claude/tests.json", "tests/conftest.py", "tests/shared_console.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "chat-pins",
@@ -216,11 +231,11 @@
       "budget_seconds": 15,
       "paths": ["tests/test_chat_pins.py", "chat/manifest.json", "sinterlib/chat_pack.py",
                 ".claude/lane-rules.json", "skills/testing/skill/SKILL.md", "skills/testing/skill/adopt.md"],
-      "inputs": ["skills/**", "third-party/**", "rules/**", "chat/**", "tests/helpers.py", "tests/conftest.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_chat_pins.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "inputs": ["skills/**", "third-party/**", "rules/**", "chat/**", "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_chat_pins.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "coder-start",
@@ -228,27 +243,27 @@
       "tier": "full",
       "paths": ["scripts/**", "tests/test_coder_start.py", "tests/helpers.py"],
       "inputs": ["sinter.py", "sinterlib/**", "machines/**", "settings/**", "agents/**", "rules/**", "hooks/**",
-                 "skills/**", "mods/**", "tests/helpers.py", "tests/conftest.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_coder_start.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+                 "skills/**", "mods/**", "tests/helpers.py", "tests/conftest.py", "tests/shared_console.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_coder_start.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "benchmark",
       "budget_seconds": 10,
       "paths": ["benchmark/**"],
-      "command": ["{python}", "-m", "pytest", "benchmark/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "benchmark/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "rehearsal",
       "budget_seconds": 30,
       "paths": ["rehearsal/**"],
       "inputs": ["sinterlib/account_window.py", "sinterlib/antigravity.py", "sinterlib/apply.py",
-                 "sinterlib/config.py", "sinterlib/extensions.py", "sinterlib/location.py",
+                 "sinterlib/config.py", "sinterlib/extensions.py", "sinterlib/git_start.py", "sinterlib/location.py",
                  "sinterlib/machine_tokens.py", "sinterlib/migrate.py", "sinterlib/migrate_end.py",
                  "sinterlib/migrate_plan.py", "sinterlib/migrate_plugins.py", "sinterlib/migrate_quiet.py",
                  "sinterlib/migrate_rollback.py", "sinterlib/migrate_store.py", "sinterlib/migrate_view.py",
@@ -256,50 +271,50 @@
                  "sinterlib/plan.py", "sinterlib/plugin_copies.py", "sinterlib/process.py", "sinterlib/proven.py",
                  "sinterlib/publish_checks.py", "sinterlib/publish_media.py", "sinterlib/rehearsal_seam.py", "sinterlib/settings.py",
                  "sinterlib/status.py"],
-      "command": ["{python}", "-m", "pytest", "rehearsal/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "rehearsal/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "backup",
       "budget_seconds": 20,
       "paths": ["skills/backup/**"],
-      "command": ["{python}", "-m", "pytest", "skills/backup/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/backup/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "token-audit",
       "budget_seconds": 20,
       "paths": ["skills/token-audit/**"],
-      "command": ["{python}", "-m", "pytest", "skills/token-audit/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/token-audit/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "knowledge",
       "budget_seconds": 20,
       "paths": ["skills/knowledge/**"],
-      "inputs": ["skills/testing/skill/adopt.md", "skills/testing/skill/check.md", "skills/new-project/skill/shared-guide.md",
+      "inputs": ["skills/testing/skill/adopt.md", "skills/testing/skill/check.md", "skills/new-project/skill/templates/AGENTS.md",
                  "skills/sessions/skill/agreement.md", "skills/sessions/skill/coordinator-rules.md",
                  "skills/sessions/skill/sessions_base.py"],
-      "command": ["{python}", "-m", "pytest", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/knowledge/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/knowledge/tests/test_decision_scale.py", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "knowledge-scale",
       "budget_seconds": 30,
       "tier": "full",
       "paths": ["skills/knowledge/**"],
-      "command": ["{python}", "-m", "pytest", "skills/knowledge/tests/test_decision_scale.py", "-q", "-p",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/knowledge/tests/test_decision_scale.py", "-q", "-p",
                   "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "knowledge-budget",
@@ -316,17 +331,18 @@
       "paths": ["skills/new-project/**", "skills/sessions/skill/sessions_role.py"],
       "inputs": ["skills/stacks/skill/pieces/licences.md", "chat/manifest.json", ".gitattributes",
                  "chat/skills/new-project/**", "skills/stacks/skill/**", "skills/sessions/skill/**",
-                 "skills/sessions/tests/conftest.py", "skills/sessions/tests/helpers.py",
+                 "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py", "skills/sessions/tests/helpers.py",
                  "skills/sessions/tests/test_template_lifecycle.py"],
-      "command": ["{python}", "-m", "pytest", "skills/new-project/tests", "skills/sessions/tests/test_template_lifecycle.py",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/new-project/tests", "skills/sessions/tests/test_template_lifecycle.py",
                   "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "sessions",
       "budget_seconds": 190,
+      "timeout_seconds": 1400,
       "paths": ["skills/sessions/**"],
       "inputs": ["skills/testing/skill/**", "mods/coordinator/tests/fixtures/roles-board.json", "mods/sinter-extension/workspace/board_viewer/projection.py", "mods/coordinator/hooks/board.ts", "mods/coordinator/hooks/jobs.ts",
                  "mods/coordinator/roadmap/**", "mods/coordinator/hooks/**", "mods/coordinator/dashboard/**",
@@ -334,12 +350,12 @@
                  "mods/sinter-extension/fonts/**", "rules/sandbox.md", "skills/project-analysis/skill/**",
                  "skills/project-design/skill/**", "skills/production-change/skill/**", "chat/skills/production-change/*.md",
                  "skills/project-report/skill/**", "skills/project-tracker/skill/**", "skills/knowledge/skill/**",
-                 "hooks/worktree-create.py", "settings/shared.json", "harness/antigravity/ag_hook.py",
+                 "hooks/worktree-create.py", "settings/shared.json", "harness/antigravity/ag_hook.py", "harness/codex/run.py", "harness/codex/codex_hook.py",
                  "mods/sinter-extension/openrequests.ts", "mods/sinter-extension/asks.ts", "mods/guard/hooks/**",
                  "skills/private-data/skill/scripts/check_stand_in.py", "hooks/compact-handoff.py",
                  "mods/sinter-extension/workspace/tools.py", "mods/sinter-extension/workspaceRuntime.ts",
                  "scripts/sinter_zed.py", "harness/antigravity/hooks.json"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "--ignore-glob=*/test_pi*.py",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/sessions/tests", "--ignore-glob=*/test_pi*.py",
                   "--ignore-glob=*/test_privacy*.py", "--ignore-glob=*/test_prepush*.py",
                   "--ignore-glob=*/test_trust*.py", "--ignore-glob=*/test_land*.py",
                   "--ignore-glob=*/test_merge*.py", "--ignore-glob=*/test_lanes*.py",
@@ -360,16 +376,17 @@
                   "--ignore=skills/sessions/tests/test_pi_join_add.py",
                   "--ignore=skills/sessions/tests/test_role_fence_git.py", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "sessions-pi",
       "budget_seconds": 150,
       "paths": ["skills/sessions/tests/test_pi*.py", "skills/sessions/skill/sessions_pi*.py",
                 "skills/sessions/skill/pi/**", "skills/sessions/tests/fake_pi.py",
-                "skills/sessions/tests/pi_guard_copies.py", "skills/sessions/tests/conftest.py",
+                "skills/sessions/tests/pi_guard_copies.py", "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py",
                 "skills/sessions/tests/helpers.py"],
-      "inputs": ["skills/sessions/tests/data/**", "skills/sessions/tests/fixtures/**", "skills/sessions/tests/golden/**",
+      "inputs": ["skills/sessions/skill/sessions_store*.py", "skills/sessions/skill/sqlite_*.py", "skills/sessions/skill/sessions_files.py",
+                 "skills/sessions/tests/data/**", "skills/sessions/tests/fixtures/**", "skills/sessions/tests/golden/**",
                  "mods/guard/hooks/**", "mods/sinter-extension/board.ts", "skills/sessions/tests/land_helpers.py",
                  "skills/sessions/tests/outside_cases.py", "skills/sessions/tests/test_ag_verbs.py",
                  "skills/sessions/tests/test_board.py", "skills/sessions/tests/test_board_json.py",
@@ -386,7 +403,7 @@
                "settings/shared.json", "harness/antigravity/ag_hook.py", "mods/sinter-extension/openrequests.ts",
                "mods/sinter-extension/asks.ts", "mods/guard/hooks/**",
                "skills/private-data/skill/scripts/check_stand_in.py"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-o", "python_files=test_pi*.py", "-q", "-p",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/sessions/tests", "-o", "python_files=test_pi*.py", "-q", "-p",
                   "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/sessions/tests/test_template_lifecycle.py",
                   "--ignore=skills/sessions/tests/test_land_flow.py",
@@ -403,22 +420,25 @@
                   "--ignore=skills/sessions/tests/test_pi_tree_verbs.py",
                   "--ignore=skills/sessions/tests/test_pi_join_add.py", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "sessions-privacy",
       "main": true,
       "budget_seconds": 60,
+      "timeout_seconds": 450,
       "paths": ["skills/sessions/tests/test_privacy*.py", "skills/sessions/tests/test_prepush*.py",
-                "skills/sessions/skill/role_identity.py", "skills/sessions/skill/pid_namespace.py",
+                "skills/sessions/skill/role_identity.py", "skills/sessions/skill/pid_namespace.py", "skills/sessions/skill/git_start.py",
                 "skills/sessions/tests/test_trust*.py", "skills/sessions/skill/*privacy*.py",
                 "skills/sessions/skill/outside_hook*.py", "skills/sessions/skill/sessions_trust*.py",
-                "skills/sessions/skill/*prepush*.py", "skills/sessions/tests/store_vectors.py",
-                "skills/sessions/tests/conftest.py", "skills/sessions/tests/helpers.py"],
-      "inputs": ["skills/sessions/tests/data/**", "skills/sessions/tests/fixtures/**", "skills/sessions/tests/golden/**",
+                "skills/sessions/skill/*prepush*.py", "skills/sessions/skill/push_range.py", "skills/sessions/tests/store_vectors.py",
+                "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py", "skills/sessions/tests/helpers.py"],
+      "inputs": ["skills/sessions/skill/sessions_store*.py", "skills/sessions/skill/sqlite_*.py", "skills/sessions/skill/sessions_files.py",
+                 "skills/sessions/tests/data/**", "skills/sessions/tests/fixtures/**", "skills/sessions/tests/golden/**",
                  "skills/sessions/tests/test_pi_land.py", "skills/sessions/tests/test_pi_private.py",
                  "skills/sessions/tests/test_pi_run.py", "skills/sessions/tests/test_pi_run_local.py",
-                 "skills/sessions/tests/test_pi_runner.py", "skills/sessions/tests/test_pi_server.py"],
+                 "skills/sessions/tests/test_pi_runner.py", "skills/sessions/tests/test_pi_server.py",
+                 "skills/sessions/tests/land_helpers.py"],
       "keys": ["skills/sessions/**", "skills/testing/skill/**", "mods/coordinator/hooks/board.ts",
                "mods/coordinator/hooks/jobs.ts", "mods/coordinator/roadmap/**", "mods/coordinator/hooks/**",
                "mods/coordinator/dashboard/**", "mods/coordinator/scripts/**", "mods/coordinator/types/**",
@@ -429,7 +449,7 @@
                "settings/shared.json", "harness/antigravity/ag_hook.py", "mods/sinter-extension/openrequests.ts",
                "mods/sinter-extension/asks.ts", "mods/guard/hooks/**",
                "skills/private-data/skill/scripts/check_stand_in.py"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-o",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/sessions/tests", "-o",
                   "python_files=test_privacy*.py test_prepush*.py test_trust*.py", "-q", "-p", "no:cacheprovider",
                   "--basetemp", "{basetemp}", "--ignore=skills/sessions/tests/test_template_lifecycle.py",
                   "--ignore=skills/sessions/tests/test_land_flow.py",
@@ -446,7 +466,7 @@
                   "--ignore=skills/sessions/tests/test_pi_tree_verbs.py",
                   "--ignore=skills/sessions/tests/test_pi_join_add.py", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "sessions-land",
@@ -457,8 +477,9 @@
                 "skills/sessions/skill/sessions_land*.py", "skills/sessions/skill/sessions_merge*.py",
                 "skills/sessions/skill/sessions_lanes*.py", "skills/sessions/skill/sessions_worktrees*.py",
                 "skills/sessions/tests/land_helpers.py", "hooks/worktree-create.py",
-                "skills/sessions/tests/conftest.py", "skills/sessions/tests/helpers.py"],
-      "inputs": ["skills/sessions/tests/data/**", "skills/sessions/tests/fixtures/**", "skills/sessions/tests/golden/**",
+                "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py", "skills/sessions/tests/helpers.py"],
+      "inputs": ["skills/sessions/skill/sessions_store*.py", "skills/sessions/skill/sqlite_*.py", "skills/sessions/skill/sessions_files.py",
+                 "skills/sessions/tests/data/**", "skills/sessions/tests/fixtures/**", "skills/sessions/tests/golden/**",
                  "skills/sessions/tests/test_adopt.py", "skills/sessions/tests/test_board.py",
                  "skills/sessions/tests/test_board_json.py", "skills/sessions/tests/test_plan_advance.py",
                  "skills/sessions/tests/test_reach.py", "skills/sessions/tests/test_restore.py"],
@@ -472,7 +493,7 @@
                "settings/shared.json", "harness/antigravity/ag_hook.py", "mods/sinter-extension/openrequests.ts",
                "mods/sinter-extension/asks.ts", "mods/guard/hooks/**",
                "skills/private-data/skill/scripts/check_stand_in.py"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests", "-o",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/sessions/tests", "-o",
                   "python_files=test_land*.py test_merge*.py test_lanes*.py test_worktrees*.py", "-q", "-p",
                   "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/sessions/tests/test_template_lifecycle.py",
@@ -490,7 +511,7 @@
                   "--ignore=skills/sessions/tests/test_pi_tree_verbs.py",
                   "--ignore=skills/sessions/tests/test_pi_join_add.py", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "sessions-git",
@@ -504,8 +525,8 @@
                 "skills/sessions/tests/test_pi_tree_verbs.py", "skills/sessions/tests/test_pi_join_add.py",
                 "skills/sessions/skill/sessions_room.py",
                  "skills/sessions/tests/test_role_fence_git.py", "skills/sessions/skill/role_fence.py",
-                 "skills/sessions/skill/role_identity.py", "skills/sessions/skill/role_console.py", "skills/sessions/skill/pid_namespace.py", "skills/sessions/skill/sessions_role*.py", "skills/sessions/skill/privacy_hooks.py",
-                 "skills/sessions/skill/prepush_scan.py", "skills/sessions/tests/test_role_commands.py",
+                 "skills/sessions/skill/role_identity.py", "skills/sessions/skill/role_console.py", "skills/sessions/skill/pid_namespace.py", "skills/sessions/skill/git_start.py", "skills/sessions/skill/sessions_role*.py", "skills/sessions/skill/privacy_hooks.py",
+                 "skills/sessions/skill/prepush_scan.py", "skills/sessions/skill/push_range.py", "skills/sessions/tests/test_role_commands.py",
                 "skills/sessions/skill/sessions_pi_session.py", "skills/sessions/skill/sessions_outside.py",
                 "skills/sessions/skill/sessions_outside_rows.py", "skills/sessions/tests/outside_cases.py",
                 "skills/sessions/skill/sessions_land*.py", "skills/sessions/skill/sessions_pi*.py",
@@ -514,10 +535,10 @@
                 "skills/sessions/skill/sessions_lanes.py", "skills/sessions/skill/sessions_pace.py",
                 "skills/sessions/skill/sessions_directory.py", "skills/sessions/tests/land_helpers.py",
                 "skills/sessions/tests/test_pi_runner.py", "skills/sessions/tests/helpers.py",
-                "skills/sessions/tests/conftest.py"],
+                "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py"],
       "inputs": ["skills/sessions/skill/**", "skills/sessions/tests/land_helpers.py",
-                 "skills/sessions/tests/helpers.py", "skills/sessions/tests/conftest.py", "hooks/worktree-create.py"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests/test_land_run.py",
+                 "skills/sessions/tests/helpers.py", "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py", "hooks/worktree-create.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/sessions/tests/test_land_run.py",
                   "skills/sessions/tests/test_worktrees.py", "skills/sessions/tests/test_pi_run.py",
                   "skills/sessions/tests/test_land_prepare.py", "skills/sessions/tests/test_land_commands.py",
                   "skills/sessions/tests/test_pi_land.py", "skills/sessions/tests/test_land_accept_close.py",
@@ -526,38 +547,37 @@
                   "skills/sessions/tests/test_pi_join_add.py", "skills/sessions/tests/test_role_fence_git.py",
                   "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "lanes-flow",
       "budget_seconds": 30,
-      "tier": "full",
       "paths": ["skills/sessions/tests/test_land_flow.py"],
       "inputs": ["skills/sessions/skill/**", "skills/sessions/tests/land_helpers.py",
-                 "skills/sessions/tests/helpers.py", "skills/sessions/tests/conftest.py"],
-      "command": ["{python}", "-m", "pytest", "skills/sessions/tests/test_land_flow.py", "-q", "-p",
+                 "skills/sessions/tests/helpers.py", "skills/sessions/tests/conftest.py", "skills/sessions/tests/stand_ins.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/sessions/tests/test_land_flow.py", "-q", "-p",
                   "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "stacks",
       "budget_seconds": 10,
       "paths": ["skills/stacks/**"],
-      "command": ["{python}", "-m", "pytest", "skills/stacks/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/stacks/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "security-test",
       "budget_seconds": 10,
       "paths": ["skills/security-test/**"],
       "inputs": ["skills/stacks/skill/pieces/security-scanners.md"],
-      "command": ["{python}", "-m", "pytest", "skills/security-test/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/security-test/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "private-data",
@@ -566,32 +586,32 @@
       "inputs": ["third-party/sheetjs/**", "machines/**", "sinterlib/chat_pack.py", "chat/manifest.json",
                  "chat/skills/private-data/**", "skills/sessions/skill/privacy_*.py",
                  "skills/sessions/skill/outside_hook_*.py", "skills/sessions/skill/sessions_pi_private.py"],
-      "command": ["{python}", "-m", "pytest", "skills/private-data/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/private-data/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/private-data/tests/test_browser.py", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "routine",
       "budget_seconds": 20,
       "paths": ["skills/routine/**"],
       "inputs": ["sinterlib/chat_pack.py", "sinterlib/pack.py", "machines/**", "skills/token-audit/skill/SKILL.md"],
-      "command": ["{python}", "-m", "pytest", "skills/routine/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/routine/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "private-names",
       "main": true,
       "budget_seconds": 25,
-      "paths": ["tests/test_capture.py", "sinterlib/pack.py", "sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/publish_media.py",
+      "paths": ["tests/test_private_names.py", "sinterlib/pack.py", "sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/publish_media.py",
                "sinterlib/config.py", ".gitignore", ".claude/tests.json", "LICENSE", "NOTICE", "cide.py"],
-      "inputs": ["tests/conftest.py", "tests/helpers.py"],
-      "command": ["{python}", "-m", "pytest", "tests/test_capture.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-k",
-                  "private_name", "--junitxml={junit}"],
+      "inputs": ["tests/conftest.py", "tests/shared_console.py", "tests/helpers.py"],
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "tests/test_private_names.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+                  "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "private-data-page",
@@ -608,20 +628,20 @@
       "paths": ["skills/private-data/skill/stand-in-maker.html", "skills/private-data/tests/test_browser.py"],
       "inputs": ["skills/private-data/skill/**", "skills/private-data/tests/fixtures/**",
                  "skills/private-data/tests/make_fixtures.py"],
-      "command": ["{python}", "-m", "pytest", "skills/private-data/tests/test_browser.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/private-data/tests/test_browser.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "website",
       "budget_seconds": 15,
       "paths": ["skills/website/**"],
       "inputs": ["machines/**"],
-      "command": ["{python}", "-m", "pytest", "skills/website/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/website/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--ignore=skills/website/tests/test_render.py", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "design-systems",
@@ -630,10 +650,10 @@
       "inputs": ["mods/design-system/**", "mods/sinter-extension/fonts/**", "machines/**",
                  "skills/new-project/skill/SKILL.md", "skills/redesign-page/skill/**",
                  "skills/website/skill/SKILL.md", "skills/stacks/skill/pieces/design-tokens-mirror.md"],
-      "command": ["{python}", "-m", "pytest", "skills/design-systems/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/design-systems/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "website-render",
@@ -643,34 +663,35 @@
                 "skills/website/skill/website_css.py", "skills/website/skill/website_html.py",
                 "skills/website/tests/test_render.py"],
       "inputs": ["skills/website/skill/**"],
-      "command": ["{python}", "-m", "pytest", "skills/website/tests/test_render.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/website/tests/test_render.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "toolbox",
       "budget_seconds": 10,
       "paths": ["skills/toolbox/**"],
       "inputs": ["settings/shared.json", "machines/**"],
-      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests", "--ignore=skills/toolbox/tests/test_graph.py",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/toolbox/tests", "--ignore=skills/toolbox/tests/test_graph.py",
                   "--ignore=skills/toolbox/tests/test_graph_setup.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "graph",
       "budget_seconds": 45,
       "paths": ["skills/toolbox/skill/graph/**", "skills/toolbox/tests/test_graph.py", "skills/toolbox/tests/test_graph_setup.py"],
-      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests/test_graph.py", "skills/toolbox/tests/test_graph_setup.py", "-q", "-p",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "skills/toolbox/tests/test_graph.py", "skills/toolbox/tests/test_graph_setup.py", "-q", "-p",
                   "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
       "name": "coordinator",
       "budget_seconds": 40,
+      "timeout_seconds": 350,
       "paths": ["mods/coordinator/**"],
       "command": ["claude", "plugin", "test", "mods/coordinator"],
       "one": ["{python}", "mods/tools/modtest.py", "mods/coordinator", "{test}"]
@@ -694,11 +715,19 @@
                  "mods/build/make_themes.py", "mods/build/palette.json", "mods/build/theme-template.json",
                  "mods/design-system/**"],
       "command": ["{node}", "--test", "mods/sinter-extension/test/board.test.js",
+ "mods/sinter-extension/test/boardBeat.test.js",
                   "mods/sinter-extension/test/extension.test.js",
                   "mods/sinter-extension/test/page.test.js", "mods/sinter-extension/test/roadmap-page.test.js",
                   "mods/sinter-extension/test/contrast.test.js", "mods/sinter-extension/test/look.test.js",
+                  "mods/sinter-extension/test/ownfolder.test.js",
                   "mods/sinter-extension/test/main.test.js", "mods/sinter-extension/test/tokens.test.js",
-                  "mods/sinter-extension/test/openrequests.test.js", "mods/sinter-extension/test/workspace.test.js",
+                  "mods/sinter-extension/test/openrequests.test.js", "mods/sinter-extension/test/offers.test.js",
+                  "mods/sinter-extension/test/pressAsk.test.js",
+                  "mods/sinter-extension/test/seatBackup.test.js",
+                  "mods/sinter-extension/test/seatMove.test.js",
+                  "mods/sinter-extension/test/olderWindow.test.js", "mods/sinter-extension/test/archiveSetting.test.js",
+                  "mods/sinter-extension/test/pythonProgram.test.js",
+                  "mods/sinter-extension/test/workspace.test.js",
                   "mods/sinter-extension/test/roleBriefs.test.js",
                   "mods/sinter-extension/test/workspace-ui.test.js", "mods/sinter-extension/test/gallery.test.js",
                   "mods/sinter-extension/test/gallery-ui.test.js", "mods/sinter-extension/test/connections.test.js",
@@ -743,6 +772,8 @@
     },
     {
       "name": "extension-smoke",
+      "alone": true,
+      "note": "Opens a real VS Code window whose picker closes when the focus moves: not proven beside another.",
       "budget_seconds": 30,
       "tier": "full",
       "paths": ["mods/sinter-extension/test/smoke/**"],
@@ -760,10 +791,10 @@
                  "scripts/sinter_starter_files.py", "scripts/sinter_workspace.py", "scripts/sinter_zed.py",
                  "skills/stacks/skill/**",
                  "skills/new-project/skill/project_folder.py", "skills/new-project/skill/project_templates.py"],
-      "command": ["{python}", "-m", "pytest", "mods/sinter-extension/test/test_install.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "-p", "no:dash", "mods/sinter-extension/test/test_install.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+      "one": ["{python}", "-m", "pytest", "-p", "no:dash", "{test}", "-q", "-p", "no:cacheprovider"]
     }
   ],
   "full_on": [".gitattributes"],

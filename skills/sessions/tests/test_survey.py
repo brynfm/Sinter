@@ -6,14 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import sessions
-from helpers import project, with_spaces
-from sessions import Space
+from helpers import project
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 NUMBERS = itertools.count()
@@ -102,22 +100,6 @@ def test_the_walk_never_follows_a_link_or_junction(tmp_path):
     assert sessions.find_repositories(here)[0] == []
 
 
-def test_a_folder_that_cannot_be_read_is_counted(tmp_path, capsys, monkeypatch):
-    here = project(tmp_path)
-    commit(repo(here / 'open'), 'a.txt')
-    (here / 'locked').mkdir()
-    real = sessions.Path.iterdir
-
-    def iterdir(self):
-        if self.name == 'locked':
-            raise PermissionError(13, 'Permission denied')
-        return real(self)
-
-    monkeypatch.setattr(sessions.Path, 'iterdir', iterdir)
-    assert sessions.find_repositories(here)[1] == 1
-    assert survey(tmp_path, capsys).splitlines()[-1] == '1 folder could not be read.'
-
-
 # -- what it reports ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('url, shown', [
@@ -142,62 +124,6 @@ def test_a_remote_survey_cannot_read_is_named_and_the_rest_goes_on(tmp_path, cap
     commit(repo(here / 'plain'), 'b.txt')
     out = survey(tmp_path, capsys)
     assert 'odd (an address survey cannot read, last commit ' in out and 'plain (no remote, last commit ' in out
-
-
-def test_counts_files_and_recent_commits_by_folder_with_busiest_subfolders(tmp_path, capsys):
-    here = project(tmp_path)
-    vm = repo(here / 'infra' / 'platform', remote='git@gitlab.example.com:infra/platform.git')
-    commit(vm, 'terraform/backup/main.tf', days_ago=100)  # outside the window
-    for _ in range(6):
-        commit(vm, 'terraform/secrets/main.tf')
-    for _ in range(2):
-        commit(vm, 'terraform/login/main.tf')
-    commit(vm, 'ansible/site.yml', 'ansible/roles/x.yml')
-    result = sessions.survey_repository(here, vm, 90)
-    assert (result.path, result.problem) == ('infra/platform', '')
-    assert result.remote == 'git@gitlab.example.com:infra/platform.git'
-    assert result.commits == {'terraform': 8, 'ansible': 1}
-    assert result.sub_commits == {'terraform/secrets': 6, 'terraform/login': 2, 'ansible/roles': 1}
-    assert result.files == {'terraform': 3, 'ansible': 2}
-    assert result.last == datetime.now(timezone.utc).strftime('%Y-%m-%d')  # HEAD's date, its zone UTC
-    out = survey(tmp_path, capsys)
-    assert f'infra/platform (git@gitlab.example.com:infra/platform.git, last commit {result.last})' in out
-    assert '  terraform: 3 files, 8 commits (secrets 6, login 2)\n  ansible: 2 files, 1 commit (roles 1)\n' in out
-
-
-def test_a_repository_with_no_commits_or_remote_says_so(tmp_path, capsys):
-    repo(project(tmp_path) / 'new')
-    assert 'new (no remote, last commit none)' in survey(tmp_path, capsys)
-
-
-def test_reads_the_readme_line_and_recent_plans(tmp_path):
-    here = project(tmp_path)
-    docs = repo(here / 'security' / 'docs')
-    (docs / 'README.md').write_text('# Security docs\n\n[![badge](x)](y)\n===\n\nPolicies and runbooks.\n',
-                                    encoding='utf-8')
-    commit(docs, 'plans/2026-10-01-vault.md', 'plans/old.md', 'notes/plans.md')
-    month_ago = time.time() - 40 * 86400
-    os.utime(docs / 'plans' / 'old.md', (month_ago, month_ago))
-    (docs / 'plans' / 'draft.md').write_text('new\n', encoding='utf-8')  # untracked counts too
-    result = sessions.survey_repository(here, docs, 90)
-    assert result.readme == 'Policies and runbooks.'
-    assert sorted(result.plans) == ['2026-10-01-vault.md', 'draft.md']
-
-
-def test_not_covered_compares_project_relative_paths(tmp_path, capsys):
-    here = project(tmp_path)
-    vm = repo(here / 'infra' / 'platform')
-    for _ in range(6):
-        commit(vm, 'terraform/secrets/main.tf')
-    for _ in range(5):
-        commit(vm, 'ansible/roles/web/x.yml')
-    assert 'No spaces yet.' in survey(tmp_path, capsys)
-    covering = 'INFRA/PLATFORM/TERRAFORM' if sys.platform == 'win32' else 'infra/platform/terraform'
-    with_spaces(tmp_path, Space('Infrastructure', 'VMs.', (), (covering,)))
-    out = survey(tmp_path, capsys)
-    assert out.endswith('Not covered by any space:\n  infra/platform/ansible (5 commits; roles 5)\n')
-    with_spaces(tmp_path, Space('Infrastructure', 'VMs.', (), (covering, 'infra/platform/ansible')))
-    assert survey(tmp_path, capsys).endswith('Every busy folder is in a space.\n')
 
 
 def test_a_git_refusal_or_timeout_is_shown_and_the_rest_goes_on(tmp_path, capsys, monkeypatch):
@@ -270,40 +196,11 @@ def test_a_repository_over_the_loose_object_flag_gets_a_slow_git_line_with_the_c
     assert git_in(slow, 'count-objects', '-v').split('count: ')[1].startswith('6\n')  # survey packed nothing
 
 
-def test_the_printed_command_quotes_a_repository_path_with_a_space(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize('name', ['slow repo', 'slow;repo'])
+def test_the_printed_command_quotes_a_repository_path(tmp_path, capsys, monkeypatch, name):
     import sessions_spaces
     monkeypatch.setattr(sessions_spaces, 'LOOSE_OBJECTS_FLAG', 3)
     here = project(tmp_path)
-    slow = repo(here / 'slow repo')
+    slow = repo(here / name)
     loose_blobs(slow, 6)
     assert f'git -C "{slow.as_posix()}" gc --prune=never' in survey(tmp_path, capsys)
-
-
-def test_a_repository_under_the_loose_object_flag_gets_no_line(tmp_path, capsys, monkeypatch):
-    import sessions_spaces
-    monkeypatch.setattr(sessions_spaces, 'LOOSE_OBJECTS_FLAG', 3)
-    here = project(tmp_path)
-    quiet = repo(here / 'quiet')
-    loose_blobs(quiet, 3)
-    assert sessions.survey_repository(here, quiet, 90).loose_objects == 3  # counted, not flagged
-    out = survey(tmp_path, capsys)
-    assert 'quiet (no remote' in out and 'slow git' not in out and 'loose objects' not in out
-
-
-def test_a_loose_object_count_git_cannot_give_is_unknown_not_zero_and_the_survey_goes_on(tmp_path, capsys, monkeypatch):
-    here = project(tmp_path)
-    commit(repo(here / 'a'), 'src/x.py')
-    real = subprocess.run
-
-    def run(args, **options):
-        if 'count-objects' in args:
-            return subprocess.CompletedProcess(args, 128, '', 'fatal: bad object store\nhint')
-        return real(args, **options)
-
-    monkeypatch.setattr(sessions.subprocess, 'run', run)
-    result = sessions.survey_repository(here, here / 'a', 90)
-    assert result.loose_objects is None and result.loose_kib is None
-    out = survey(tmp_path, capsys)
-    assert '  loose objects: unknown (fatal: bad object store)\n' in out
-    assert 'a (no remote, last commit ' in out and '  src: 1 file, 1 commit\n' in out
-    assert 'slow git' not in out

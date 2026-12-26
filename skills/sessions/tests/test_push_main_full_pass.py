@@ -5,13 +5,12 @@ import json
 import os
 from pathlib import Path
 
-import pytest
-
 import sessions
+import sessions_land_run
 import sessions_push_main as push_main
 import sessions_store as store
-from helpers import NOW
-from land_helpers import commit, edit
+from helpers import NOW, trap
+from land_helpers import commit, edit, git_ok
 from test_land_branch import DB_STAMP, host_view, main_commit, repo, stays_in_tmp  # noqa: F401
 from test_push_main import COORDINATOR, OTHER, coordinated, origin, origin_main  # noqa: F401
 
@@ -53,10 +52,8 @@ def refused_line(sha):
             '--full again. Nothing pushed.')
 
 
-@pytest.mark.parametrize('case', ['no full run', 'another sha', 'failed', 'failed with exit 2', 'all skipped',
-                                  'exit 3', 'exit true', 'content changed mid-run', 'nothing covered',
-                                  'not a clean tree'])
-def test_no_passed_full_run_on_the_sha_is_refused(repo, origin, capsys, case):
+def test_no_passed_full_run_on_the_sha_is_refused(repo, origin, capsys):
+    """One repo for every case: a refusal changes nothing, which each case checks."""
     sha = main_commit(repo)
     runs = {'no full run': {}, 'another sha': {'0' * 40: PASS},
             'failed': {sha: {**PASS, 'passed': False, 'exit': 1}},
@@ -65,18 +62,18 @@ def test_no_passed_full_run_on_the_sha_is_refused(repo, origin, capsys, case):
             'exit 3': {sha: {**PASS, 'exit': 3}}, 'exit true': {sha: {**PASS, 'exit': True}},
             'content changed mid-run': {sha: {**PASS, 'full_id': None}},
             'nothing covered': {sha: {**PASS, 'covered': 0}},
-            'not a clean tree': {sha: {**PASS, 'committed_tree': False}}}[case]
-    fake_testing(repo, runs)
+            'not a clean tree': {sha: {**PASS, 'committed_tree': False}}}
     before = origin_main(origin)
-    code, out = push(repo, capsys)
-    assert code == 1 and out.rstrip().endswith(refused_line(sha)), out
-    assert origin_main(origin) == before
+    for case, record in runs.items():
+        fake_testing(repo, record)
+        code, out = push(repo, capsys)
+        assert code == 1 and out.rstrip().endswith(refused_line(sha)), (case, out)
+        assert origin_main(origin) == before, case
 
 
-@pytest.mark.parametrize('exit_code', [0, 2])
-def test_a_passed_full_run_on_the_sha_pushes(repo, origin, capsys, exit_code):
+def test_a_passed_full_run_on_the_sha_pushes(repo, origin, capsys):
     sha = main_commit(repo)
-    fake_testing(repo, {'0' * 40: {**PASS, 'passed': False}, sha: {**PASS, 'exit': exit_code}})
+    fake_testing(repo, {'0' * 40: {**PASS, 'passed': False}, sha: {**PASS, 'exit': 0}})
     code, out = push(repo, capsys)
     assert code == 0, out
     assert origin_main(origin) == sha and f'Pushed {sha[:12]} to origin/main.' in out and 'unproven' not in out
@@ -97,6 +94,30 @@ def test_a_range_whose_commits_each_had_a_passed_job_run_pushes_without_a_full_r
     assert code == 0 and origin_main(origin) == sha, out
 
 
+def test_a_coverage_check_that_gives_no_answer_is_refused_with_its_reason(repo, origin, capsys, monkeypatch):
+    sha = main_commit(repo)
+    before = origin_main(origin)
+    path = Path(repo.env['CLAUDE_CONFIG_DIR']) / 'skills' / 'testing' / 'testing.py'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    whole = push_main.COVERED_TIMEOUT_SECONDS
+    for body, why in (('time.sleep(30)', 'it ran out of 2 s'),
+                      ('sys.exit("error: invalid choice")', 'it failed with exit 1: error: invalid choice'),
+                      ('print("covered: x is not a commit here"); sys.exit(2)',
+                       'it failed with exit 2: covered: x is not a commit here'),
+                      ('print("covered: cannot tell for 3 commit(s), first abc"); sys.exit(1)',
+                       'covered: cannot tell for 3 commit(s), first abc'),
+                      ('print("covered: 1 commit(s) with no passed job run, first abc"); sys.exit(1)', None)):
+        # The short limit for the hang alone: on a full PC Python's own start can take longer.
+        monkeypatch.setattr(push_main, 'COVERED_TIMEOUT_SECONDS', 2 if 'sleep' in body else whole)
+        path.write_text(f'import sys, time\nif sys.argv[1:2] == ["covered"]:\n    {body}\n'
+                        'print(\'{"full_by_head": {}}\')\n', encoding='utf-8')
+        code, out = push(repo, capsys)
+        assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, (body, out)
+        assert ('gave no answer' in out) == (why is not None), (body, out)
+        if why is not None:
+            assert f'gave no answer: {why}. Run `testing.py covered ' in out, (body, out)
+
+
 def test_a_failed_full_run_on_the_sha_beats_a_covered_range(repo, origin, capsys):
     sha = main_commit(repo)
     path = Path(repo.env['CLAUDE_CONFIG_DIR']) / 'skills' / 'testing' / 'testing.py'
@@ -109,14 +130,6 @@ def test_a_failed_full_run_on_the_sha_beats_a_covered_range(repo, origin, capsys
     assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
 
 
-def test_a_range_with_an_uncovered_commit_still_needs_the_full_pass(repo, origin, capsys):
-    sha = main_commit(repo)
-    fake_covered(repo, 1)
-    before = origin_main(origin)
-    code, out = push(repo, capsys)
-    assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
-
-
 def test_a_dry_run_without_a_full_pass_is_refused_too(repo, origin, capsys):
     sha = main_commit(repo)
     fake_testing(repo, {})
@@ -124,46 +137,40 @@ def test_a_dry_run_without_a_full_pass_is_refused_too(repo, origin, capsys):
     assert code == 1 and refused_line(sha) in out and 'would push' not in out, out
 
 
-@pytest.mark.parametrize('case, why', [
-    ('absent', 'testing.py not found'), ('error', 'testing.py status --json exited 3: boom'),
-    ('bad json', 'testing.py status --json printed no JSON object'),
-    ('not an object', 'testing.py status --json printed no JSON object'),
-    ('no field', 'testing.py status --json holds no full_by_head'),
-    ('timeout', 'testing.py status --json did not answer in 0.5 s')])
-def test_a_lookup_that_cannot_answer_is_refused_with_its_reason(repo, origin, capsys, monkeypatch, case, why):
+def test_a_lookup_that_cannot_answer_is_refused_with_its_reason(repo, origin, capsys, monkeypatch):
     sha = main_commit(repo)
-    if case == 'error':
-        fake_testing(repo, stdout='', code=3, stderr='Traceback\nboom\n')
-    elif case == 'bad json':
-        fake_testing(repo, stdout='{"full_by_head": ')
-    elif case == 'not an object':
-        fake_testing(repo, stdout='[1, 2]')
-    elif case == 'no field':
-        fake_testing(repo, stdout=json.dumps({'version': 1, 'last_full': {'head': sha, **PASS}}))
-    elif case == 'timeout':
-        monkeypatch.setattr(push_main, 'STATUS_TIMEOUT_SECONDS', 0.5)
-        fake_testing(repo, {sha: PASS}, sleep=5)
     before = origin_main(origin)
-    code, out = push(repo, capsys)
-    assert code == 1, out
-    assert f'REFUSED: cannot check the full pass on {sha[:12]}: {why}' in out and out.rstrip().endswith(
-        'Nothing pushed.'), out
-    assert origin_main(origin) == before
+
+    def refused(why):
+        code, out = push(repo, capsys)
+        assert code == 1, (why, out)
+        assert f'REFUSED: cannot check the full pass on {sha[:12]}: {why}' in out and out.rstrip().endswith(
+            'Nothing pushed.'), (why, out)
+        assert origin_main(origin) == before, why
+    refused('testing.py not found')
+    fake_testing(repo, stdout='', code=3, stderr='Traceback\nboom\n')
+    refused('testing.py status --json exited 3: boom')
+    for text in ('{"full_by_head": ', '[1, 2]'):
+        fake_testing(repo, stdout=text)
+        refused('testing.py status --json printed no JSON object')
+    fake_testing(repo, stdout=json.dumps({'version': 1, 'last_full': {'head': sha, **PASS}}))
+    refused('testing.py status --json holds no full_by_head')
+    monkeypatch.setattr(push_main, 'STATUS_TIMEOUT_SECONDS', 0.5)
+    fake_testing(repo, {sha: PASS}, sleep=5)
+    refused('testing.py status --json did not answer in 0.5 s')
 
 
-@pytest.mark.parametrize('case, why', [('missing id', 'no such decision'), ('other session', 'not recorded by the '
-                                       'coordinator'), ('the protected ok', 'its text is not "push-ok'),
-                                       ('another sha', 'its text is not "push-ok')])
-def test_unproven_tests_without_the_recorded_yes_is_refused(repo, origin, capsys, case, why):
+def test_unproven_tests_without_the_recorded_yes_is_refused(repo, origin, capsys):
     sha = main_commit(repo)
-    ok = {'missing id': lambda: 'd999', 'other session': lambda: decide(repo, f'push-ok {sha} unproven-tests', OTHER),
-          'the protected ok': lambda: decide(repo, f'push-ok {sha}'),
-          'another sha': lambda: decide(repo, f'push-ok {"0" * 40} unproven-tests')}[case]()
     fake_testing(repo, {sha: PASS})  # a pass does not make a bad OK good
     before = origin_main(origin)
-    code, out = push(repo, capsys, '--unproven-tests', ok)
-    assert code == 1 and f'--unproven-tests {ok}: ' in out and why in out, out
-    assert out.rstrip().endswith('. Nothing pushed.') and origin_main(origin) == before
+    for ok, why in (('d999', 'no such decision'),
+                    (decide(repo, f'push-ok {sha} unproven-tests', OTHER), 'not recorded by the coordinator'),
+                    (decide(repo, f'push-ok {sha}'), 'its text is not "push-ok'),
+                    (decide(repo, f'push-ok {"0" * 40} unproven-tests'), 'its text is not "push-ok')):
+        code, out = push(repo, capsys, '--unproven-tests', ok)
+        assert code == 1 and f'--unproven-tests {ok}: ' in out and why in out, (ok, why, out)
+        assert out.rstrip().endswith('. Nothing pushed.') and origin_main(origin) == before, (ok, why)
 
 
 def test_unproven_tests_on_the_recorded_yes_pushes_without_asking_the_record(repo, origin, capsys):
@@ -202,7 +209,7 @@ def test_an_uncovered_range_whose_main_tier_and_touched_targets_all_passed_pushe
     assert code == 0 and origin_main(origin) == sha, out
 
 
-@pytest.mark.parametrize('plan, since, code', [
+NOT_ALL_PASSED = [  # the main tier's plan, the range's own plan, the planner's exit
     ({'selected': ['guard', 'publish'], 'reused': [{'name': 'guard'}]}, None, 0),  # a main target still to run
     ({'selected': [], 'reused': []}, None, 0),  # no main tier
     ({'selected': ['guard'], 'reused': [{'name': 'guard'}]}, None, 2),  # the planner failed
@@ -212,13 +219,17 @@ def test_an_uncovered_range_whose_main_tier_and_touched_targets_all_passed_pushe
     # the uncovered commit touches a path no target reads: nothing tested it
     ({'selected': ['guard'], 'reused': [{'name': 'guard'}]},
      {'full': True, 'selected': ['sessions'], 'reused': [{'name': 'sessions'}]}, 0),  # forced full tier
-    ([], None, 0)])
-def test_a_main_tier_not_fully_passed_still_needs_the_full_pass(repo, origin, capsys, plan, since, code):
+    ([], None, 0)]
+
+
+def test_a_main_tier_not_fully_passed_still_needs_the_full_pass(repo, origin, capsys):
     sha = main_commit(repo)
-    fake_main_plan(repo, plan, since, code)
     before = origin_main(origin)
-    result, out = push(repo, capsys)
-    assert result == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
+    for plan, since, code in NOT_ALL_PASSED:
+        fake_main_plan(repo, plan, since, code)
+        result, out = push(repo, capsys)
+        assert result == 1 and out.rstrip().endswith(refused_line(sha)), (plan, since, code, out)
+        assert origin_main(origin) == before, (plan, since, code)
 
 
 def test_a_dirty_main_tree_never_lets_a_main_tier_pass_stand_for_the_sha(repo, origin, capsys):
@@ -228,3 +239,12 @@ def test_a_dirty_main_tree_never_lets_a_main_tier_pass_stand_for_the_sha(repo, o
     before = origin_main(origin)
     code, out = push(repo, capsys)
     assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
+
+
+def test_the_look_for_a_clean_tree_starts_no_program_of_the_config(repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions_land_run, 'runner_path', lambda env: tmp_path / 'testing.py')
+    monkeypatch.setattr(push_main, '_plan_all_reused', lambda *asked: True)
+    sha = git_ok(repo.main, 'rev-parse', 'HEAD')
+    trap(repo.main, tmp_path / 'started')
+    assert push_main._main_passed(repo.main, os.environ, repo.start, sha)
+    assert not (tmp_path / 'started').exists()

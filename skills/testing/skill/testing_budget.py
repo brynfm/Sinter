@@ -10,11 +10,12 @@ import re
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 FLOOR_GIB = 2.0           # left free for the rest of the machine
 SINGLE_FLOOR_GIB = 1.0    # the same for a lone run of one worker: 90% of runs peak under 1.1 GiB (measured 2026-12-17)
-PER_WORKER_GIB = 1.0      # one pytest worker
+PER_WORKER_GIB = 1.0      # one pytest worker of a unit whose own use is not on record
+LEAST_WORKER_GIB = 0.25   # one of a unit whose use is, at least
 COMMIT_FACTOR = 1.5       # commit headroom must hold this times the need: workers commit more than they touch
 CPU_BUSY_WORKERS = 2      # CPU at its busy limit: at most this many workers (the run is below normal priority already)
 MAX_TIMEOUT_SCALE = 4.0   # fewer workers stretch the timeout at most this much: past it a run is hung, not slow
@@ -104,10 +105,16 @@ def room_gib(memory: Memory, floor: float = FLOOR_GIB) -> float:
     return room - floor
 
 
-def fit_workers(memory: Memory) -> int:
+class Share(NamedTuple):
+    """Memory the gate counts for one pytest worker of a unit (testing_slots.unit_share), and for its only one."""
+    worker_gib: float = PER_WORKER_GIB
+    single_gib: float = PER_WORKER_GIB
+
+
+def fit_workers(memory: Memory, share: Share = Share()) -> int:
     """Most workers the room holds; one worker fits on the smaller SINGLE_FLOOR_GIB floor (a lone run leaves less)."""
-    fit = max(math.floor(room_gib(memory) / PER_WORKER_GIB), 0)
-    return fit if fit >= 1 or room_gib(memory, SINGLE_FLOOR_GIB) < PER_WORKER_GIB else 1
+    fit = max(math.floor(room_gib(memory) / share.worker_gib), 0)
+    return fit if fit >= 1 or room_gib(memory, SINGLE_FLOOR_GIB) < share.single_gib else 1
 
 
 def _program(token: str) -> str:
@@ -241,8 +248,8 @@ def _from_busy(load: Mapping[str, Any]) -> Memory | None:
     return None if avail is None else Memory(avail, _number(load.get('commit_avail_gib')))
 
 
-def _short_text(memory: Memory) -> str:
-    one = need_gib(1)
+def _short_text(memory: Memory, share: Share) -> str:
+    one = round(FLOOR_GIB + share.worker_gib, 1)
     if memory.avail_gib < one:
         return f'memory: {memory.avail_gib:g} GiB free, one test worker needs {one:g}'
     return f'memory: {memory.commit_gib:g} GiB commit left, one test worker needs {COMMIT_FACTOR * one:g}'
@@ -250,18 +257,18 @@ def _short_text(memory: Memory) -> str:
 
 def gate(load: Mapping[str, Any], command: Sequence[str] | None,
          memory: Callable[[], Memory | None] | None = None, cpus: Mapping[str, int] | None = None,
-         ignore_cpu: bool = False) -> Gate:
+         ignore_cpu: bool = False, share: Share = Share()) -> Gate:
     """Pause only for a named heavy program or memory short of one worker; else fewer pytest
     workers when memory holds fewer than asked or CPU is at its limit; else as asked. `load` = the sessions skill's `busy
     --json`: {} (no sessions skill, no answer) -> as asked; no `busy_at` (an older skill) -> its own verdict. Memory:
     `memory` (default read_memory), else the busy reading's GiB. `ignore_cpu`: the CPU limb is skipped (a later run's
     CPU never pauses or throttles an earlier one); memory and named programs still apply. The answer carries the
-    reading's CPU percent."""
-    return replace(_verdict(load, command, memory, cpus, ignore_cpu), cpu=_number(load.get('cpu'))) if load else GO
+    reading's CPU percent. `share`: the memory of one worker."""
+    return replace(_verdict(load, command, memory, cpus, ignore_cpu, share), cpu=_number(load.get('cpu'))) if load else GO
 
 
 def _verdict(load: Mapping[str, Any], command: Sequence[str] | None, memory: Callable[[], Memory | None] | None,
-             cpus: Mapping[str, int] | None, ignore_cpu: bool) -> Gate:
+             cpus: Mapping[str, int] | None, ignore_cpu: bool, share: Share) -> Gate:
     limits = load.get('busy_at')
     if not isinstance(limits, dict):  # an older skill: its reasons; memory alone = kind memory (a lanes run waits)
         reasons = load.get('reasons')
@@ -279,9 +286,9 @@ def _verdict(load: Mapping[str, Any], command: Sequence[str] | None, memory: Cal
         percent, percent_limit = _number(load.get('memory')), _number(limits.get('memory'))
         if percent is not None and percent_limit is not None and percent >= percent_limit:
             return Gate(pause=f'memory at {percent:g}%', kind='memory')
-    fit = None if found is None else fit_workers(found)
+    fit = None if found is None else fit_workers(found, share)
     if found is not None and fit is not None and fit < 1:
-        return Gate(pause=_short_text(found), kind='memory')
+        return Gate(pause=_short_text(found, share), kind='memory')
     asked = workers_asked(command or (), cpus)
     if asked is None:
         return GO

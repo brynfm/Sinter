@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,12 +24,12 @@ import sessions_role as role
 import sessions_role_store as roles
 import sessions_store as store
 import test_role_commands as commands
-from helpers import NOW, SID_A, SID_B, SID_C, patch_all, project
+from helpers import old_token_hash, NOW, SID_A, SID_B, SID_C, patch_all, project, seat_codex
 from land_helpers import NL, commit, edit, git_ok, land_stays_in_tmp, lane_repo
 from sessions_base import EXCLUDES
 from sessions_files import _writing
 from test_pi_land import Rig
-from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, move, never_opened, seat
+from test_role_commands import CLAUDE_WALK, move, never_opened, seat
 
 CODEX_WALK = [identity.Proc(10, 1, 'codex.exe', 5, '')]  # as test_role_claim's: a Codex chat, no harness above
 IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as test_land_branch's .gitignore
@@ -178,7 +179,7 @@ class PiRoute:
         self.monkeypatch.setattr(pi_land, '_hook_refusal', hooked)
 
     def land(self, env):
-        for key in (identity.SESSION_ENV, role_fence.FENCE_ENV):
+        for key in (identity.SESSION_ENV, 'SINTER_ROLE_FENCE'):
             self.monkeypatch.delenv(key, raising=False)
         for key, value in env.items():
             self.monkeypatch.setenv(key, value)
@@ -207,14 +208,18 @@ def refused_land(route, capsys, env, text):
     assert route.state() == before
 
 
-@pytest.mark.parametrize('who', ['anonymous', 'former holder'])
+@pytest.mark.parametrize('who', ['anonymous', 'old token', 'former holder'])
 def test_each_land_route_refuses_anonymous_and_former_holder(route, monkeypatch, capsys, who):
-    """Spec test six, T7 e: a Codex chat with no token, and the member the seat moved away from, are refused at the
-    route's entry: the runner never runs, main's tip unchanged."""
+    """Spec test six, T7 e: a Codex chat, one with the token an older version stored for the seat (it opens no push
+    either), and the member the seat moved away from, are refused at the route's entry: the runner never runs, main's
+    tip unchanged."""
     route.before_merge(lambda: pytest.fail('the route ran past its entry'))
-    if who == 'anonymous':
+    if who != 'former holder':
         as_caller(monkeypatch, CODEX_WALK)
-        env = {}
+        env = {'SINTER_ROLE_FENCE': 'old-token'} if who == 'old token' else {}
+        with _writing(route.main) as conn:
+            conn.execute('UPDATE role_bindings SET fence_hash = ?', (old_token_hash('old-token'),))
+        assert role_fence.push_refusal(route.main, env, CODEX_WALK, never_opened) == held(route.main)
     else:
         move(route.main, route.ids[SID_B])
         as_caller(monkeypatch, CLAUDE_WALK)
@@ -243,29 +248,6 @@ def test_land_rechecks_before_merge(route, monkeypatch, capsys):
     assert held(route.main) in capsys.readouterr().out
     assert route.state() == before
     assert actions(route.main) == ['power allowed', 'power refused']
-
-
-def test_former_codex_holder_old_token_refused_on_push_and_land(tmp_path, monkeypatch, capsys):
-    """A Codex chat held the seat with a token; the owner took the seat over for a Claude member: the old token
-    proves nothing on push or land."""
-    lane = LaneRoute(tmp_path, monkeypatch)
-    project(tmp_path, 'Main')  # the agreement: the owner's role verbs need a set-up project (EXCLUDES hides it)
-    lane.before_merge(None)
-    with _writing(lane.main) as conn:  # the seat moved to a Codex member, its token's hash stored
-        roles.add_member(conn, roles.Member('coordinator', CODEX_MEMBER, None, 'codex', None, None, 'x',
-                                            '2026-12-14T10:00', 'session', None))
-        roles.move_seat(conn, 'coordinator', roles.binding(conn, 'coordinator').revision, holder=CODEX_MEMBER,
-                        reserved_for=None, fence_hash=role.fence_hash('old-token'), claim_tip=None,
-                        since='2026-12-14T11:00')
-    token = {role_fence.FENCE_ENV: 'old-token'}
-    assert role_fence.push_refusal(lane.main, token, CODEX_WALK, never_opened) is None  # the token held the seat
-    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
-    monkeypatch.setattr(identity, 'open_console', lambda: Console())
-    assert commands.run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', lane.ids[SID_A], sid=None) == 0
-    capsys.readouterr()
-    as_caller(monkeypatch, CODEX_WALK)
-    assert role_fence.push_refusal(lane.main, token, CODEX_WALK, never_opened) == held(lane.main)
-    refused_land(lane, capsys, token, held(lane.main))
 
 
 # -- push ------------------------------------------------------------------------------------------------------------
@@ -323,7 +305,7 @@ def codex(tmp_path):
         source, target = Path(sys.executable).resolve(), folder / 'codex'
     shutil.copy2(source, target)
     env = {**os.environ, 'PYTHONHOME': sys.base_prefix}
-    env.pop(role_fence.FENCE_ENV, None)
+    env.pop('SINTER_ROLE_FENCE', None)
     try:
         ran = subprocess.run([str(target), '-c', 'print(7)'], env=env, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
@@ -356,6 +338,55 @@ def test_stale_codex_push_refused_by_role_fence(tmp_path, monkeypatch, privacy_g
     assert ran.returncode != 0, ran.stderr
     assert held(folder) in ran.stderr and '--no-verify' not in ran.stderr
     assert remote_head(folder) == before
+
+
+BESIDE = 'import subprocess, sys; subprocess.Popen(sys.argv[1:], stdin=-3, stdout=-3, stderr=-3)'  # -3: DEVNULL
+CODEX_TELLS_GIT = ('import os, subprocess, sys\n'
+                   'env = {name: value for name, value in os.environ.items() if name != "PYTHONHOME"}\n'
+                   'ran = subprocess.run(["git", *sys.argv[2:]], env=env, capture_output=True, text=True, '
+                   'encoding="utf-8", errors="replace")\n'
+                   'with open(sys.argv[1] + ".part", "w", encoding="utf-8") as file:\n'
+                   '    file.write(f"{ran.returncode}\\n{ran.stderr}")\n'
+                   'os.replace(sys.argv[1] + ".part", sys.argv[1])\n')
+
+
+def seated_codex_git(launcher, folder, *args):
+    """`git` from the seat's own chat, (exit code, stderr). The program that started codex has ended: whatever runs these
+    tests, a Claude Code too, is no harness above it."""
+    target, inherited = launcher
+    env = {name: value for name, value in inherited.items() if not name.startswith(('CLAUDE', 'CODEX', 'PI_'))}
+    told = folder.parent / 'told.txt'
+    told.unlink(missing_ok=True)
+    subprocess.run([sys.executable, '-c', BESIDE, str(target), '-c', CODEX_TELLS_GIT, str(told), *args], cwd=folder,
+                   env={**env, 'CODEX_THREAD_ID': 'thread-1'}, check=True, timeout=60)
+    ends = time.monotonic() + 120
+    while not told.exists() and time.monotonic() < ends:
+        time.sleep(0.05)
+    code, _, said = told.read_text(encoding='utf-8').partition('\n')
+    return int(code), said
+
+
+def test_the_seated_codex_chats_push_passes_the_real_hook_in_its_one_shape(tmp_path, monkeypatch, privacy_git):
+    """Fault: the hook's own process, git and ancestry read another way than the faked ones: the chat pushes nothing, or
+    more than main."""
+    folder = pushed_project(tmp_path)
+    monkeypatch.chdir(folder)
+    seat_codex(folder, thread_hash=old_token_hash('thread-1'))
+    assert auto.install_hook(folder) == 'installed'
+    launcher, before = codex(tmp_path), remote_head(folder)
+    tip = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+
+    def refused(*refspecs):
+        code, said = seated_codex_git(launcher, folder, 'push', 'origin', *refspecs)
+        assert code != 0 and 'coordinator is held by' in said, (refspecs, said)
+    refused('main:side')
+    refused('main', 'main:side')
+    assert remote_head(folder) == before != tip
+    code, said = seated_codex_git(launcher, folder, 'push', 'origin', 'main')
+    assert code == 0 and remote_head(folder) == tip, said
+    refused(':main')
+    refused('+main~1:main')  # forced: back over what is there
+    assert remote_head(folder) == tip and git(folder, 'ls-remote', 'origin', 'refs/heads/side').stdout == ''
 
 
 def test_stale_codex_no_verify_push_passes(tmp_path, monkeypatch, privacy_git):

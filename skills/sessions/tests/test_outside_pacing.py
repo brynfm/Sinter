@@ -2,6 +2,7 @@
 release, the board's waiting count, as for an Antigravity chat; every Claude-only verb refuses one. The coordinator mod
 acts on no Pi row: board --json `sessions[]` never holds one, and the mod's source reads no `piSessions`. Every run on a
 temp project, a temp {pi_state} (conftest) and temp AG state; never ~/.pi, ~/.gemini or the real board."""
+# testing-select: reads mods/coordinator/**/*
 import json
 import os
 from datetime import timedelta
@@ -16,7 +17,8 @@ import sessions_day
 import sessions_external as external
 import sessions_files
 import sessions_outside_rows as outside
-from helpers import (NOW, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, jsonl, live_record, me, project,
+from job_helpers import made
+from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, jsonl, live_record, me, project,
                      put_file, store, title, use_home, write_transcript)
 
 STAMP = '2026-10-06T20:00:00Z'
@@ -168,12 +170,19 @@ def test_places_count_pi_busy(board, tmp_path, busy, age, granted, place):
 
 
 def test_day_working_counts_pi(board, tmp_path):
+    """Fault: the way out named for a Pi chat is the day's plan, which takes Claude chats alone."""
     opened(tmp_path, atOnce=1)
     state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=True)
     assert board_json(tmp_path)['day']['working'] == 1
+    gun = made(tmp_path, SID_A, 'Fit the gun')
     with pytest.raises(sessions.Refusal) as refused:
-        sessions.run_grant(tmp_path, env_of(tmp_path), NOW, 'guns', 1, 'j3', state_of=alive)
+        sessions.run_grant(tmp_path, env_of(tmp_path), NOW, 'guns', 1, f'j{gun}', state_of=alive)
     assert f'1 sessions hold places ({NAME}: busy)' in str(refused.value)
+    assert f'plan add guns --count 1 --tasks "j{gun}"' in str(refused.value)
+    state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=False)
+    crew(tmp_path, ('busy', 'idle', 'idle'))
+    with pytest.raises(sessions.Refusal, match=r'1 sessions hold places \(guns: busy\).*: wait for one to finish, take back'):
+        sessions.run_grant(tmp_path, env_of(tmp_path), NOW, NAME, 1, 'j3', state_of=alive)
 
 
 @pytest.mark.parametrize('age, held', [(timedelta(hours=3), 180), (timedelta(minutes=45), 45),

@@ -18,12 +18,16 @@ from typing import IO
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import snapshot_folders  # beside this script: which outside folders the user chose
 from sessions_base import FILES_DIR, MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _stamp, _stuck_kind
 from sessions_board import _repeats_wait  # the board's rule: a stuck line `wait` wrote is that wait (D11)
+from sessions_command_words import printed_word
 from sessions_coordination import _today_start
 from sessions_directory import find_caller
 from sessions_files import _reading, _session_file, _writing, SessionFile
 from sessions_ask_items import ask_stands_for, stuck_on_user
+from sessions_merge_marks import NOT_PARTIES
+from sessions_own_folder import refuse_linked
 from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_view
 from sessions_sender_verbs import sender_line  # j325 I1: a sender title hides its body (R20)
 
@@ -159,6 +163,8 @@ def _merges(conn: store.Connection, names: Mapping[int, str], with_text: bool, s
         by_old = {item.get('old_id'): _named(item.get('name'), starts) for item in record.sources}
         counts = []
         for key, value in record.counts.items():
+            if key in NOT_PARTIES:
+                continue
             row = int(key) if isinstance(key, str) and key.isascii() and key.isdigit() else None
             party = by_old.get(row) if row in by_old else names.get(row) if row is not None else None
             counts.append({'party': party if isinstance(party, str) else None,
@@ -341,6 +347,7 @@ def run_snapshot(root: Path, env: Mapping[str, str], now: datetime, folder: str 
     project = caller.root
     if folder is not None:
         chosen = None if folder == SNAPSHOT_RESET else _folder_given(project, folder)
+        snapshot_folders.remember(env, project, chosen)  # first: a chat that may not write there sets nothing
         with _writing(project) as conn:
             store.set_setting(conn, SNAPSHOT_FOLDER_KEY, chosen)
     with _reading(project) as conn:
@@ -351,10 +358,33 @@ def run_snapshot(root: Path, env: Mapping[str, str], now: datetime, folder: str 
             return 0
         data = export_data(conn, now, None, None, False)
     chosen_folder = isinstance(stored, str)
+    if (problem := _unknown_folder(env, project, stored)) is not None:
+        raise Refusal(problem)
     if chosen_folder and not target.parent.is_dir():
         raise Refusal(f'The snapshot folder {target.parent.as_posix()} is missing: make it, or set another with '
                       f'sessions.py snapshot --folder PATH (--folder {SNAPSHOT_RESET}: the default).')
     return _write_checked(target, data, make_folder=not chosen_folder)
+
+
+def _unknown_folder(env: Mapping[str, str], project: Path, stored: object) -> str | None:
+    """Why no snapshot is written: a folder outside that this machine's user never chose. The line to run comes early:
+    the mod's note keeps 200 characters."""
+    if not isinstance(stored, str) or snapshot_folders.may_hold(env, project, stored):
+        return None
+    return (f'No snapshot is written. If you chose its folder yourself, run: sessions.py snapshot --folder '
+            f'{printed_word(stored, "PATH")}. It lies outside the project and this machine has no record of your choice. '
+            f'To write inside the project again: sessions.py snapshot --folder {SNAPSHOT_RESET}.')
+
+
+def snapshot_check(env: Mapping[str, str], project: Path) -> list[tuple[bool, str]]:
+    """`check`'s line, only when no snapshot can be written."""
+    with _reading(project) as conn:
+        stored = store.get_setting(conn, SNAPSHOT_FOLDER_KEY) if conn is not None else None
+    try:
+        problem = _unknown_folder(env, project, stored)
+    except Refusal as error:  # this machine's list cannot be read
+        problem = str(error)
+    return [] if problem is None else [(False, f'snapshot: {problem}')]
 
 
 def _folder_given(project: Path, folder: str) -> str:
@@ -382,6 +412,7 @@ def _write_checked(target: Path, data: dict, make_folder: bool) -> int:
     head = f'Snapshot: {target.as_posix()}'
     temp: Path | None = None
     old_failed: str | None = None
+    refuse_linked(target.parent)
     try:
         if make_folder:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -424,7 +455,9 @@ def _write_old_name(target: Path, payload: bytes) -> str | None:
         return None
     temp = old.with_name(f'.{old.name}.tmp')
     try:
-        temp.write_bytes(payload)
+        temp.unlink(missing_ok=True)
+        with open(temp, 'xb') as file:  # its name is fixed: a link waiting there is not followed
+            file.write(payload)
         os.chmod(temp, 0o666 & ~_umask())
         os.replace(temp, old)
     except OSError as error:

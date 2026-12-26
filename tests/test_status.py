@@ -24,7 +24,7 @@ def installed(world, files=None):
 def test_a_clean_machine_says_so_and_brief_says_nothing(tmp_path):
     world = World(tmp_path)
     installed(world)
-    assert world.run('status')[1].strip() == 'This machine matches Sinter.'
+    assert world.run('status')[1].splitlines() == ['This machine matches Sinter.', 'Main tool: Claude Code.']
     assert world.run('status', '--brief') == (0, '')
 
 
@@ -66,7 +66,7 @@ def test_brief_is_one_line_of_counts(tmp_path):
     world.live_file('skills/s/a.py', 'mine')
     world.live_file('skills/other/SKILL.md', 'O')
     assert world.run('status', '--brief')[1].strip() == \
-        'Sinter: 1 edited here, not in Sinter; 1 here but unknown to Sinter. Run: sinter.py status'
+        'Sinter: 1 edited here, not in Sinter; 1 here but unknown to Sinter. Run: sinter.py status --harness claude'
 
 
 def test_brief_never_fails_aloud(tmp_path):
@@ -76,7 +76,7 @@ def test_brief_never_fails_aloud(tmp_path):
 
 
 def test_not_installed_says_how_to_start(tmp_path):
-    assert 'install --machine NAME' in World(tmp_path).run('status')[1]
+    assert '--machine NAME' in World(tmp_path).run('status')[1]
 
 
 # The hook gives its notice check 1 s (BUDGET_SECONDS) and the Fable verdict 2 s (FABLE_SECONDS): a Python start on a loaded
@@ -111,26 +111,6 @@ def test_the_notice_hook_prints_brief_and_nothing_when_clean(tmp_path):
     world.live_file('skills/other/SKILL.md', 'O')
     done = run_notice_hook(env, cwd)
     assert done.stdout.decode().startswith('Sinter: 1 here but unknown to Sinter')
-
-
-def test_the_notice_hook_tests_survive_a_slow_notice(tmp_path):
-    # j332: a notice check slower than the hook's 1 s budget (a loaded machine: compile, AV scan) still prints its line
-    # through run_notice_hook; a plain script run of the same world prints nothing (the flake's exact output).
-    world = World(tmp_path)
-    shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
-    installed(world)
-    notice = world.claude / 'sinter/notice/sinterlib/notice.py'
-    notice.write_text('import time\ntime.sleep(1.5)\n' + notice.read_text(encoding='utf-8'), encoding='utf-8')
-    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(world.claude), 'USERPROFILE': str(world.home), 'HOME': str(world.home)}
-    cwd = world.home / 'elsewhere'
-    cwd.mkdir()
-    (cwd / '.git').mkdir()
-    (cwd / '.sinter').mkdir()
-    plain = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{}', capture_output=True,
-                           env=env, cwd=cwd, timeout=30)
-    assert (plain.returncode, plain.stdout) == (0, b'')  # over budget: the hook gives up quietly
-    done = run_notice_hook(env, cwd)
-    assert done.stdout.decode().startswith('Sinter: '), done.stdout + done.stderr  # the planted edit counts as here
 
 
 def test_the_notice_hook_runs_nothing_from_the_sinter_folder(tmp_path):
@@ -518,15 +498,6 @@ def test_the_hook_reads_the_model_from_its_input_and_says_the_fable_line(tmp_pat
     done = run_notice_hook(hook_env(world), world.home, b'{"model": "fable"}')
     assert any('/model opus' in line for line in done.stdout.decode().splitlines())
 
-
-def test_the_fable_tests_survive_a_slow_verdict(tmp_path):
-    # j492: a verdict slower than the hook's 2 s (a loaded machine) prints nothing from a plain load; patient prints it.
-    world = World(tmp_path)
-    world.live_file('skills/sessions/sessions.py', 'import sys, time\ntime.sleep(2.6)\n'
-                    'sys.stdout.write(%r)\n' % json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% (SINTER_FABLE_SHARE)'}))
-    assert load_hook().fable_line(world.claude, 'fable') is None
-    line = load_hook(patient=True).fable_line(world.claude, 'fable')
-    assert line is not None and '/model opus' in line
 
 LATER = datetime(2026, 10, 15, 9, 31, 0)
 

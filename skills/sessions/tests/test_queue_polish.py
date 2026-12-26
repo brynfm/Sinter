@@ -6,6 +6,7 @@ import pytest
 
 import sessions_base as base
 import sessions_board as board
+import sessions_board_rows as board_rows
 import sessions_labels as labels
 import sessions_notes as notes
 import sessions_repeat as repeat
@@ -28,8 +29,8 @@ def test_gone_counts_exclude_answers_and_unclassified_titles(monkeypatch):
     monkeypatch.setattr(base, 'BOARD_LINE_MAX', 40)
     entry = SimpleNamespace(session_id='s', name='Design', transcript_gone=True)
     item = SimpleNamespace(job='Long title ' * 15, sender=None, external=None)
-    file = SimpleNamespace(backlog=[item], status=SimpleNamespace(doing='Sketch'))
-    monkeypatch.setattr(board, '_queued_of', lambda *_: [item] * 4)
+    file = SimpleNamespace(backlog=[item], asks=(), status=SimpleNamespace(doing='Sketch'))
+    monkeypatch.setattr(board_rows, '_queued_of', lambda *_: [item] * 4)
     # Two regular jobs and an answered request. Tagged jobs count in open_jobs, folds do not.
     work = Work(3, 1, None, open_jobs=4, to_triage=2, folded=1)
     lines = board._board_gone_lines(entry, None, {'s': file}, work)
@@ -42,8 +43,8 @@ def test_gone_counts_exclude_answers_and_unclassified_titles(monkeypatch):
 @pytest.mark.parametrize('triage, folded, expected', [(1, 0, '1 to triage'), (0, 1, '1 folded')])
 def test_gone_only_tagged_or_folded(monkeypatch, triage, folded, expected):
     entry = SimpleNamespace(session_id='s', name='Design', transcript_gone=True)
-    file = SimpleNamespace(backlog=[], status=None)
-    monkeypatch.setattr(board, '_queued_of', lambda *_: [])
+    file = SimpleNamespace(backlog=[], asks=(), status=None)
+    monkeypatch.setattr(board_rows, '_queued_of', lambda *_: [])
     work = Work(0, 0, None, open_jobs=triage, to_triage=triage, folded=folded)
     lines = board._board_gone_lines(entry, None, {'s': file}, work)
     assert f'  {expected}' in lines
@@ -51,9 +52,9 @@ def test_gone_only_tagged_or_folded(monkeypatch, triage, folded, expected):
 
 def test_plain_gone_keeps_queue_and_recovery(monkeypatch):
     entry = SimpleNamespace(session_id='s', name='Design', transcript_gone=True)
-    file = SimpleNamespace(backlog=[], status=None)
+    file = SimpleNamespace(backlog=[], asks=(), status=None)
     item = SimpleNamespace(job='Palette', sender=None, external=None)
-    monkeypatch.setattr(board, '_queued_of', lambda *_: [item])
+    monkeypatch.setattr(board_rows, '_queued_of', lambda *_: [item])
     assert board._board_gone_lines(entry, None, {'s': file}, Work(1, 1, 3, open_jobs=1)) == [
         'not running: Design (transcript gone: recover-prompt; 1 queued: Palette)']
 

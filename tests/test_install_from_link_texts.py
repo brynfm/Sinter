@@ -1,6 +1,7 @@
 """j310 install-from-link (spec T1-T3): an agent given only the repo link asks the user where before it clones, by the
 README's first section or AGENTS.md; both carry the same clone-location rule. Phrases match casefold on the text with
 its line wraps joined, so a wrapped phrase still counts."""
+# testing-select: reads machines/*.json, settings/**/*, sinterlib/**/*.py
 import re
 from pathlib import Path
 

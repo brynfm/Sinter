@@ -2,10 +2,12 @@
 import json
 import os
 import re
+import runpy
 import signal
 import subprocess
 import sys
 import threading
+import types
 import time
 from datetime import datetime, timezone
 
@@ -13,6 +15,7 @@ import pytest
 
 import testing
 import testing_budget
+import testing_give_back
 import testing_lanes
 import testing_launch
 import testing_turn
@@ -20,6 +23,7 @@ import testing_peak
 import testing_short
 import testing_slots
 from testing_lanes import Unit
+from testing_queue import Queue
 from test_run import line_of, project  # noqa: F401  (the fixture: testing.py in process)
 
 GIB = 1024 ** 3
@@ -112,12 +116,11 @@ def test_packed_seconds_greedy_estimate():
     assert testing_lanes.packed_seconds([], 2) == 0
 
 
-def test_reserve_without_floor_needs_five_peaks(monkeypatch):
+def test_a_workers_share_gives_way_to_five_recorded_peaks(monkeypatch):
     monkeypatch.setattr(testing_peak, 'PEAK_SCOPE', 'tree')
     line = {'kind': 'run', 'target': 'a', 'passed': True, 'peak_rss_bytes': GIB}
-    assert testing_slots.unit_reserve([line] * 4, 'a', PYTEST_4, floor=False) == 4 * GIB
-    assert testing_slots.unit_reserve([line] * 5, 'a', PYTEST_4, floor=False) == int(1.5 * GIB)
-    assert testing_slots.unit_reserve([line] * 5, 'a', PYTEST_4) == 4 * GIB
+    assert testing_slots.unit_reserve([line] * 4, 'a', PYTEST_4) == 4 * GIB
+    assert testing_slots.unit_reserve([line] * 5, 'a', PYTEST_4) == int(1.25 * GIB)
 
 
 # -- start and wait apart: a worker thread waits, the main thread may kill
@@ -329,7 +332,7 @@ def test_without_side_by_side_two_slots_run_one_unit_at_a_time(lanes):
     result = lanes.run('--full')
     assert result.code == 0, result.out
     assert stamps(lanes) == ['start a', 'stop a', 'start b', 'stop b'], stamps(lanes)
-    assert all(line.get('slots') == [0, 1] for line in lanes.lines() if line.get('kind') == 'run'), lanes.lines()
+    assert all(line.get('slots') == [0] for line in lanes.lines() if line.get('kind') == 'run'), lanes.lines()
     assert 'wall' not in result.out.split(NL)[-2], result.out
     lines = record_of(lanes)
     assert not any('beside' in line or 'lanes' in line for line in lines.values()), lines
@@ -389,27 +392,76 @@ def test_a_targeted_run_of_two_units_goes_on_the_one_free_slot_one_at_a_time_and
     assert all(line['slots'] == [1] and line['settled'] for line in lanes.lines()), lanes.lines()
 
 
-def test_a_short_lane_run_of_two_small_units_goes_side_by_side_on_its_one_slot(lanes, monkeypatch):
-    tried, real_try = [], testing_turn.Turn.try_short
-    monkeypatch.setattr(testing_turn.Turn, 'try_short', lambda turn, where, project, expected, need:
-                        tried.append(need) or real_try(turn, where, project, expected, need))
+def test_a_run_of_small_units_takes_one_small_lane_one_unit_at_a_time_on_its_workers(lanes, monkeypatch):
     capped, real_cap = [], testing_short.capped
-    monkeypatch.setattr(testing_short, 'capped', lambda gate, command=(): capped.append(1) or real_cap(gate, command))
-    given, real = [], testing_lanes.run_units
-    monkeypatch.setattr(testing_lanes, 'run_units', lambda ctx, to_run: given.append(ctx.lanes) or real(ctx, to_run))
-    monkeypatch.setenv('LANES_WAIT', '1')  # each waits for the other's start: only a side by side run passes
-    arrange(lanes, {'a': lane_script('a', wait_for='b'), 'b': lane_script('b', wait_for='a')})
+    monkeypatch.setattr(testing_short, 'capped', lambda gate, command, *most: capped.append(most) or real_cap(gate, command, *most))
+    arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')})
     lanes.data['targets'][0]['budget_seconds'] = lanes.data['targets'][1]['budget_seconds'] = 60  # heavy and short
     lanes.set_map()
     lanes.repo.write('a/x.py', 'changed' + NL)
     lanes.repo.write('b/y.py', 'changed' + NL)
     result = lanes.run('--since', 'HEAD')
-    assert result.code == 0 and sorted(stamps(lanes)[:2]) == ['start a', 'start b'], (result.out, stamps(lanes))
-    assert all(line.get('lane') == 'short' and line.get('slots') == [testing_turn.SHORT_SLOT]
+    assert result.code == 0 and most_at_once(stamps(lanes)) == 1 and len(capped) == 2, (result.out, stamps(lanes))
+    assert all(line.get('lane') == 'short' and line.get('slots') == [testing_turn.SHORT_SLOTS[0]]
                for line in lanes.lines()), lanes.lines()
-    assert given == [testing_short.SHORT_LANES], given
-    assert tried[0] == testing_slots.Need(1, tried[0].reserve_bytes, tried[0].record_folder, ('a', 'b')), tried
-    assert len(capped) == 2, capped  # side by side, each unit still gets the short lane's worker cap
+
+
+def test_a_run_on_two_slots_gives_one_back_at_its_next_units_end_once_another_run_waits(lanes, monkeypatch):
+    """Faults: it keeps both to its end; it gives up a slot a unit still uses; it stops; its record hides it."""
+    queue = Queue(testing_turn.folder(os.environ))
+    waiting, free = [], []
+    started, ended = testing_turn.Turn.unit_started, testing_turn.Turn.unit_ended
+
+    def on_start(turn, unit):
+        started(turn, unit)
+        if unit == 'b' and not waiting:
+            waiting.append(queue.join('another worktree', 60.0, testing_slots.Need(1, 0, 'other', ('x',))))
+        free.append((unit, testing_turn._lock_free(queue.tickets.parent, 1)))
+
+    monkeypatch.setattr(testing_turn.Turn, 'unit_started', on_start)
+    monkeypatch.setenv('LANES_WAIT', '1')
+    arrange(lanes, {'a': lane_script('a', wait_for='b'), 'b': lane_script('b', wait_for='a'), 'c': lane_script('c'),
+                    'd': lane_script('d')})
+    result = lanes.run('--full')
+    queue.leave(waiting[0], keep=False, now=queue.now_ns())
+    assert result.code == 0 and len(runs(lanes)) == 5, result.out
+    assert free == [('a', False), ('b', False), ('c', True), ('d', True)], (free, stamps(lanes))
+    assert most_at_once(stamps(lanes)[4:]) <= 1 and 'another run waits' in result.out, stamps(lanes)
+    assert record_of(lanes)['full']['settled'], record_of(lanes)
+
+
+def test_a_slot_no_unit_uses_goes_back_at_once_and_short_memory_then_waits(lanes, monkeypatch):
+    """Faults: the idle slot is kept to the long unit's end; on one slot one short memory reading ends the run."""
+    queue, hold = Queue(testing_turn.folder(os.environ)), lanes.tmp / 'b-goes-on'
+    hold.write_text('', encoding='utf-8')
+    monkeypatch.setenv('WAIT_GONE', str(hold))
+    monkeypatch.setenv('SINTER_TEST_MEMORY_WAIT_SECONDS', '30')
+    monkeypatch.setattr(testing_turn, 'MEMORY_POLL_SECONDS', 0.01)
+    monkeypatch.setattr(testing_lanes, 'POLL_SECONDS', 0.0)
+    waiting, given, short = [], [], [testing_budget.Gate(pause='memory: 0.5 GiB free', kind='memory')]
+    keeps, back = testing_give_back.slots_to_keep, testing_turn.Turn.give_back
+
+    def on_ask(turn):
+        kept = keeps(turn)
+        if 'stop a' in stamps(lanes) and not waiting:  # joins after a's end was looked at: only the idle look is left
+            waiting.append(queue.join('another worktree', 60.0, testing_slots.Need(1, 0, 'other', ('x',))))
+        return kept
+
+    def on_give(turn, keep):
+        back(turn, keep)
+        given.append(stamps(lanes))
+        hold.unlink()
+
+    monkeypatch.setattr(testing_give_back, 'slots_to_keep', on_ask)
+    monkeypatch.setattr(testing_turn.Turn, 'give_back', on_give)
+    monkeypatch.setattr(testing, '_busy_gate', lambda env, argv, ignore_cpu=False, **_options:
+                        short.pop() if given and short else testing_budget.GO)
+    arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b', wait_gone=True), 'c': lane_script('c')}, alone=('c',))
+    result = lanes.run('--full')
+    queue.leave(waiting[0], keep=False, now=queue.now_ns())
+    assert result.code == 0 and 'PAUSED' not in result.out and not short, result.out
+    assert len(given) == 1 and 'stop b' not in given[0], given
+    assert stamps(lanes)[-2:] == ['start c', 'stop c'], stamps(lanes)
 
 
 def test_a_targeted_run_of_one_unit_stays_serial(lanes, monkeypatch):
@@ -433,15 +485,18 @@ def test_a_cannot_run_target_in_lanes_is_not_passed_and_exits_3(lanes):
     assert runs(lanes)['full'][0] is False, lanes.lines()
 
 
-def test_a_timeout_beside_a_slower_unit_lets_it_finish_and_starts_nothing_more(lanes):
-    scripts = {'a': lane_script('a', body=['time.sleep(60)']), 'b': lane_script('b', wait_gone=True),
-               'c': lane_script('c')}
-    arrange(lanes, scripts, timeouts={'a': 3})
+@pytest.mark.parametrize('second', [False, True])
+def test_one_timeout_lets_every_other_unit_run_and_a_second_starts_nothing_more(lanes, second):
+    slow = lane_script('b', body=['time.sleep(60)']) if second else lane_script('b', wait_gone=True)
+    scripts = {'a': lane_script('a', body=['time.sleep(60)']), 'b': slow, 'c': lane_script('c')}
+    arrange(lanes, scripts, timeouts={'a': 3, 'b': 3} if second else {'a': 3}, alone=('c',))
     result = lanes.run('--full')
     assert result.code == 1 and 'timed out' in line_of('FAIL', 'a', result.out), result.out
-    assert line_of('PASS', 'b', result.out) and 'STOPPED: a timed out; not run: c' in result.out, result.out
-    assert 'start c' not in stamps(lanes) and 'stop b' in stamps(lanes), stamps(lanes)
-    assert runs(lanes)['a'] == (False, None, 'timeout') and runs(lanes)['b'][0] is True and 'c' not in runs(lanes)
+    assert runs(lanes)['a'] == (False, None, 'timeout'), lanes.lines()
+    if second:
+        assert 'timed out; not run: c' in result.out and 'start c' not in stamps(lanes), result.out
+    else:
+        assert runs(lanes)['b'][0] is True and runs(lanes)['c'][0] is True and 'STOPPED' not in result.out, result.out
 
 
 def test_exit_75_beside_a_running_unit_lets_it_finish_and_pauses(lanes):
@@ -456,7 +511,7 @@ def test_exit_75_beside_a_running_unit_lets_it_finish_and_pauses(lanes):
 
 
 def test_a_named_program_while_units_run_stops_the_tier(lanes, monkeypatch):
-    def gate(env, argv, ignore_cpu=False):
+    def gate(env, argv, ignore_cpu=False, **_options):
         return testing_budget.Gate(pause='obs runs', kind='program') if 'b/t.py' in argv else testing_budget.GO
 
     monkeypatch.setattr(testing, '_busy_gate', gate)
@@ -467,11 +522,12 @@ def test_a_named_program_while_units_run_stops_the_tier(lanes, monkeypatch):
     assert [line['unit'] for line in lanes.lines() if line.get('kind') == 'paused'] == ['b'], lanes.lines()
 
 
-def test_a_unit_lock_another_run_holds_stops_the_tier(lanes):
+def test_a_unit_this_worktree_already_runs_stops_the_tier(lanes):
     arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b'), 'c': lane_script('c')})
     held = lanes.folder / 'locks' / 'b.lock'
     held.parent.mkdir(parents=True, exist_ok=True)
-    held.write_text(f'pid {os.getpid()}' + NL + 'timeout 600', encoding='utf-8')
+    tree = testing_turn.worktree_key(lanes.repo.path)
+    held.write_text(NL.join([f'pid {os.getpid()}', 'timeout 600', f'tree {tree}']), encoding='utf-8')
     result = lanes.run('--full')
     assert result.code == 75 and f'PAUSED: b is already running (pid {os.getpid()})' in result.out, result.out
     assert stamps(lanes) == ['start a', 'stop a'] and set(runs(lanes)) == {'a'}, (stamps(lanes), lanes.lines())
@@ -492,7 +548,7 @@ def test_memory_short_runs_one_at_a_time_never_paused(lanes, monkeypatch):
 def test_a_memory_answer_while_own_units_run_waits_and_asks_again(lanes, monkeypatch, answer):
     asked = []
 
-    def gate(env, argv, ignore_cpu=False):
+    def gate(env, argv, ignore_cpu=False, **_options):
         asked.append((argv[-1], ignore_cpu))
         if isinstance(answer, dict):  # a busy reading: the real verdict on it
             return testing_budget.gate(answer if ignore_cpu else {}, argv, ignore_cpu=ignore_cpu)
@@ -504,6 +560,23 @@ def test_a_memory_answer_while_own_units_run_waits_and_asks_again(lanes, monkeyp
     assert result.code == 0 and 'PAUSED' not in result.out, result.out
     assert stamps(lanes) == ['start a', 'stop a', 'start b', 'stop b'], stamps(lanes)
     assert asked == [('a/t.py', False), ('b/t.py', True), ('b/t.py', False)], asked
+
+
+@pytest.mark.parametrize('side_by_side, others', [(True, []), (False, []), (False, [7])])
+def test_every_gate_asks_with_the_units_own_worker_share(lanes, monkeypatch, side_by_side, others):
+    """Faults: a caller drops the share, or takes a unit beside another run for a lone one; it reads the peaks of a
+    full command that was changed since."""
+    monkeypatch.setattr(testing_turn.Turn, 'others_held', lambda turn: others)
+    asked = []
+    monkeypatch.setattr(testing_lanes, 'worker_share', lambda ctx, unit, argv, lone: (unit, lone))
+    monkeypatch.setattr(testing, '_busy_gate', lambda env, argv, ignore_cpu=False, share=None:
+                        asked.append(share) or testing_budget.GO)
+    arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')}, side_by_side=side_by_side)
+    assert lanes.run('--full').code == 0
+    assert asked == [('a', not others), ('b', not side_by_side and not others)]
+    config = types.SimpleNamespace(hashes={'full': 'now'})
+    lines = [{'target': 'full', 'config': 'before'}, {'target': 'full', 'config': 'now'}, {'target': 'a', 'config': 'x'}]
+    assert testing_lanes.own_peaks(config, lines) == lines[1:]
 
 
 def test_cpu_at_its_limit_from_own_units_still_overlaps(lanes, monkeypatch):
@@ -554,7 +627,7 @@ def interrupt_once_running(lanes, monkeypatch, sleepers, quick=''):
     arrange(lanes, scripts)
     found, real, calls = [], testing_lanes._next_result, []
 
-    def interrupted(results):
+    def interrupted(results, _meanwhile=None):
         calls.append(1)
         if quick and len(calls) == 1:  # the quick unit's end
             return real(results)
@@ -618,6 +691,28 @@ def test_a_second_interrupt_cannot_cut_the_abort_short(lanes, monkeypatch):
     assert signal.getsignal(signal.SIGINT) is before
 
 
+def test_ctrl_c_on_a_lone_unit_ends_its_test_and_the_runner_says_so(lanes, tmp_path, monkeypatch, capsys):
+    """The whole program, in process: a real Ctrl+C would reach pytest's own console."""
+    pid_file = tmp_path / 'pid'
+    arrange(lanes, {'a': lane_script('a', body=[f'pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))',
+                                                'time.sleep(120)'])}, side_by_side=False)
+
+    def interrupted(_proc, _timeout):
+        deadline = time.monotonic() + LIMIT_SECONDS
+        while not (pid_file.exists() and pid_file.read_text()):
+            assert time.monotonic() < deadline, 'the unit never started'
+            time.sleep(0.05)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(testing_launch, 'wait_with_peak', interrupted)
+    monkeypatch.setattr(sys, 'argv', ['testing.py', 'run', '--full'])
+    monkeypatch.chdir(lanes.repo.path)
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(testing.__file__, run_name='__main__')
+    assert ended.value.code == 130 and gone(int(pid_file.read_text()))
+    assert 'Stopped (Ctrl+C)' in capsys.readouterr().err
+
+
 def test_toggling_side_by_side_or_alone_keeps_reuse(lanes):
     arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')}, side_by_side=False)
     assert lanes.run('--full').code == 0
@@ -628,12 +723,12 @@ def test_toggling_side_by_side_or_alone_keeps_reuse(lanes):
     assert again.code == 0 and line_of('REUSED', 'full', again.out) and len(stamps(lanes)) == 4, again.out
 
 
-@pytest.mark.parametrize('side_by_side, expected', [(False, 160.0), (True, 100.0)])
+@pytest.mark.parametrize('side_by_side, expected', [(False, 1600.0), (True, 1000.0)])
 def test_slot_info_expects_the_lanes_packed_time(lanes, monkeypatch, side_by_side, expected):
     arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')}, side_by_side=side_by_side)
     lanes.folder.mkdir(parents=True, exist_ok=True)
     history = [{'kind': 'run', 'target': name, 'passed': True, 'seconds': seconds, 'time': '2026-10-01T11:00:00Z'}
-               for name, seconds in (('a', 100), ('b', 60))]
+               for name, seconds in (('a', 1000), ('b', 600))]  # above the short lane's limit: it queues
     (lanes.folder / 'runs.jsonl').write_text(''.join(json.dumps(line) + NL for line in history), encoding='utf-8')
     said = []
     real = testing_turn.take_for

@@ -22,6 +22,16 @@ test("the main loop's, a read of its own answer, another ask or another tool's c
   expect(shell(42, 'a1')).toBe(false)
 })
 
+// The fault: an agent of the coordinator's picks for the user, under the coordinator's own identity.
+test("a subagent's decision for the user is caught too, the main loop's and the reading of one are not", () => {
+  const decide = 'python sessions.py ask --for guns --decide a3 --option 2 --why "it fits"'
+  expect(shell(decide, 'a1')).toBe(true)
+  expect(shell(decide.replace('--decide a3', '--decide=a3'), 'a1', 'PowerShell')).toBe(true)
+  expect(answersByAgent({ tool: SESSIONS_TOOL, args: ['ask', '--for', 'guns', '--decide', 'a3', '--option', '2'], agentId: 'a1' })).toBe(true)
+  expect(shell(decide)).toBe(false)
+  expect(shell('python sessions.py ask --decision a3', 'a1')).toBe(false)
+})
+
 test("a subagent's answer recorded through Monitor is caught too (M8)", () => {
   expect(shell(RECORD, 'a1', 'Monitor')).toBe(true)
   expect(shell(RECORD, undefined, 'Monitor')).toBe(false)

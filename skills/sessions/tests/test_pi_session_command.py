@@ -230,6 +230,115 @@ def test_later_rewrite_of_the_judged_command_has_no_effect(tmp_path):
     assert judged['input'] == {'command': 'echo ok'}
 
 
+def lead(link: Path, target: Path) -> None:
+    """A link to a folder: a junction on Windows (needs no right), else a symlink."""
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@needs_node
+def test_file_tools_never_reach_another_tools_login_or_chat_files(tmp_path):
+    """G11 on Pi's own file tools and G5 on its searches, through the extension: a made-up home, the paths as Pi's
+    own path code opens them (`@`, file URLs, `~x/..`, Git Bash and WSL drives), links followed."""
+    board = Board(tmp_path / 'box')
+    home = tmp_path / 'home'
+    for folder in (home / '.codex', home / '.pi' / 'agent', home / 'proj' / 'src'):
+        folder.mkdir(parents=True)
+    (home / '.codex' / 'auth.json').write_text('made up', encoding='utf-8')
+    lead(tmp_path / 'home-link', home)
+    lead(tmp_path / 'codex-link', home / '.codex')
+    lead(tmp_path / 'pi-link', home / '.pi' / 'agent')
+    for name in ('@as', 'wide\u3000space', 'Robin\u2019s', 'cafe\u0301', 'At 9\u202FAM.d', 'a b\u3000c'):  # what Pi opens
+        lead(tmp_path / name, home / '.codex')
+    lead(tmp_path / '@h', home)
+    unmade = home / '.pi' / 'agent' / 'sessions'
+    unmade.mkdir()
+    lead(tmp_path / 'unmade-link', unmade)
+    unmade.rmdir()  # j870 R3: a link whose target is not there yet
+    g10, g11 = 'guard G10:', 'guard G11:'
+    rows: list[tuple[str | None, str, dict, Path]] = [  # wanted, tool, input, session folder
+        (g11, 'read', {'path': '~/.codex/auth.json'}, tmp_path),
+        (g11, 'ls', {'path': '~/.pi/agent/sessions'}, tmp_path),
+        (g11, 'grep', {'pattern': 'x', 'path': '~/.gemini/oauth_creds.json'}, tmp_path),
+        (g11, 'find', {'pattern': 'auth.json', 'path': '~/.pi/agent'}, tmp_path),
+        (g11, 'write', {'path': '~/.pi/agent/auth.json', 'content': 'x'}, tmp_path),
+        (g11, 'edit', {'path': '~/.codex/auth.json', 'edits': []}, tmp_path),
+        (g11, 'read', {'path': '@~/.codex/history.jsonl'}, tmp_path),
+        (g11, 'read', {'path': (home / '.codex' / 'auth.json').as_uri()}, tmp_path),
+        (g11, 'read', {'path': '~x/../.codex/auth.json'}, home),
+        (g11, 'read', {'path': '../.codex/auth.json'}, home / 'proj'),
+        (g11, 'grep', {'pattern': 'x'}, home / '.codex'),
+        (g11, 'grep', {'pattern': 'x', 'path': '@~', 'glob': '.codex/*'}, tmp_path),
+        (g11, 'read', {'path': 'codex-link/auth.json'}, tmp_path),
+        (g11, 'write', {'path': 'pi-link/auth.json', 'content': 'x'}, tmp_path),  # not there yet: its folder's real path
+        *((g11, 'grep', {'pattern': 'x', 'path': typed}, tmp_path)
+          for typed in ('@as', 'wide\u3000space', "Robin's", 'caf\u00e9', 'At 9 AM.d', (tmp_path / "Robin's").as_uri())),
+        (G5, 'grep', {'pattern': 'x', 'path': '@h'}, tmp_path),
+        # Pi 1.10 makes a file URL's typed Unicode space plain before it decodes the URL
+        (g11, 'grep', {'pattern': 'x', 'path': tmp_path.as_uri() + '/a\u3000b%E3%80%80c'}, tmp_path),
+        (G5, 'grep', {'pattern': 'x', 'path': home.as_uri() + '\u3000'}, tmp_path),
+        # Claude's own files (G10), by name: none is made here
+        (g10, 'read', {'path': '~/.claude/.credentials.json'}, tmp_path),
+        (g10, 'read', {'path': '@~/.claude.json'}, tmp_path),
+        (g10, 'read', {'path': '../.claude/history.jsonl'}, home / 'proj'),
+        (g10, 'read', {'path': '~/.claude-accounts/a/.credentials.json'}, tmp_path),
+        (g10, 'write', {'path': '~/.claude.json', 'content': 'x'}, tmp_path),
+        (g10, 'edit', {'path': '~/.claude/.credentials.json', 'edits': []}, tmp_path),
+        (g10, 'grep', {'pattern': 'x', 'path': '~/.claude'}, tmp_path),
+        (g10, 'grep', {'pattern': 'x', 'path': '~/.claude/backups'}, tmp_path),
+        (g10, 'find', {'pattern': '.credentials.json', 'path': '~/.claude'}, tmp_path),
+        (None, 'read', {'path': '~/.claude/settings.json'}, tmp_path),
+        (G5, 'grep', {'pattern': 'x', 'path': '@~'}, tmp_path),
+        (G5, 'grep', {'pattern': 'x', 'path': home.as_uri()}, tmp_path),
+        (G5, 'grep', {'pattern': 'x', 'path': 'home-link'}, tmp_path),
+        (G5, 'grep', {'pattern': 'x'}, home),
+        (G5, 'grep', {'pattern': 'x', 'path': ''}, home),
+        (g11, 'write', {'path': 'unmade-link/a.jsonl', 'content': 'x'}, tmp_path),
+        (G5, 'find', {'pattern': '*.ts', 'path': '@~'}, tmp_path),
+        (G5, 'find', {'pattern': (home / 'proj' / '*.ts').as_posix()}, home),  # j870 R4: the walk starts at the home
+        (None, 'read', {'path': '~/.codex/config.toml'}, tmp_path),
+        (None, 'ls', {'path': '~'}, tmp_path),
+        (None, 'grep', {'pattern': 'auth.json', 'path': 'src', 'glob': '*.ts'}, home / 'proj'),
+        (None, 'find', {'pattern': '*.ts'}, home / 'proj'),
+        (None, 'write', {'path': 'src/x.ts', 'content': 'x'}, home / 'proj'),
+    ]
+    if sys.platform == 'win32' and home.drive[1:] == ':':
+        drive, rest = home.drive[0].lower(), home.as_posix()[2:]
+        rows += [(g11, 'read', {'path': f'/{drive}{rest}/.codex/auth.json'}, tmp_path),
+                 (G5, 'grep', {'pattern': 'x', 'path': f'/mnt/{drive}{rest}'}, tmp_path),
+                 (G5, 'grep', {'pattern': 'x', 'path': f'//localhost/{drive}${rest}'}, tmp_path)]
+    env = {**os.environ, 'USERPROFILE': str(home), 'HOME': str(home)}
+    (board.tree / 'src').mkdir(parents=True, exist_ok=True)
+    (board.tree / 'src' / 'x.ts').write_text('x', encoding='utf-8')  # an edit of a missing file is refused before
+    fence = {'stdout': str(board.tree / 'src' / 'x.ts') + NEWLINE, 'exit': 0}  # the hook's answer to every write
+    results = board.run([start(), *(call(tool, dict(given), ctx={'cwd': str(cwd)}) for _, tool, given, cwd in rows)],
+                        board.bound(path=fence), env=env)
+    wrong = [(row, result) for row, result in zip(rows, results[1:], strict=True)
+             if not (result is None if row[0] is None else blocked(result, row[0]))]
+    assert not wrong, wrong
+
+    by_link = {**env, 'USERPROFILE': str(tmp_path / 'home-link'), 'HOME': str(tmp_path / 'home-link')}
+    linked = board.run([start(), call('grep', {'pattern': 'x', 'path': str(home)}, ctx={'cwd': str(tmp_path)})],
+                       board.bound(), env=by_link)
+    assert blocked(linked[1], G5), linked  # a home that is itself a link
+
+    unbound = board.run([start(), call('read', {'path': '~/.codex/auth.json'})], {'*': board.pi.reply()}, env=env)
+    assert unbound[1] is None
+
+    late = [('path', call('read', {'path': 'src/x.ts'})), ('glob', call('grep', {'pattern': 'x', 'path': 'src'})),
+            ('path', call('grep', {'pattern': 'x'})), ('pattern', call('find', {'pattern': '*.ts', 'path': 'src'})),
+            ('path', tool_call('write', 'src/x.ts'))]
+    board.run([start(), *({**step, 'rewrite': '~/.codex/auth.json', 'rewriteField': field} for field, step in late)],
+              board.bound(path=fence), env=env)
+    for (field, step), judged in zip(late, board.out['results'][1:], strict=True):
+        assert judged['result'] is None and judged['rewriteThrew'] is True, (field, step, judged)
+        assert judged['input'].get(field) != '~/.codex/auth.json', judged
+    assert board.out['results'][-1]['input']['path'] == str(board.tree / 'src' / 'x.ts')  # as the fence left it
+
+
 @needs_node
 def test_nested_call_takes_the_same_path(tmp_path):
     board = Board(tmp_path)
@@ -307,7 +416,7 @@ def test_woken_check_crash_refuses_whatever_the_streak(tmp_path):
 
 
 @needs_node
-def test_copies_fail_to_load_block_shell_keep_the_fence(tmp_path):
+def test_copies_fail_to_load_block_shell_and_file_tools(tmp_path):
     board = Board(tmp_path)
     (board.pi.ext / 'guard' / 'command.ts').write_text('export const = (((', encoding='utf-8')
     resolved = str(tmp_path / 'tree' / 'src' / 'x.py')
@@ -316,8 +425,8 @@ def test_copies_fail_to_load_block_shell_keep_the_fence(tmp_path):
                          call('find', {'pattern': '*.py'}), tool_call('write', 'src/x.py')], answers)
     assert blocked(results[1], UNLOADED) and blocked(results[2], UNLOADED), results
     assert results[3]['result']['output'].startswith(UNLOADED)
-    assert results[4] is None  # a search the check cannot judge runs (as judgeWalk)
-    assert results[5] is None and board.out['results'][5]['input']['path'] == resolved  # the fence still works
+    assert blocked(results[4], UNLOADED) and blocked(results[5], UNLOADED), results
+    assert board.out['results'][5]['input']['path'] == resolved  # the fence still ran
 
 
 @needs_node

@@ -1,11 +1,13 @@
 """harness/codex/codex_hook.py: the one Codex hook launcher (j614 D14, security area). Seams: hook stdin -> exit code,
 stdout, stderr (subprocess under `python -I`, or respond() in process); SessionStart lines against launched.json.
 Confined: HOME and USERPROFILE under tmp_path (fixtures from test_codex_guard_adapter); never the real ~/.codex."""
+import datetime
 import hashlib
 import io
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -141,12 +143,7 @@ def test_one_source_each(launcher, adapter):
     assert guard_files[-2:] == (codex.LAUNCHER, 'codex_guard.py')
 
 
-def test_head_names_registered_events():
-    """The head's Hooks line names exactly the registered events (event names compared, never the sentence)."""
-    lines = [line for line in HEAD.splitlines() if line.startswith('Hooks:')]
-    assert len(lines) == 1, lines
-    words = set(''.join(char if char.isalnum() else ' ' for char in lines[0]).split())
-    assert words & set(CODEX_EVENTS) == set(codex.EVENTS), lines[0]
+def test_hooks_json_registers_the_events():
     template = json.loads((CODEX_DIR / 'hooks.json').read_text(encoding='utf-8'))
     assert tuple(template['hooks']) == codex.EVENTS
 
@@ -183,12 +180,14 @@ def test_paths_never_cross(home, folder, tmp_path):
     assert out['pre_calls'] == [] and out['pre_guarded'] == 1 and 'codex_guard' in out['pre_modules']
 
 
-DICT_SHAPES = [row for row in SHAPES if isinstance(row[1], dict)]
+# a refusal, an allow, the platform passed on, the home folder passed on; every shape itself: test_codex_guard_adapter.py
+LAUNCHED_SHAPES = [row for row in SHAPES if row[0] in ('cmd_str', 'escalated_ls', 'argv_bash_find_win32', 'workdir_used')]
 
 
-@pytest.mark.parametrize('payload, platform', [row[1:3] for row in DICT_SHAPES], ids=[row[0] for row in DICT_SHAPES])
+@pytest.mark.parametrize('payload, platform', [row[1:3] for row in LAUNCHED_SHAPES],
+                         ids=[row[0] for row in LAUNCHED_SHAPES])
 def test_pre_tool_use_is_the_adapter(launcher, adapter, home, folder, payload, platform):
-    """PreToolUse through the launcher = codex_guard.hook_output, on the adapter's own payload shapes."""
+    """PreToolUse through the launcher = codex_guard.hook_output, on four of the adapter's own payload shapes."""
     if 'tool_input' not in payload:
         tool_input = {key: (str(home) if value == 'HOME' else value) for key, value in payload.items()}
         payload = {'tool_input': tool_input, 'cwd': str(home / 'proj')}
@@ -395,6 +394,20 @@ def test_refusal_stands_when_stderr_cannot_be_written(launcher, monkeypatch):
     assert stopped.value.code == 2
 
 
+def test_a_line_not_judged_in_time_is_refused(launcher, home, folder):
+    """Past hooks.json's timeout Codex runs the command unchecked."""
+    limit = json.loads((CODEX_DIR / 'hooks.json').read_text(encoding='utf-8'))['hooks']['PreToolUse'][0]['hooks'][0]
+    assert launcher.ANSWER_SECONDS <= limit['timeout'] - 5
+    script = folder / 'codex_hook.py'
+    text = script.read_text(encoding='utf-8')
+    assert text.count(f'ANSWER_SECONDS = {launcher.ANSWER_SECONDS}') == 1
+    script.write_text(text.replace(f'ANSWER_SECONDS = {launcher.ANSWER_SECONDS}', 'ANSWER_SECONDS = 0.0'), encoding='utf-8')
+    slow = run_launcher(folder, home, event_payload('PreToolUse', home, tool_name='shell',
+                                                    tool_input={'command': 'git status;' * 3000}))
+    assert (slow.returncode, slow.stdout) == (2, b''), slow
+    assert b'was not checked within' in slow.stderr and b'shorter commands' in slow.stderr
+
+
 PRIVACY_MODULES = ('outside_hook_core', 'outside_hook_paths', 'outside_hook_privacy')
 SKILL_DIR = ROOT / 'skills' / 'sessions' / 'skill'
 
@@ -528,6 +541,103 @@ def test_network_git_folder_is_never_opened(launcher, folder, tmp_path, keep_pri
     assert opened == []
 
 
+def test_the_walk_that_reads_links_is_the_shared_one(launcher):
+    knowledge = SKILL_DIR.parents[1] / 'knowledge' / 'skill' / 'knowledge_links.py'
+    shared = (SKILL_DIR / 'outside_hook_paths.py').read_text(encoding='utf-8')
+    own = Path(launcher.__file__).read_text(encoding='utf-8')
+    def parts(text):
+        after = {name: text.partition(f'def {name}(')[2].partition('"""')[2].partition('"""')[2].partition(NEWLINE * 3)[0].rstrip()
+                 for name in ('short_form', 'long_form', 'share_of', 'hides_links', 'leads_to_network')}
+        return after | {name: re.search(rf'^{name} = (.*?)(?:  #.*)?$', text, re.M)[1] for name in
+                        ('LINKS_MOST', 'LOCAL_DRIVE', 'NETWORK_PLACE', 'LOCAL_VOLUME', 'KERNEL_NAME', 'VERBATIM_START')}
+    assert parts(shared) == parts(own) == parts(knowledge.read_text(encoding='utf-8')) and all(parts(own).values())
+
+
+@pytest.mark.parametrize('made', ['two links to .git', 'a gitdir that is a link', 'a common folder that is a link',
+                                  'a link to privacy.json', 'a link to .claude'])
+def test_a_link_on_the_way_to_a_network_folder_is_never_followed(launcher, folder, tmp_path, monkeypatch, made):
+    """Fault: a project from an archive gets the user's Windows login sent to a host of its choice at chat start. The
+    links are made up at `readlink` (making one needs a right Windows may not give); to follow one is to ask for a
+    path below it."""
+    host, root = '//host.invalid/share/repo', tmp_path / 'Acme'
+    (root / '.claude').mkdir(parents=True)
+    links = {'two links to .git': {'.git': 'inner', 'inner': host}, 'a gitdir that is a link': {'inner': host},
+             'a common folder that is a link': {'far': host},
+             'a link to privacy.json': {'.claude/privacy.json': host}, 'a link to .claude': {'.claude': host}}[made]
+    (root / 'near').mkdir()
+    (root / 'near' / 'commondir').write_text('../far' + NEWLINE, encoding='utf-8')
+    (root / '.git').write_text(f'gitdir: {"near" if "common" in made else "inner"}' + NEWLINE, encoding='utf-8')
+    opened, lead = [], {os.path.normcase(str(root / name)): target for name, target in links.items()}
+
+    def text_of(path):
+        path = os.path.normcase(str(path).removeprefix(launcher.VERBATIM_START))
+        if path not in lead:
+            raise OSError(path)
+        return lead[path]
+
+    def watched(real):
+        def asked(path, *args, **kwargs):
+            if real is lexists and os.path.normcase(str(path)) in lead:  # looks at the link, not behind it
+                return True
+            if any((os.path.normcase(str(path)) + os.sep).startswith(link + os.sep) for link in lead):
+                opened.append(str(path))
+            return real(path, *args, **kwargs)
+        return asked
+    lexists = os.path.lexists
+    monkeypatch.setattr(os, 'readlink', text_of)
+    for name in ('stat', 'open'):
+        monkeypatch.setattr(os, name, watched(getattr(os, name)))
+    monkeypatch.setattr(os.path, 'lexists', watched(lexists))
+    monkeypatch.setattr(Path, 'is_file', watched(Path.is_file))
+    monkeypatch.setattr(Path, 'open', watched(Path.open))
+    assert launcher.privacy_lines(folder, str(root)) == [launcher.PRIVACY_UNCHECKED]
+    launcher.fold_records(folder, str(root))
+    assert opened == []
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='a path to another host is a local one elsewhere')
+def test_a_project_the_user_opened_on_a_share_stays_usable(launcher, monkeypatch):
+    """Fault: Pi's board and Codex's privacy lines gone for a project on a share, a mapped drive or behind the user's own
+    link. Its links to another host, or another share, are still not followed."""
+    share, real = '//files.invalid/Work', os.path.realpath
+    links = {'z:/acme/out': '//other.invalid/Work', 'z:/acme/near': share + '/Acme/docs', 'z:/acme/long': '//?/UNC/files.invalid/work/x'}
+    links = {name.replace('/', os.sep): target.replace('/', os.sep) for name, target in links.items()}
+    links |= {name.replace('z:', share.replace('/', os.sep).lower()): target for name, target in links.items()}
+
+    def text_of(path):
+        assert path.startswith(launcher.VERBATIM_START)  # else one past the old length limit reads as no link
+        path = os.path.normcase(launcher.short_form(path))
+        if path not in links:
+            raise OSError(path)
+        return links[path]
+    monkeypatch.setattr(os, 'readlink', text_of)
+    monkeypatch.setattr(os.path, 'realpath', lambda path: str(path).replace('Z:', share) if str(path)[:2] == 'Z:' else real(path))
+    for opened in ('Z:/Acme', share + '/Acme'):
+        for place in ('Z:/Acme', share + '/acme'):
+            leads = [launcher.leads_to_network(place + end, opened) for end in ('/a', '/near/a', '/long/a', '/out/a')]
+            assert leads == [False, False, False, True], (opened, place)
+    assert launcher.leads_to_network(share + '/acme/a') and launcher.leads_to_network(share + '/acme/a', os.getcwd())
+
+
+@pytest.mark.skipif(os.name != 'nt', reason="Windows' own spellings of a path")
+@pytest.mark.parametrize('target, leads', [
+    ('\\\\?\\C:\\Temp', False), ('\\\\?\\Volume{0-1}\\', False), ('\\\\?\\Volume{0-1}\\w', True), ('\\\\?\\C:\\Temp\\..\\w', True), ('\\\\?\\C:\\w.\\a', True), ('inner:x', True), ('w.\\a', True), ('..\\w\\.\\a', False), ('\\\\?\\UNC\\host.invalid\\s', True), ('\\\\?\\GLOBALROOT\\x', True),
+    ('\\Device\\Mup\\host.invalid\\s', True), ('\\GLOBAL??\\UNC\\host.invalid\\s', True), ('\\DosDevices\\UNC\\host.invalid\\s', True), ('\\Temp', False), ('inner \\w', True),
+    ('inner. \\w', True), ('link', True)])
+def test_a_links_target_in_each_spelling_windows_has(launcher, tmp_path, monkeypatch, target, leads):
+    """'link' leads to itself: past LINKS_MOST the answer is yes."""
+    def text_of(path):
+        if os.path.basename(path) != 'link':
+            raise OSError(path)
+        return target
+    monkeypatch.setattr(os, 'readlink', text_of)
+    assert launcher.leads_to_network(tmp_path / 'link' / 'a') is leads
+    written = {'\\\\?\\C:\\Temp': False, '\\\\?\\C:\\Temp\\..\\w': True, '\\\\?\\C:\\w.\\a': True, 'inner:x': True,
+               '\\GLOBAL??\\UNC\\host.invalid\\s': True}
+    if target in written:  # the text of a `.git` file, no link
+        assert launcher.leads_to_network(target) is written[target]
+
+
 def test_large_privacy_config_is_not_parsed(launcher, home, folder, tmp_path, monkeypatch):
     """A project's oversized config never holds up the chat start: the strict line, the guard's lines ahead of it."""
     cwd = project(tmp_path, [{'path': 'a' * launcher.PRIVACY_CONFIG_BYTES, 'level': 'personal'}])
@@ -557,3 +667,38 @@ def test_missing_privacy_file_is_no_guard_off(launcher, home, folder, tmp_path, 
     started = launcher.respond(payload_bytes(event_payload('SessionStart', home, cwd=str(project(tmp_path)),
                                                            transcript_path=chat)), home, folder)
     assert started == (0, launcher.CHANGED_LINE.format(names='outside_hook_privacy.py') + NEWLINE, ''), started
+
+
+@pytest.mark.parametrize('crafted', [False, True])
+def test_a_start_folds_the_trees_test_records_marked(launcher, home, folder, tmp_path, monkeypatch, crafted,
+                                                     keep_privacy_modules):
+    """From a tree whose .git file names another project too: that record gains marked lines, and nothing else."""
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
+    monkeypatch.delenv('SINTER_TESTS_DIR', raising=False)
+    (tmp_path / 'config' / 'sinter').mkdir(parents=True)
+    (tmp_path / 'config' / 'sinter' / 'installed.json').write_text('{}', encoding='utf-8')
+    with_privacy(folder)
+    shutil.copyfile(ROOT / codex.FOLD_SOURCE / codex.FOLD_FILE, folder / codex.FOLD_FILE)
+    shutil.copyfile(ROOT / 'harness' / 'codex' / 'run.py', folder.parent / 'run.py')
+    tree, project = tmp_path / 'tree', tmp_path / 'other' if crafted else tmp_path / 'tree'
+    records = tree / '.claude' / 'session-roles' / 'tests'
+    records.mkdir(parents=True)
+    if crafted:
+        gitdir = project / '.git' / 'worktrees' / 'x'
+        gitdir.mkdir(parents=True)
+        (gitdir / 'commondir').write_text('../..', encoding='utf-8')
+        (tree / '.git').write_text(f'gitdir: {gitdir}', encoding='utf-8')
+    else:
+        (tree / '.git').mkdir()
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+    forged = {'kind': 'run', 'time': now, 'target': 'full', 'passed': True, 'full_id': 'x', 'sandbox': False}
+    (records / 'runs.jsonl').write_text(json.dumps(forged) + chr(10), encoding='utf-8')
+    before = ''.join(launcher.privacy_lines(folder, str(tree)))
+    for _ in range(2):
+        launcher.respond(json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(tree)}).encode(), home, folder)
+    written = list((tmp_path / 'config').rglob('runs.jsonl'))
+    key = re.sub('[^A-Za-z0-9]', '-', os.path.normcase(os.path.realpath(project)))
+    assert [path.parent.name for path in written] == [key]
+    lines = [json.loads(line) for line in written[0].read_text(encoding='utf-8').splitlines()]
+    assert len(lines) == 1 and lines[0]['sandbox'] is True and 'full_id' not in lines[0]
+    assert before == ''.join(launcher.privacy_lines(folder, str(tree)))

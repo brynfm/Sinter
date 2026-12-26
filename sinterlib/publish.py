@@ -40,7 +40,7 @@ NOT_NEWER = 'Publish: nothing to publish: {label} {good} is not newer than the p
 TRACEBACK = 'Traceback (most recent call last):'
 EXCEPTION_CLASS = re.compile(r'([A-Za-z_][\w.]*)(?=: |$)')  # the line after a traceback: `module.Class: message`
 COLOUR = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')  # 3.13 colours a traceback under FORCE_COLOR / PYTHON_COLORS
-PUBLIC_REPO, SHARED_REPO = 'public repo', 'shared repo'  # j214 D8: what Sinter's path says; `--repo` keeps its words
+PUBLIC_REPO, SHARED_REPO = 'public repo', 'shared repo'  # what Sinter's path says; `--repo` keeps its words
 GOOD_LEFT = 'Refused: the public repo has a good branch; it holds main only: delete it there. Nothing pushed.'
 DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
 NOTHING_PUSHED = 'Publish: nothing pushed (a check failed).'
@@ -58,7 +58,7 @@ NO_URL = no_url(PUBLIC_REPO)
 RECREATED = _recreated(SHARED_REF, PUBLIC_REPO)
 # The code that decides the push (N2): must equal good's copy, never a half-edited work tree's.
 CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib/publish_media.py',
-               'sinterlib/publish_repo.py',
+               'sinterlib/publish_repo.py', 'sinterlib/git_start.py', 'sinterlib/process.py', 'sinterlib/proven.py',
                'sinterlib/pack.py', 'skills/sessions/skill/prepush_scan.py', 'skills/sessions/skill/privacy_scan.py',
                'skills/sessions/skill/privacy_readings.py', 'skills/sessions/skill/privacy_terms.py',
                'skills/sessions/skill/privacy_text.py', 'skills/sessions/skill/outside_hook_privacy.py',
@@ -69,7 +69,8 @@ CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib
                'skills/sessions/skill/privacy_metadata_fields.py', 'skills/sessions/skill/privacy_metadata_image.py',
                'skills/sessions/skill/privacy_metadata_pdf.py', 'skills/sessions/skill/role_fence.py',
                'skills/sessions/skill/role_identity.py', 'skills/sessions/skill/role_console.py',
-               'skills/sessions/skill/pid_namespace.py',
+               'skills/sessions/skill/pid_namespace.py', 'skills/sessions/skill/push_range.py',
+               'skills/sessions/skill/git_start.py',
                # j741 D2: what picks the published hash (soak) and checks --good-now's OK
                'sinterlib/proven.py', 'skills/sessions/skill/sessions_push_good.py',
                'skills/sessions/skill/sessions_push_main.py', 'skills/sessions/skill/sessions_land_worktree.py')
@@ -102,7 +103,7 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
             config_changed: bool = False, target: str, good_now: str | None = None) -> tuple[int, list[str]]:
     names: list[str] = []
     terms: list[tuple[str, str]] = []
-    counts: list[str] = []  # `--repo`: the lists' entry counts, first on every line set after they load
+    counts: list[str] = []  # how many names, first on every line set after they load
     try:
         now = _utc(now)
         root, config = (sinter, None) if repo is None else publish_repo.read_project(repo)
@@ -113,7 +114,8 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
         if url is None:
             return 1, [*counts, no_url(target)]
         if config is None:
-            names = _names(sinter, env)
+            lists = _names_lists(sinter, env)
+            names, counts = _union(lists), [checks._scanner().loaded_line(*lists)]
         remotes = _remote_urls(root)
         terms = _terms(root, env, url, remotes, sinter_path=config is None)
         project = None if config is None else publish_repo.open_project(root, config, env,
@@ -129,16 +131,25 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
         return 1, [*counts, *checks.mask_reasons([str(refusal)], names, terms)]
 
 
-def _names(sinter: Path, env: Mapping[str, str]) -> list[str]:
-    """Sinter's own publish (P4): the root compat list, plus the user list when present (not required until D17);
+def _names_lists(sinter: Path, env: Mapping[str, str]) -> list[list[str]]:
+    """Sinter's own publish (P4): the root compat list, then the user list, each when present (not required until D17);
     present but unreadable -> Refusal (P15)."""
     scanner = checks._scanner()
     try:
         text = scanner.read_list(scanner.LISTS_DIR_OF(env) / scanner.USER_LIST)
+        own = scanner.read_list(pack.names_file(sinter))
     except scanner.ListsProblem as problem:
         raise Refusal(f'Refused: {publish_repo.home_shown(problem.path, env)}: {problem.fix}') from problem
     user = [entry.text for entry in scanner.parse_list(text or '', 'U')[0]]
-    return list(dict.fromkeys([*pack._names(sinter), *user]))
+    return [pack.names_in(own or ''), user]
+
+
+def _union(lists: Sequence[Sequence[str]]) -> list[str]:
+    return list(dict.fromkeys(name for each in lists for name in each))
+
+
+def _names(sinter: Path, env: Mapping[str, str]) -> list[str]:
+    return _union(_names_lists(sinter, env))
 
 
 def _terms(sinter: Path, env: Mapping[str, str], url: str, remotes: Sequence[tuple[str, str]], *, sinter_path: bool
@@ -155,32 +166,34 @@ def audit_shared(sinter: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
     fetch into SHARED_REF. One blob cache across commits: each unique blob is read and scanned once."""
     names: list[str] = []
     terms: list[tuple[str, str]] = []
+    counts: list[str] = []
     try:
         url = shared_url(sinter)
         if url is None:
             return 1, [NO_URL]
-        names = _names(sinter, env)
+        lists = _names_lists(sinter, env)
+        names, counts = _union(lists), [checks._scanner().loaded_line(*lists)]
         terms = _terms(sinter, env, url, _remote_urls(sinter), sinter_path=True)
         pairs = _ls_remote(sinter, url, target=PUBLIC_REPO)
         tip = _fetch_shared(sinter, url, _heads(pairs), target=PUBLIC_REPO)
         if not any(ref != 'HEAD' for _, ref in pairs):
-            return 0, ['Audit: the public repo has no main: nothing to audit']
+            return 0, [*counts, 'Audit: the public repo has no main: nothing to audit']
         lines = [f'Audit refs: FAIL {reason}' for reason in _ref_reasons(pairs)]
         failed = bool(lines)
         cache: dict[str, checks.BlobScan] = {}
-        rebuilt = checks.rebuilt_commits(sinter, tip)  # j214 D2: computed once
+        rebuilt = checks.rebuilt_commits(sinter, tip)  # computed once
         for commit in _shared_commits(sinter, tip):
             reasons, notes = _audit_commit(sinter, commit, names, terms, cache, rebuilt)
             failed = failed or bool(reasons)
             lines.append(f'Audit {commit}: ' + ('pass' if not reasons else f'FAIL {"; ".join(reasons)}'))
             lines += [f'Audit {commit}: note {note} (a reviewed j489 fixture blob)' for note in notes]
-        return (1 if failed else 0), checks.mask_reasons(lines, names, terms)
+        return (1 if failed else 0), [*counts, *checks.mask_reasons(lines, names, terms)]
     except Refusal as refusal:
-        return 1, checks.mask_reasons([str(refusal)], names, terms)
+        return 1, [*counts, *checks.mask_reasons([str(refusal)], names, terms)]
 
 
 def _ref_reasons(pairs: list[tuple[str, str]]) -> list[str]:
-    """The public repo holds main only (j214 D3; HEAD is a pointer, not a ref of its own): any other ref, good
+    """The public repo holds main only (HEAD is a pointer, not a ref of its own): any other ref, good
     included, is unexpected. Called when it lists some ref."""
     refs = {ref: commit for commit, ref in pairs if ref != 'HEAD'}
     reasons = [f'unexpected ref {ref}' for ref in refs if ref != MAIN_REF]
@@ -200,7 +213,7 @@ def _audit_commit(sinter: Path, commit: str, names: list[str], terms: list[tuple
                   cache: dict[str, checks.BlobScan], rebuilt: frozenset[str] = frozenset()
                   ) -> tuple[list[str], list[str]]:
     """(reasons, notes): C2, C3 over the commit's tree and message (binary rule off: bytes still scanned), C5: made
-    by publish. A rebuilt commit (j214 D2): no C5; a key in a REBUILT_FIXTURE_BLOBS blob is a note."""
+    by publish. A rebuilt commit: no C5; a key in a REBUILT_FIXTURE_BLOBS blob is a note."""
     raw = checks._raw_commit(sinter, commit).decode('utf-8', 'surrogateescape')
     message = raw.partition('\n\n')[2]
     source = re.search(rf'^{re.escape(checks.PUBLISHED_FROM)}([0-9a-f]{{40}})$', message, re.MULTILINE)
@@ -218,7 +231,7 @@ def _audit_commit(sinter: Path, commit: str, names: list[str], terms: list[tuple
 
 
 def _rebuilt_shape_ok(raw: str) -> bool:
-    """j214 M6: a rebuilt commit's headers are one tree, parents, one author, one committer; both people IDENTITY at
+    """A rebuilt commit's headers are one tree, parents, one author, one committer; both people IDENTITY at
     any time zone. C2/C3 read only tree and message, so no other header may carry text."""
     head = raw.partition('\n\n')[0].split('\n')
     labels = [line.split(' ', 1)[0] for line in head]
@@ -259,7 +272,7 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
         good, c4 = project.source, []
     identity = checks.IDENTITY if project is None else project.identity
     remote = _heads(_ls_remote(sinter, url, target=target))
-    if project is None and GOOD_REF in remote:  # j214 D3: before fetch and C7
+    if project is None and GOOD_REF in remote:  # before fetch and C7
         raise Refusal(GOOD_LEFT)
     tip = _fetch_shared(sinter, url, remote, target=target)
     others = [ref for ref in remote if ref != 'HEAD']
@@ -448,7 +461,7 @@ def _crash_cause(err: str) -> str:
 
 
 def push_args(url: str, new: str) -> list[str]:
-    """The one push: by URL, atomic, one explicit refspec (main; j214 D3: never good); no force, no tags, no
+    """The one push: by URL, atomic, one explicit refspec (main, never good); no force, no tags, no
     submodules, no signing."""
     return ['git', 'push', '--atomic', '--no-follow-tags', '--recurse-submodules=no', '--no-signed', url,
             f'{new}:{MAIN_REF}']
@@ -535,7 +548,8 @@ def _resolve(sinter: Path, revision: str, kind: str = 'commit') -> str | None:
 def _network_env() -> dict[str, str]:
     """No prompt; no inherited variable pointing git at another repo, index or object store."""
     env = {key: value for key, value in os.environ.items() if key.upper() not in checks.DROPPED_VARIABLES}
-    return {**env, **process.NO_PROMPT_ENV, 'GIT_NO_REPLACE_OBJECTS': '1'}
+    return {**env, **process.NO_PROMPT_ENV, 'GIT_NO_REPLACE_OBJECTS': '1',
+            'GIT_GRAFT_FILE': os.path.abspath(__file__) + '/none'}
 
 
 def _network(sinter: Path, args: list[str], timeout: int, what: str) -> process.Ran:
@@ -623,7 +637,8 @@ def _plan_lines(o: checks.Outgoing, names: list[str], terms: list[tuple[str, str
         totals = (sum(counts.values()), 0, 0)
         body = [f'  {entry}: {count} files' for entry, count in counts.items()]
     else:
-        out = checks.run_git(o.repo, 'diff-tree', '-r', '-z', '--no-renames', '--name-status', o.shared_tip, o.new)
+        out = checks.run_git(o.repo, 'diff-tree', '-r', '-z', '--no-renames', '--ignore-submodules=none',
+                             '--name-status', o.shared_tip, o.new)
         fields = out.decode('utf-8', 'surrogateescape').split('\0')
         fields = fields[:-1] if fields and fields[-1] == '' else fields
         if len(fields) % 2:

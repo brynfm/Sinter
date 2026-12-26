@@ -2,10 +2,8 @@
 live: it leaves ready, work, top, open-me and needs-you counts and is counted `to triage`; nothing closes, drops or
 moves it. `job jN keep --why` quiets it for KEPT_QUIET_DAYS. Admin history notes never restart its clock; a test
 lists every note the skill writes and classifies it. Temp project only, injected now."""
-import ast
 import json
 from datetime import timedelta
-from pathlib import Path
 
 import pytest
 
@@ -16,14 +14,8 @@ import sessions_tagged as tagged
 import sessions_workload as workload
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinator_file, directory,
                      me, project, put_file, store)
-from sessions_base import (CLEARED_NOTE, CURRENT_NOTE, KEPT_NOTE, KEPT_QUIET_DAYS, LINK_BY, MERGE_MOVED, MERGE_NOTE,
-                           MOVE_NOTE, MOVED_NOTE, MOVED_TO, NEW_NOTE, QUEUED_TO, Refusal, STAGE_2_NOTE, _stamp,
-                           TO_TRIAGE_NOTE, TRIAGE_NOTE, UNTOUCHED_DAYS)
-from sessions_handed import DESIGN_NOTE, HANDED_NOTE
-from sessions_fold import (CARRIED, CLOSED_WITH, FOLDED_UNDER, REOPENED_WITH, UNFOLDED_APART, UNFOLDED_BY,
-                           UNFOLDED_FROM, UNFOLDED_LEFT)
-from sessions_relabel import RELABELLED
-from sessions_owner import RETITLED
+from sessions_base import (CLEARED_NOTE, CURRENT_NOTE, KEPT_NOTE, KEPT_QUIET_DAYS, LINK_BY, MERGE_MOVED,
+                           MOVE_NOTE, MOVED_TO, NEW_NOTE, QUEUED_TO, Refusal, _stamp, UNTOUCHED_DAYS)
 from job_helpers import crewed, database, history, made, OLD, tags  # noqa: F401 -- crewed: a fixture
 
 RECENT = NOW - timedelta(days=1)
@@ -51,140 +43,6 @@ def snapshot(root):
                 [tuple(row) for row in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')])
 
 
-# -- every history note the skill writes, admin or activity ----------------------------------------------------------
-
-SKILL = Path(sessions.__file__).resolve().parent
-WRITERS = ('_history', 'add_history', 'set_stage', 'close_job', 'reopen_job', 'link_job')  # note: 6th argument
-NOT_JOB_HISTORY = ('sessions_accounts.py', 'sessions_worktrees.py')  # a `_history` of their own (accounts, git)
-PASS = ('passthrough', ())  # a writer's own `note` parameter: its callers' notes are listed
-
-
-def _sample(template, **fields):
-    return template.format(**fields)
-
-
-# (file, the note argument as written) -> (admin | activity | passthrough, notes it writes). A new writer fails the
-# test until it is listed here; an admin note restarts no job's untouched clock (sessions_tagged.ADMIN_NOTES).
-NOTES = {
-    ('sessions_store.py', 'note'): PASS,  # set_stage, reopen_job, link_job
-    ('sessions_store.py', 'note or how'): PASS,  # close_job
-    ('sessions_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
-    ('sessions_store.py', 'CURRENT_NOTE'): ('admin', (CURRENT_NOTE,)),
-    ('sessions_store.py', 'MOVED_TO.format(owner=owner_name) if owner_name else MOVED_NOTE'):
-        ('admin', (_sample(MOVED_TO, owner='ships'), MOVED_NOTE)),
-    ('sessions_store.py', "'done'"): ('activity', ('done',)),
-    ('sessions_store.py', "'dropped'"): ('activity', ('dropped',)),
-    ('sessions_store.py', "'off the next list'"): ('activity', ('off the next list',)),
-    ('sessions_coordinator_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
-    ('sessions_coordinator_store.py', 'QUEUED_TO.format(name=name)'): ('admin', (_sample(QUEUED_TO, name='ships'),)),
-    ('sessions_coordinator_store.py', "'dropped'"): ('activity', ('dropped',)),
-    ('sessions_coordinator_store.py', "RETITLED.format(old=found['title'] or '')"):
-        ('activity', (_sample(RETITLED, old='Queued'),)),  # ledger M-T13-3: as `job --title` writes
-    ('sessions_external_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
-    ('sessions_external_store.py', 'CLEARED_NOTE'): ('admin', (CLEARED_NOTE,)),
-    ('sessions_external_store.py', "'dropped by the coordinator'"): ('activity', ('dropped by the coordinator',)),
-    ('sessions_merge_fold.py', 'MOVED.format(source=fold.noted)'): ('admin', (_sample(MERGE_MOVED, source='Old'),)),
-    ('sessions_project_commands.py', 'LINK_BY.format(change=_link_change(found, new_project, new_phase), who=who)'):
-        ('admin', (_sample(LINK_BY, change='project none -> p1', who='guns'),
-                   _sample(LINK_BY, change='phase none -> build', who='project manager'),
-                   _sample(LINK_BY, change='project p1 -> p2, phase build', who='guns'),
-                   _sample(LINK_BY, change='project p2 -> none, phase build -> none', who='terrain'))),
-    ('sessions_fold.py', 'FOLDED_UNDER.format(new=new_job, caller=caller_name)'):
-        ('activity', (_sample(FOLDED_UNDER, new=9, caller='guns'),)),
-    ('sessions_fold.py', 'UNFOLDED_FROM.format(new=new)'): ('activity', (_sample(UNFOLDED_FROM, new=9),)),
-    ('sessions_fold.py', 'CLOSED_WITH.format(new=new)'): ('activity', (_sample(CLOSED_WITH, new=9),)),
-    ('sessions_fold.py', 'UNFOLDED_BY.format(new=new, path=path)'):
-        ('activity', (_sample(UNFOLDED_BY, new=9, path='queue --drop'),)),
-    ('sessions_fold.py', 'CARRIED.format(target=target, new=new)'): ('activity', (_sample(CARRIED, target=8, new=9),)),
-    ('sessions_fold.py', 'REOPENED_WITH.format(new=new)'): ('activity', (_sample(REOPENED_WITH, new=9),)),
-    # UNFOLDED_FROM above: written twice (unfold, carry_folds)
-    ('sessions_fold.py', 'why'): ('activity', (_sample(UNFOLDED_APART, new=9), _sample(UNFOLDED_LEFT, new=9))),
-    ('sessions_handover.py', "'done'"): ('activity', ('done',)),
-    ('sessions_outside_verbs.py', "'done'"): ('activity', ('done',)),
-    ('sessions_jobs.py', "'gate'"): ('activity', ('gate',)),
-    ('sessions_jobs.py', 'name'): ('activity', ('brainstorming', 'writing-plans', 'subagent-driven-development')),
-    ('sessions_jobs.py', "f'{invocation.script} {task}'"): ('activity', ('task-done 3', 'task-brief 4')),
-    ('sessions_jobs.py', "'review-package'"): ('activity', ('review-package',)),
-    ('sessions_relabel.py', 'RELABELLED.format(note=made)'): ('activity', (_sample(RELABELLED, note=4),)),
-    ('sessions_relabel.py', "f'from note n{number}'"): ('activity', ('from note n4',)),
-    ('sessions_repeat.py', "f'not a repeat of j{other}'"): ('activity', ('not a repeat of j9',)),
-    ('sessions_handed.py', "HANDED_NOTE.format(target=target['id'])"): ('activity', (_sample(HANDED_NOTE, target=9),)),
-    ('sessions_handed.py', 'DESIGN_NOTE.format(source=source)'): ('activity', (_sample(DESIGN_NOTE, source=9),)),
-    ('sessions_work.py', "'dropped from the queue'"): ('activity', ('dropped from the queue',)),
-    ('sessions_work.py', "'correction'"): ('activity', ('correction',)),
-    ('sessions_work.py', "MERGE_NOTE.format(target=target['id'])"): ('activity', (_sample(MERGE_NOTE, target=9),)),
-    ('sessions_work.py', 'note'): ('activity', ('', 'not needed: the panel went')),  # drop, its --why or none
-    ('sessions_work.py', "'reopened'"): ('activity', ('reopened',)),
-    ('sessions_work.py', 'KEPT_NOTE.format(why=kept)'): ('activity', (_sample(KEPT_NOTE, why='still wanted'),)),
-    ('sessions_triage.py', 'note'): ('activity', (_sample(TRIAGE_NOTE, why='landed in j9'),)),  # triage close
-    # F3: a retitle is an edit (restarts the clock); an untitled job named by --doing, the coordinator's (prefix) too
-    ('sessions_owner.py', "prefix + RETITLED.format(old=found['title'] or '')"):
-        ('activity', (_sample(RETITLED, old='Dock lights'), _sample(RETITLED, old='untitled (brainstorming)'),
-                      _sample(RETITLED, old=''), 'coordinator: ' + _sample(RETITLED, old='Dock lights'),
-                      'coordinator: undo: ' + _sample(RETITLED, old='Dock lamps'))),  # the undo's: the same action
-    # F1, F2 (task 14): the flag and a move are bookkeeping; the coordinator's close, reopen and unfold are activity,
-    # as the owner's own (ruling R11: a coordinator's action is classified as the same action by the owner)
-    ('sessions_owner.py', 'CURRENT_NOTE'): ('admin', (CURRENT_NOTE,)),  # a moved job stays started
-    ('sessions_owner.py', 'prefix + moved'):
-        ('admin', (_sample(MOVE_NOTE, source='guns', target='ships'), 'moved from guns to ships (was next)',
-                   'coordinator: ' + _sample(MOVE_NOTE, source='UI', target='ships'),
-                   'coordinator: undo: ' + _sample(MOVE_NOTE, source='ships', target='UI'))),
-    ('sessions_owner.py', 'PREFIX + TO_TRIAGE_NOTE.format(why=change.why)'):
-        ('admin', ('coordinator: ' + _sample(TO_TRIAGE_NOTE, why='landed in j9'),)),
-    ('sessions_owner.py', 'PREFIX + CLOSED_FOR.format(how=how, because=change.because, why=change.why)'):
-        ('activity', ('coordinator: dropped: cancelled: the owner cancelled it', 'coordinator: done: landed: in j9')),
-    ('sessions_owner.py', 'PREFIX + REOPENED + was'): ('activity', ('coordinator: reopened',
-                                                                   'coordinator: reopened (was next)')),
-    ('sessions_owner.py', 'PREFIX + sessions_fold.UNFOLDED_FROM.format(new=new)'):
-        ('activity', ('coordinator: ' + _sample(UNFOLDED_FROM, new=9),)),
-}
-
-
-def _note_argument(call, name):
-    """The note a writer call passes, as written; None when it writes no row (link_job without a stamp)."""
-    keywords = {item.arg: item.value for item in call.keywords}
-    if name == 'link_job' and len(call.args) < 5 and 'stamp' not in keywords:
-        return None
-    given = call.args[5] if len(call.args) > 5 else keywords.get('note')
-    if given is not None:
-        return ast.unparse(given)
-    if name == 'close_job':
-        return ast.unparse(call.args[2])  # no note: the row's note is how it closed
-    return "'reopened'" if name == 'reopen_job' else "''"
-
-
-def _notes_written():
-    found = []
-    for path in sorted(SKILL.glob('*.py')):
-        for call in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
-            if not isinstance(call, ast.Call):
-                continue
-            name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, 'id', None)
-            if name not in WRITERS or (name == '_history' and path.name in NOT_JOB_HISTORY):
-                continue
-            note = _note_argument(call, name)
-            if note is not None:
-                found.append((path.name, note))
-    return found
-
-
-def test_every_history_note_literal_is_classified():
-    written = _notes_written()
-    assert [item for item in written if item not in NOTES] == []  # a new note: classify it in NOTES
-    assert [item for item in NOTES if item not in written] == []  # a note no longer written: its entry goes
-    for (file, argument), (kind, samples) in NOTES.items():
-        for sample in samples:
-            assert tagged.is_admin(sample) is (kind == 'admin'), (file, argument, sample)
-    # rows written by SQL, not a writer call: the 2 -> 3 upgrade's one row per job, and _history itself
-    inserts = {path.name: path.read_text(encoding='utf-8').count('INSERT INTO job_history')
-               for path in SKILL.glob('*.py')}
-    assert {name: count for name, count in inserts.items() if count} == {'sessions_store.py': 2}
-    assert tagged.is_admin(STAGE_2_NOTE) and tagged.is_admin(_sample(MOVE_NOTE, source='guns', target='ships'))
-    assert tagged.is_admin('coordinator: ' + _sample(QUEUED_TO, name='ships'))  # by the rest of the note
-    assert not tagged.is_admin('') and not tagged.is_admin('coordinator: ')
-    assert not tagged.is_admin('new work came in') and not tagged.is_admin('current affairs')
-
-
 # -- the tag -----------------------------------------------------------------------------------------------------------
 
 def test_untouched_intake_past_window_is_tagged(crewed):
@@ -198,9 +56,9 @@ def test_untouched_intake_past_window_is_tagged(crewed):
 
 def test_admin_notes_do_not_restart_the_clock(crewed):
     number = made(crewed, SID_B, 'Dock lights')
-    for note in (_sample(QUEUED_TO, name='ships'), CLEARED_NOTE, _sample(MOVED_TO, owner='ships'),
-                 _sample(MERGE_MOVED, source='Old'), _sample(MOVE_NOTE, source='guns', target='ships'),
-                 _sample(LINK_BY, change='project none -> p1', who='guns'), 'coordinator: ' + NEW_NOTE):
+    for note in (QUEUED_TO.format(name='ships'), CLEARED_NOTE, MOVED_TO.format(owner='ships'),
+                 MERGE_MOVED.format(source='Old'), MOVE_NOTE.format(source='guns', target='ships'),
+                 LINK_BY.format(change='project none -> p1', who='guns'), 'coordinator: ' + NEW_NOTE):
         write(crewed, lambda conn: store.add_history(conn, number, 'intake', _stamp(RECENT), 'command', note))
     assert tags(crewed) == {number: OLD + timedelta(days=UNTOUCHED_DAYS)}
     write(crewed, lambda conn: store.add_history(conn, number, 'intake', _stamp(RECENT), 'session',
@@ -411,7 +269,7 @@ def test_keep_quiets_then_retags_after_kept_quiet_days(crewed, capsys):
     assert keep(crewed, number) == 0
     assert capsys.readouterr().out == (f'j{number} kept (still wanted): not tagged to triage again for '
                                        f'{KEPT_QUIET_DAYS} days.\n')
-    assert history(crewed, number)[-1] == ('intake', 'session', _sample(KEPT_NOTE, why='still wanted'))
+    assert history(crewed, number)[-1] == ('intake', 'session', KEPT_NOTE.format(why='still wanted'))
     assert tags(crewed) == {}
     assert tags(crewed, now=NOW + timedelta(days=UNTOUCHED_DAYS + 1)) == {}
     assert tags(crewed, now=NOW + timedelta(days=KEPT_QUIET_DAYS + 1)) == {

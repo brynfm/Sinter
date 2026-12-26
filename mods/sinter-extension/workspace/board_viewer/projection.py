@@ -19,9 +19,12 @@ ROLES_VERSION = 1
 ROLES_MAX = 64
 ROLE_MEMBERS_MAX = 128
 ROLE_LABEL_MAX = 200  # raw label length; over it -> blanked to its fallback, never drops roles
+ABSENT = object()  # a role field older data lacks, or one of a wrong type
 _ROLE_ID = re.compile(r'[0-9A-Za-z][0-9A-Za-z-]*')
 # j614 S6 T3: a member's chat state (sessions_role_lines.CHAT_STATES), in board order; the board's tool -> row source.
 CHAT_STATES = ('busy', 'idle', 'quiet', 'closed')
+_OUTSIDE_ROWS = (('antigravity', 'Antigravity'), ('piSessions', 'Pi'))
+_STUCK = 'stuck'  # a request with no ask number: its key ends in this, its ref is empty
 _SOURCES = {'claude': 'Claude Code', 'antigravity': 'Antigravity', 'pi': 'Pi', 'codex': 'Codex'}
 
 
@@ -104,10 +107,10 @@ def owner_index(data, section, row):
             return None
         key = links.get(ref)
     elif section == 'needs':
-        if not isinstance(row.get('key'), str) or not re.fullmatch(r'a[1-9][0-9]*', ref):
+        if not isinstance(row.get('key'), str) or not re.fullmatch(r'(a[1-9][0-9]*)?', ref):
             return None
         key, _, suffix = row['key'].partition(':')
-        if suffix != ref:
+        if suffix != (ref or _STUCK):
             return None
     else:
         return None
@@ -202,6 +205,23 @@ def _asks(holder, session, name, seen, blocks, visible):
                 if blocks is not None:
                     blocks[key] = target
         yield _row(key, ref, title, name, state, ' '.join(info))
+
+
+def _outside_questions(board, waiting, sessions, seen):
+    """What an Antigravity or Pi chat waits on the user for: the board's list alone holds it, as they file no asks.
+    Its words come marked as outside text."""
+    senders = {_identity(row): _key(source, row) for field, source in _OUTSIDE_ROWS for row in _rows(board.get(field, []))}
+    for item in _rows(waiting.get('items', [])):
+        own = item.get('own')
+        if item.get('kind') != 'stuck' or own is None or not _flag(_object(own), 'outside'):
+            continue
+        sender = senders.get(_string(item.get('session')))
+        if sender is None:
+            continue  # no row to answer in: the count still says one more
+        key = sender + ':' + _STUCK
+        _check(key not in seen and len(seen) < _LIMIT)
+        seen.add(key)
+        yield _row(key, '', _line(own.get('why'), 160) or 'Question', sessions[sender]['title'], 'Open')
 
 
 def _plan_count(plan):
@@ -312,20 +332,24 @@ def project(board: dict, *, links=False) -> dict:
             needs.extend(_asks(row, key, title, seen_asks, blocks, visible))
 
     co = board.get('coordinator')
-    if co is not None:
-        running = _flag(_object(co), 'running', None)
+    lead_source = _SOURCES.get(_string(_object(co).get('harness', 'claude')), 'Unknown') if co is not None else ''
+    if co is not None and lead_source == 'Claude Code':
+        running = _flag(co, 'running', None)
         add(co, 'Claude Code', _state(co, co) if running else 'Not running', asks=running, coordinator=True)
-    lead = _key('Claude Code', co) if co is not None else None
+    lead = _key(lead_source, co) if co is not None else None
     for row in _rows(board.get('sessions')):
         status = {} if row.get('status') is None else _object(row['status'])
         add(row, 'Claude Code', _state(row, status), _doing(status, visible), asks=True)
-    for field, source in (('antigravity', 'Antigravity'), ('piSessions', 'Pi'), ('codexSessions', 'Codex')):
+    for field, source in (*_OUTSIDE_ROWS, ('codexSessions', 'Codex')):
         for row in _rows(board.get(field, [])):
             status = row.get('status')
             # Pi can still be busy after a board command was refused. Keep both signals.
             hint = 'No extension. Restart Pi. ' if field == 'piSessions' and row.get('noExtension') is True else ''
             detail = '' if status is None else _line(status, 240 - len(hint))
-            add(row, source, _outside(row), hint + detail if detail else hint.rstrip())
+            add(row, source, _outside(row), hint + detail if detail else hint.rstrip(),
+                coordinator=_key(source, row) == lead)
+    if co is not None and lead not in sessions:  # a holder outside Claude that no row above shows
+        add(co, lead_source, 'Unknown', coordinator=True)
     closed_co = False
     for row in _rows(board.get('notRunning', [])):
         coordinator = _flag(row, 'coordinator')
@@ -334,9 +358,14 @@ def project(board: dict, *, links=False) -> dict:
             closed_co = True
             continue
         add(row, 'Claude Code', 'Not running', _doing(row, visible, gone=True), coordinator=coordinator)
-    # The number of visible rows is not a reliable proxy for the published count.
-    summary = _object(board.get('askSummary'))
-    count = _number(summary.get('open'), 0)
+    # The number of visible rows is not a reliable proxy for the published count. Older boards and live.py's own have
+    # no needs.
+    waiting = board.get('needs')
+    if waiting is None:
+        count = _number(_object(board.get('askSummary')).get('open'), 0)
+    else:
+        count = _number(_object(waiting).get('count'), 0)
+        needs.extend(_outside_questions(board, waiting, sessions, seen_asks))
     jobs, owners = [], {}
     for job, token in published:
         jobs.append(job)
@@ -376,6 +405,21 @@ def _role_label(value, fallback):
     return _line(value, ROLE_LABEL_MAX) or fallback
 
 
+def _count(value):
+    return value if type(value) is int and 0 <= value < 2 ** 53 else ABSENT
+
+
+def _words(value):
+    if value is None:
+        return None
+    return _role_label(value, '') or ABSENT if type(value) is str else ABSENT
+
+
+def _present(**fields):
+    """The fields without those of a wrong type: each is dropped alone, never its role or member."""
+    return {name: value for name, value in fields.items() if value is not ABSENT}
+
+
 def _role_holder(holder, role):
     _object(holder)
     member = _optional(holder.get('member'), _code)
@@ -395,7 +439,9 @@ def _role_member(member):
                 joinedAt=_timestamp(member.get('joinedAt')), leftAt=_optional(member.get('leftAt'), _timestamp),
                 chat=dict(harness=harness, label=_role_label(chat.get('label'), harness), mode=chat['mode']),
                 tag=_optional(member.get('tag'), _code), **{'continue': member.get('continue')},  # tag: 'pi' or None
-                **({'state': member['state']} if member.get('state') in CHAT_STATES else {}))  # T3; older data: none
+                **({'state': member['state']} if member.get('state') in CHAT_STATES else {}),  # T3; older data: none
+                **_present(chatName=_words(member.get('chatName', ABSENT)), ownJobs=_count(member.get('ownJobs')),
+                           standby=member['standby'] if type(member.get('standby')) is bool else ABSENT))
 
 
 def _role(row):
@@ -411,10 +457,14 @@ def _role(row):
         seen.add(token)
         members.append(_role_member(member))
     holder, reserved = row.get('holder'), row.get('reservedFor')
+    jobs, shared = row.get('openJobs', ABSENT), row.get('sharedWith')
+    is_list = type(shared) is list and len(shared) <= ROLES_MAX and all(_role_id(name) for name in shared)
     return dict(role=row['role'], revision=_number(row.get('revision'), 0),  # bad reservedFor id -> None alone (D2)
                 since=_optional(row.get('since'), _timestamp), reservedFor=reserved if _role_id(reserved) else None,
                 state=row['state'], holder=None if holder is None else _role_holder(holder, row['role']),
-                members=members, fenceOff=_flag(row, 'fenceOff'))  # j736: owner's fence-off switch; absent -> off
+                members=members, fenceOff=_flag(row, 'fenceOff'),  # the owner's fence-off switch; absent -> off
+                **_present(openJobs=None if jobs is None else _count(jobs), sharedWith=shared if is_list else ABSENT,
+                           shownAs=_words(row.get('shownAs', ABSENT))))
 
 
 def _roles(board):

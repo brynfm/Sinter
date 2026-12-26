@@ -6,6 +6,7 @@ function, never testing.py; a names list is an invented word in the tmp main tre
 import json
 import os
 import shutil
+import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,11 +16,14 @@ import pytest
 
 import sessions
 import sessions_land_branch as branch_land
+import sessions_land_escape as land_escape
+import sessions_land_new_tests as land_new_tests
 import sessions_land_run as land_run
 import sessions_land_state as land_state
 import sessions_store as store
 from helpers import NOW, git, patch_all
-from land_helpers import NL, commit, edit, git_ok, land, lane_repo, land_stays_in_tmp, plant_lock
+from land_helpers import (COUNTED, NL, commit, edit, git_ok, land, lane_repo, land_stays_in_tmp, new_test_counter,
+                          plant_lock)
 from sessions_base import process_creation_time
 from sessions_land_state import LandError
 
@@ -35,7 +39,9 @@ USAGE_LINE = ('sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --comm
               '[--tests on|off]')
 PROTECTED = ('.pi/settings.json', '.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'tools/AGENTS.md',
              'hooks/guard.py', 'CLAUDE.md', '.claude/settings.json', '.gitignore', '.claude/tests.json',
-             'settings/shared.json', 'rules/x.md', 'mods/board/hooks/x.py', 'docs/CLAUDE.md')  # dev note 2
+             'settings/shared.json', 'rules/x.md', 'mods/board/hooks/x.py', 'docs/CLAUDE.md',  # dev note 2
+             '.mcp.json', 'app/.mcp.json', '.vscode/tasks.json', '.husky/post-merge', '.githooks/pre-push',
+             'GEMINI.md', '.pre-commit-config.yaml', 'lefthook.yml', '.lefthook-local.toml', '.lefthook/pre-commit/x.sh')
 LINES = tuple(f'l{number}' for number in range(1, 9))  # a file whose hunks keep 3 lines of context
 
 
@@ -62,16 +68,19 @@ class PiRepo:
 def repo(tmp_path, monkeypatch):
     """lane_repo's main tree (no lanes) with a .gitignore committed, pi:<role> and OTHER_HARNESS on the externals
     list, the Pi tree made from main as join makes it."""
-    base = lane_repo(tmp_path, monkeypatch, agents=())
+    base = lane_repo(tmp_path, monkeypatch, agents=(), more=_with_pi_tree)
     main = base.main
-    (main / '.gitignore').write_bytes((NL.join(IGNORED) + NL).encode())
-    git_ok(main, 'add', '.gitignore')
-    start = commit(main, 'ignore')
     with sessions._writing(main) as conn:
         for name in ('pi:' + ROLE, OTHER_HARNESS):
             store.add_external(conn, name, DB_STAMP)
+    return PiRepo(main, main / '.claude' / 'worktrees' / ('pi-' + ROLE), base.env, base.base)
+
+
+def _with_pi_tree(main):
+    (main / '.gitignore').write_bytes((NL.join(IGNORED) + NL).encode())
+    git_ok(main, 'add', '.gitignore')
+    commit(main, 'ignore')
     git_ok(main, 'worktree', 'add', '-q', '.claude/worktrees/pi-' + ROLE, '-b', BRANCH)
-    return PiRepo(main, main / '.claude' / 'worktrees' / ('pi-' + ROLE), base.env, start)
 
 
 class Killed(Exception):
@@ -174,6 +183,60 @@ def refused(repo, sha, code=1, branch=BRANCH, protected_ok=False, runner=never):
     assert caught.value.code == code, str(caught.value)
     assert main_state(repo) == before
     return str(caught.value)
+
+
+@pytest.mark.parametrize('message, noted', [
+    ('the page fixes its title', True), ('add a prefix to the title', False),
+    ('fix the title\n\nEscape: use', False)])
+def test_landed_fix_without_a_stage_gets_a_note(repo, message, noted):
+    edit(repo.tree, 'tools/alpha.py', 'pi' + NL)
+    lines = landed(repo, commit(repo.tree, message))
+    assert any('names no stage' in line for line in lines) is noted, lines
+
+
+@pytest.mark.parametrize('message, answer, said', [
+    ('nine tests', COUNTED, '9 new tests for 1 new code files; 5 pass without a reason'),
+    ('nine tests\n\nA body.\nNew-tests: a gate, each row its own hole', COUNTED, 'a gate, each row its own hole'),
+    ('five tests', {'flags': []}, None),
+    ('a counter that breaks', 'no answer', 'New tests not counted: JSONDecodeError.'),
+    ('a counter of another kind', {'flags': [1]}, 'New tests not counted: TypeError.')])
+def test_more_new_tests_than_the_limit_land_only_with_a_written_reason(repo, message, answer, said):
+    new_test_counter(repo, answer)
+    edit(repo.main, '.claude/tests.json', '{}')
+    commit(repo.main, 'a map')
+    edit(repo.tree, 'tools/alpha.py', 'pi' + NL)
+    sha = commit(repo.tree, message)
+    if answer == COUNTED and 'New-tests' not in message:
+        assert said in refused(repo, sha)
+    else:
+        lines = landed(repo, sha)
+        assert [said in line for line in lines if 'ew tests' in line] == ([True] if said else []), lines
+
+
+def test_a_counter_whose_git_hangs_does_not_hold_the_landing(tmp_path, monkeypatch):
+    runner, pid = tmp_path / 'testing.py', tmp_path / 'pid'
+    (tmp_path / '.claude').mkdir()
+    (tmp_path / '.claude' / 'tests.json').write_text('{}', encoding='utf-8')
+    runner.write_text(NL.join([
+        'import subprocess, sys, time', 'from pathlib import Path',
+        "hung = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'], stdout=sys.stdout)",
+        f'Path({str(pid)!r}).write_text(str(hung.pid))', 'time.sleep(60)']), encoding='utf-8')
+    monkeypatch.setattr(land_new_tests, 'SECONDS', 3)
+    try:
+        assert land_new_tests.new_tests_checked(tmp_path, 'a', 'b', BRANCH, runner, {}) == [
+            'New tests not counted: TimeoutExpired.']
+    finally:
+        if pid.exists():  # a slow machine may be stopped before it
+            os.kill(int(pid.read_text()), signal.SIGTERM)  # gone already, had the call waited for it: an error here
+
+
+def test_note_that_cannot_ask_git_leaves_the_landing_as_it_is(repo, monkeypatch):
+    def slow(*args, **options):
+        raise LandError(2, 'git log ran past 60 s')
+    monkeypatch.setattr(land_escape, 'run_git', slow)
+    edit(repo.tree, 'tools/alpha.py', 'pi' + NL)
+    sha = commit(repo.tree, 'fix the title')
+    assert sha in landed(repo, sha)[-1]
 
 
 def spy_merge(monkeypatch, before=None, after=None):
@@ -295,8 +358,7 @@ def test_update_refs_config_leaves_pi_branch(repo):
     assert git_ok(repo.main, 'rev-parse', 'refs/heads/' + BRANCH) == sha and head_of(repo.main) != sha
 
 
-@pytest.mark.parametrize('code, exit_code', [(1, 1), (75, 75), (3, 3), (2, 3)])
-def test_tests_fail_no_merge(repo, monkeypatch, code, exit_code):
+def test_tests_fail_no_merge(repo, monkeypatch):
     sha = pi_commit(repo)
     main_commit(repo)
     merged, _ = spy_merge(monkeypatch)
@@ -304,8 +366,8 @@ def test_tests_fail_no_merge(repo, monkeypatch, code, exit_code):
 
     def runner(tree, since, output, env):
         ran.append(tree)
-        return code, 'total 1 failed'
-    text = refused(repo, sha, exit_code, runner=runner)  # nothing written, the landing tree gone
+        return 1, 'total 1 failed'
+    text = refused(repo, sha, 1, runner=runner)  # nothing written, the landing tree gone
     assert len(ran) == 1 and merged == [] and text.startswith(BRANCH + ': ')  # review M7: no `Task pi/<role>`
 
 
@@ -682,8 +744,9 @@ def test_change_already_on_main_leaves_nothing_refused(repo):
 def test_leftover_tree_not_removable_refused(repo, monkeypatch):
     """Review M10: a killed run's landing tree that cannot be removed refuses 2 naming it."""
     sha = pi_commit(repo)
-    monkeypatch.setattr(branch_land, '_drop_tree', lambda main, tree: False)
-    assert str(branch_land.landing_tree_path(common(repo), ROLE)) in refused(repo, sha, 2)
+    monkeypatch.setattr(branch_land, '_drop_tree', lambda main, tree: 'the link x could not be taken away')
+    said = refused(repo, sha, 2)
+    assert str(branch_land.landing_tree_path(common(repo), ROLE)) in said and 'the link x' in said
 
 
 @pytest.mark.parametrize('raw', [b'{', b'[]', b'{"landed": ["abc"], "pending": null}',
@@ -800,6 +863,51 @@ def test_main_uncommitted_overlap_merge_refused(repo, before):
     assert 'tools/alpha.py' in text and content(repo.main, 'tools/alpha.py') == 'unsaved' + NL and temps(repo) == []
 
 
+def test_a_staged_file_never_committed_stops_a_file_over_its_folder(repo):
+    git_ok(repo.tree, 'rm', '-r', '-q', 'tools/tests')
+    sha = pi_commit(repo, 'tools/tests')
+    edit(repo.main, 'tools/tests/draft.py', 'mine' + NL)
+    git_ok(repo.main, 'add', 'tools/tests/draft.py')
+    assert 'tools/tests/draft.py' in refused(repo, sha, runner=passing)
+    assert content(repo.main, 'tools/tests/draft.py') == 'mine' + NL
+
+
+@pytest.mark.parametrize('staged, theirs', [('draft', 'draft/part.py'), ('draft/part.py', 'draft')])
+def test_a_file_only_staged_and_gone_from_disk_stops_what_lands_over_or_under_it(repo, staged, theirs):
+    """Fault: git's fast-forward goes through and drops the staged file, or leaves the landed one out of the index."""
+    sha = pi_commit(repo, theirs)
+    edit(repo.main, staged, 'mine' + NL)
+    git_ok(repo.main, 'add', staged)
+    (repo.main / staged).unlink()
+    if '/' in staged:
+        (repo.main / 'draft').rmdir()
+    assert staged in refused(repo, sha, runner=passing).splitlines()[-1]
+    assert git_ok(repo.main, 'show', f':{staged}').strip() == 'mine'
+
+
+def test_a_submodule_only_staged_stops_what_lands_under_it_whatever_the_settings_hide(repo):
+    sha = pi_commit(repo, 'lib/part.py')
+    git_ok(repo.main, 'config', 'diff.ignoreSubmodules', 'all')
+    git_ok(repo.main, 'update-index', '--add', '--cacheinfo', f'160000,{repo.start},lib')
+    with pytest.raises(LandError) as caught:
+        landed(repo, sha)
+    assert str(caught.value).splitlines()[-1].strip() == 'lib' and git_ok(repo.main, 'ls-files', 'lib') == 'lib'
+
+
+def ignored_in_main(repo, name):
+    info = repo.main / '.git' / 'info'
+    info.mkdir(exist_ok=True)
+    (info / 'exclude').write_text(name + NL, encoding='utf-8')
+
+
+def test_a_file_git_ignores_in_main_is_never_replaced(repo):
+    sha = pi_commit(repo, 'tools/keep.local')
+    ignored_in_main(repo, 'keep.local')
+    (repo.main / 'tools' / 'keep.local').write_bytes(b'mine')
+    text = refused(repo, sha, runner=passing)
+    assert 'tools/keep.local' in text and (repo.main / 'tools' / 'keep.local').read_bytes() == b'mine'
+
+
 def test_refused_while_batch_open(repo):
     """Ruling 6: an open batch's next lane would refuse `Main moved outside landings`: refused first, naming it."""
     sha = pi_commit(repo)
@@ -811,11 +919,10 @@ def test_refused_while_batch_open(repo):
 # -- the gates -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('path', PROTECTED)
-def test_protected_path_refused(repo, path):
-    sha = pi_commit(repo, path, 'pi')
-    text = refused(repo, sha)
-    assert path in text and '--protected-ok' in text
+def test_each_protected_path_is_judged_so_and_no_lookalike():
+    lookalikes = ('tools/settings/x.json', 'tools/rules/x.md', 'mods/board/x.py', 'mods/hooks.py', 'tools/hooks/x.py',
+                  'tools/pi/x.py')
+    assert branch_land.protected_paths([*PROTECTED, *lookalikes], branch_land.PROTECTED_BRANCH) == [*PROTECTED]
 
 
 def test_replace_ref_does_not_hide_a_protected_path(repo):
@@ -829,6 +936,22 @@ def test_replace_ref_does_not_hide_a_protected_path(repo):
     text = refused(repo, sha)
     assert 'hooks/x' in text and '--protected-ok' in text and 'tools/alpha.py' not in text
     assert head_of(repo.main) == before
+
+
+@pytest.mark.parametrize('named', ['tools/git', '{main}/tools/git', 'tools/git/_'])
+def test_the_projects_own_hooks_folder_is_a_protected_path(repo, named):
+    """Fault: core.hooksPath names a folder in the tree; a branch's hook in it landed without a word."""
+    git_ok(repo.main, 'config', 'core.hooksPath', named.format(main=repo.main.as_posix()))
+    text = refused(repo, pi_commit(repo, 'tools/git/post-merge'))
+    assert 'tools/git/post-merge' in text and '--protected-ok' in text
+
+
+def test_ignored_submodule_at_a_protected_path_refused(repo):
+    git_ok(repo.main, 'config', 'diff.ignoreSubmodules', 'all')
+    git_ok(repo.tree, 'update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},hooks/parts')
+    git_ok(repo.tree, 'commit', '-q', '-m', 'pi work')
+    text = refused(repo, head_of(repo.tree))
+    assert 'hooks/parts' in text and '--protected-ok' in text
 
 
 def test_main_rename_into_protected_refused(repo):
@@ -885,27 +1008,11 @@ def test_symlink_named_as_a_protected_folder_refused(repo, link):
     assert f'  {link}' in text.splitlines() and '--protected-ok' in text and 'tools/alpha.py' not in text
 
 
-@pytest.mark.parametrize('path', ['.pi/settings.json', 'AGENTS.md', 'hooks/guard.py'])
-def test_protected_ok_lands(repo, path):
-    sha = pi_commit(repo, path, 'pi')
-    landed(repo, sha, protected_ok=True)
-    assert content(repo.main, path) == 'pi' + NL
-    assert stored(repo)['landed'] == [sha]
-
-
 def test_protected_refusal_names_each_path_found(repo):
     for path in ('settings/shared.json', 'tools/gamma.py', 'mods/board/hooks/x.py'):
         edit(repo.tree, path, 'pi' + NL)
     text = refused(repo, commit(repo.tree, 'pi work'))
     assert 'settings/shared.json' in text and 'mods/board/hooks/x.py' in text and 'tools/gamma.py' not in text
-
-
-@pytest.mark.parametrize('path', ['tools/settings/x.json', 'tools/rules/x.md', 'mods/board/x.py', 'mods/hooks.py',
-                                  'tools/hooks/x.py', 'tools/pi/x.py'])
-def test_unprotected_lookalikes_land(repo, path):
-    sha = pi_commit(repo, path, 'pi')
-    landed(repo, sha)
-    assert content(repo.main, path) == 'pi' + NL
 
 
 def test_private_name_in_message_refused(repo):

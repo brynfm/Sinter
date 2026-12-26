@@ -122,13 +122,15 @@ def test_no_live_list_opens_nothing(here, capsys):
     assert calls.seen == []
 
 
-def test_an_unreadable_live_list_opens_nothing(here, capsys):
+@pytest.mark.parametrize('content', [b'{not json', b'\0' * 64, b'{}', b''])
+def test_a_damaged_live_list_is_never_told_as_none(here, capsys, content):
     root, folder = here
     put_list(folder)
-    (folder / '.claude' / 'session-roles' / 'live.json').write_text('{not json', encoding='utf-8')
+    (folder / '.claude' / 'session-roles' / 'live.json').write_bytes(content)
     calls = Calls()
-    assert restore(root, calls) == 0
-    assert 'restore: no live list' in capsys.readouterr().out
+    assert restore(root, calls) == 1
+    out = capsys.readouterr().out
+    assert 'cannot be read' in out and 'chats yourself' in out and 'no live list' not in out
     assert calls.seen == []
 
 
@@ -388,7 +390,7 @@ def test_an_opener_timeout_is_a_failure_and_the_rest_open(here, capsys, monkeypa
             raise subprocess.TimeoutExpired(command, timeout)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
+    monkeypatch.setattr(sessions_restore, 'find_program', lambda name: 'C:\\VS\\code.cmd')
     monkeypatch.setattr(sessions_restore.subprocess, 'run', blocking)
     assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
                                 state_of=alive, routes_of=routes_check()) == 1
@@ -498,7 +500,7 @@ def test_the_logon_window_waits_120_s_and_each_session_30(here, capsys, monkeypa
         timeouts.append(timeout)
         raise subprocess.TimeoutExpired(command, timeout)
 
-    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: 'C:\\VS\\code.cmd')
+    monkeypatch.setattr(sessions_restore, 'find_program', lambda name: 'C:\\VS\\code.cmd')
     monkeypatch.setattr(sessions_restore.subprocess, 'run', slow)
     assert sessions.run_restore(root, terminal(root), NOW, False, None, sleeper=lambda seconds: None,
                                 state_of=alive, at_logon=True, routes_of=routes_check()) == 1
@@ -668,13 +670,13 @@ def test_the_console_opener_starts_claude_in_a_new_console_and_waits_for_nothing
         def __init__(self, command, cwd, creationflags):
             started.append((command, cwd, creationflags))
 
-    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: f'C:/bin/{name}.exe')
+    monkeypatch.setattr(sessions_restore, 'find_program', lambda name: f'C:/bin/{name}.exe')
     monkeypatch.setattr(sessions_restore.subprocess, 'Popen', Started)
     assert sessions_restore._resume_in_console(['claude', '--resume', SID_A], tmp_path) == 0
     assert started == [(['C:/bin/claude.exe', '--resume', SID_A], tmp_path, 0x00000010)]
 
 
 def test_the_console_opener_with_no_claude_on_path_is_an_os_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(sessions_restore.shutil, 'which', lambda name: None)
+    monkeypatch.setattr(sessions_restore, 'find_program', lambda name: None)
     with pytest.raises(OSError, match='claude is not on PATH'):
         sessions_restore._resume_in_console(['claude', '--resume', SID_A], tmp_path)

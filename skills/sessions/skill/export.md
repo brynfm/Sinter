@@ -303,7 +303,9 @@ A reader with no Sinter installed reads the export from a file: `sinter-export.j
 - Where: `<project>/.claude/session-roles/export/sinter-export.json` by default (local, never tracked).
   `sessions.py snapshot --where` prints the path in use and writes nothing.
 - `sessions.py snapshot --folder PATH` moves it: an existing folder, absolute or relative to the project root, kept
-  for later runs; it writes a snapshot there at once. `--folder none` returns to the default.
+  for later runs; it writes a snapshot there at once. `--folder none` returns to the default. A folder outside the
+  project is also kept in this machine's own list; without it there (a copied project) a snapshot asks for `--folder`
+  once more.
 - When: once a day by the coordinator mod (after the daily backup), and on demand: `sessions.py snapshot`, from a
   session or a plain terminal. Without the mod, that one command is the whole routine.
 - Fresh: `as_of` says when it was taken. The file holds only the latest; history lives inside it.

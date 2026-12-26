@@ -76,7 +76,10 @@ def _block(row: sqlite3.Row, whole: bool = False) -> list[str]:
     """One note: its head line, its text (the first NOTE_PREVIEW characters unless `whole`), the relabel command."""
     text = row['text'] if whole or len(row['text']) <= NOTE_PREVIEW else row['text'][:NOTE_PREVIEW] + '…'
     read = f" (read {row['read_at'][:10]})" if row['read_at'] is not None and not whole else ''
-    return [_head(row) + read, *([_text(text)] if text.strip() else []), _relabel(row)]
+    from sessions_seat import PACES_ONLY  # call time: it sits above this part
+    by = store.queued_by(row['origin_name']) if row['origin'] == 'queued' and row['origin_from'] is None else None
+    worth = [_text(PACES_ONLY.format(name=by))] if by is not None else []
+    return [_head(row) + read, *worth, *([_text(text)] if text.strip() else []), _relabel(row)]
 
 
 def run_notes(root: Path, env: Mapping[str, str], now: datetime, all_: bool, for_session: str | None,

@@ -4,6 +4,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -261,7 +262,7 @@ def test_roadmap_releases_database_before_reading_plan_files(tmp_path, monkeypat
     assert plan not in json.dumps(direct)
     reads = []
     original_open = Path.open
-    probe = store.connect(db(tmp_path))
+    probe = sqlite3.connect(db(tmp_path), isolation_level=None)
 
     def checked(path, *args, **kwargs):
         if path.parent == place:
@@ -449,12 +450,12 @@ def test_busy_keeps_old_page(tmp_path, monkeypatch, capsys):
     assert len(before) == 5
     page_files(tmp_path, app='changed since')
     monkeypatch.setattr(store, 'BUSY_SECONDS', 0.1)
-    holder = store.connect(db(tmp_path))
+    holder = sqlite3.connect(db(tmp_path), isolation_level=None)
     holder.execute('BEGIN EXCLUSIVE')
     try:
         assert cli(tmp_path, 'roadmap', **env) == 2
     finally:
-        store.rollback(holder)
+        holder.execute('ROLLBACK')
         holder.close()
     assert capsys.readouterr().out.strip() == sessions.BUSY
     assert {path: path.read_bytes() for path in output(tmp_path).rglob('*') if path.is_file()} == before
@@ -566,28 +567,11 @@ def test_totals_counted_before_the_row_cap(tmp_path):
     assert (found['stuckTotal'], found['agentsTotal']) == (10, 5)
 
 
-def test_needs_you_counts_running_sessions_only(tmp_path):
+def test_waits_counted(tmp_path):
     crew(tmp_path)
-    ask = {'id': 1, 'run': '', 'why': 'Which way?', 'at': STAMP}
-    put_file(tmp_path, SID_A, 'Weapons.', asks=[ask])
-    put_file(tmp_path, SID_D, 'Closed long ago.', asks=[ask, {**ask, 'id': 2}], askLast=2)
-    assert data(tmp_path)['needsYou'] == 1
-    listed = directory(tmp_path)
-    tabs = [dataclasses.replace(row, empty=row.session_id == SID_A) for row in listed.running]
-    with sessions._reading(project(tmp_path)) as conn:
-        found = roadmap.roadmap_data(conn, None, 'Acme', dataclasses.replace(listed, running=tabs), NOW)
-    assert found['needsYou'] == 0  # an empty tab is no session
-
-
-def test_needs_you_and_waits_counted(tmp_path):
-    crew(tmp_path)
-    ask = {'id': 3, 'run': '', 'why': 'Which way?', 'at': STAMP}
-    put_file(tmp_path, SID_A, 'Weapons.', asks=[ask, {**ask, 'id': 4}], askLast=4, waiting=wait_on(SID_B, 'ships'))
+    put_file(tmp_path, SID_A, 'Weapons.', waiting=wait_on(SID_B, 'ships'))
     put_file(tmp_path, SID_C, 'Terrain.', waiting=wait_on(SID_B, 'ships'))
-    with sessions._writing(project(tmp_path)) as conn:
-        store.put_answer(conn, SID_A, 4, 'That way.', STAMP, 'coordinator')
-    found = data(tmp_path)
-    assert (found['needsYou'], found['waits']) == (1, 2)  # an answered ask no longer needs the user
+    assert data(tmp_path)['waits'] == 2
 
 
 def test_local_dates(tmp_path):

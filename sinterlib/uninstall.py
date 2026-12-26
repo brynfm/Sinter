@@ -6,7 +6,7 @@ import types
 from dataclasses import dataclass
 from pathlib import Path
 
-from sinterlib import account_window
+from sinterlib import account_window, cache_place
 from sinterlib import apply as applying
 from sinterlib import plan as planning
 from sinterlib import settings as owned_settings
@@ -202,9 +202,10 @@ def check(data: Path, record) -> None:
 
 def main(claude: Path, data: Path, record, apply: bool, now) -> list:
     check(data, record)
+    stays = [line] if (line := cache_place.stays_line(record)) else []
     if not apply:
         found, _, note = steps(claude, data, record)
-        return format_plan(claude, data, record, found, note) + [
+        return format_plan(claude, data, record, found, note) + stays + [
             f'Remove it: sinter.py uninstall --apply (a backup of everything removed or restored goes to '
             f'{posix(data)}/sinter/backup/ first).']
-    return run(claude, data, record, now)
+    return run(claude, data, record, now) + stays

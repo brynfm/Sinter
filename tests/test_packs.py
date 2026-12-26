@@ -236,6 +236,20 @@ def test_a_plugin_pack_whose_text_differs_from_the_installed_plugin_is_behind(tm
                                 'python sinter.py copy-plugins.']
 
 
+def test_where_the_sources_are_listed_no_line_and_no_command_brings_in_a_version_nobody_read(tmp_path):
+    world, repo = World(tmp_path), upstream(tmp_path)
+    world.sinter_file('docs/third-party/sources.json', '{}')
+    plugin(world, 'New text.\n', version='7.0.1')
+    plugin_pack(world, 'Old text.\n')
+    git_pack(world, repo, git(repo, 'rev-parse', 'HEAD'))
+    commit(repo, {'skills/eng/x/SKILL.md': 'x v2\n'})
+    lines, ok = check(world)
+    assert not ok and all('BEHIND' in line and line.endswith('A new version comes with routine package-batch only.') for line in lines)
+    code, out = world.run('copy-plugins', now=NOW)
+    assert code == 1 and 'takes --from only' in out
+    assert (world.sinter / 'third-party/superpowers/brainstorming/SKILL.md').read_text(encoding='utf-8') == 'Old text.\n'
+
+
 def test_a_plugin_not_installed_here_is_said_and_not_counted_as_behind(tmp_path):
     world = World(tmp_path)
     plugin_pack(world, 'Text.\n')
@@ -263,6 +277,15 @@ def test_an_installed_plugin_older_than_the_copy_says_update_the_plugin_not_copy
     assert not ok and lines == ['superpowers: the installed plugin superpowers@claude-plugins-official 6.4.1 is older '
                                 'than the copy (7.0.0): claude plugin update superpowers@claude-plugins-official, '
                                 'then check again.']
+
+
+def test_where_the_batch_moves_the_copy_an_older_installed_plugin_is_no_fault(tmp_path):
+    world = World(tmp_path)
+    world.sinter_file('docs/third-party/sources.json', '{}')
+    plugin(world, 'Old text.\n', version='7.0.2')
+    plugin_pack(world, 'New text.\n', version='7.0.10')
+    lines, ok = check(world)
+    assert ok and 'claude plugin update' not in lines[0] and '7.0.10, newer than' in lines[0] and 'not compared' in lines[0]
 
 
 # -- odd inputs: a file as an upstream path, an unreadable listing, a note in another encoding, no login prompts

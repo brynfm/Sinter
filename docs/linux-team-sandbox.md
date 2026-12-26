@@ -34,6 +34,24 @@ A sandboxed command sees `SANDBOX_RUNTIME=1`, plus `CLAUDE_CODE_HOST_HTTP_PROXY_
   scratch folder in your local list's `settings.permissions.additionalDirectories` (`<sinter>/machine.local.json`
   over `machines/linux-sandbox.json`, INSTALL.md; CIDE #15).
 
+## Tool caches
+
+The home folder is locked or hidden for sandboxed commands, so a tool that keeps its cache in `~/.cache` fails or
+prompts. The install points `XDG_CACHE_HOME` (uv, pip, pre-commit, Hugging Face, Playwright) and `npm_config_cache` at one
+folder beside your projects: `cache` in INSTALL.md. These go into your user settings, since Claude Code ignores such
+variables in a project's.
+
+On a machine already set up: run the install in your own terminal, restart Claude, then have it run `sessions.py check`,
+which tries the folder from inside the sandbox. Each tool starts with an empty cache there, so its first run downloads
+again. The old caches in `~/.cache` stay until you delete them. Hugging Face's library keeps its login token under the
+cache folder by default; the install leaves the token where it was (`HF_TOKEN_PATH`), so commands in the sandbox cannot
+read it. If your shell sets `HF_HOME`, put `HF_TOKEN_PATH` with your token's place in your user settings before the install,
+which then keeps yours.
+
+The folder is shared by all projects. A command in one project can leave a file there that a command in another, or a
+hook or MCP server outside the sandbox, later runs. Your own terminal is not affected: it keeps `~/.cache`. To keep a
+project's cache apart, set uv's `cache-dir` in its `pyproject.toml`; to turn the shared folder off, `"cache": false`.
+
 ## Processes
 
 - Each command gets its own PID namespace and procfs: the session's own process (`$CLAUDE_PID`) is invisible.

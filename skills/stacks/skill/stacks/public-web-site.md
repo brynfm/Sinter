@@ -52,6 +52,7 @@ Skills, plugins and mods that suit this kind of app; status as entries, `decline
 - humanizer skill (suggested): page copy, after the website skill's copy limits.
 - Playwright CLI, toolbox (suggested): the session works the page itself (click, screenshot, console, network).
 - Hallmark, toolbox (suggested): the same job where Node is installed: design skill + its own checker, more polish, more tokens a page (toolbox entry: Cost and trust). Free; its image generation is paid: left off. Compare with the website skill on the first site.
+- website-pack, toolbox (suggested): once a page is live or runs: access (WCAG), speed, lost search traffic, AI answers, conversion; the website skill's checker goes first. Free; the paid tools it names are left off.
 - claude-seo (declined, 2026-11): 26 skills, 19 agents and an edit hook for one audit; the website skill's SEO check covers the free checks.
 - MotionSites (declined, 2026-11): sells a paid catalogue in every reply; pages play videos from its servers; 40-60k tokens a use.
 

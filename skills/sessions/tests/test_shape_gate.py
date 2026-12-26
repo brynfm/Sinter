@@ -93,7 +93,8 @@ def test_done_refused_while_shape_fails_and_nothing_closes(tmp_path, capsys, ver
     ({'exit_code': 0, 'out': 'not measured: no commit names the job here'}, 'not measured: no commit names the job here'),
 ])
 def test_done_closes_when_checker_missing_or_errors(tmp_path, capsys, monkeypatch, setup, said):
-    monkeypatch.setattr(sessions_shape_gate, 'SHAPE_TIMEOUT_SECONDS', 0.5)
+    if 'sleep' in setup:  # the others wait for a real Python to start, slow on a busy machine
+        monkeypatch.setattr(sessions_shape_gate, 'SHAPE_TIMEOUT_SECONDS', 0.5)
     crew(tmp_path)
     cli(tmp_path, 'job', 'new', 'Work', **ME)
     checker(tmp_path, **setup)

@@ -21,29 +21,37 @@ import sessions_notes_store as notes_store  # beside this script: possible-repea
 import sessions_owner  # beside this script: a retitle keeps the old title in history (j478 F3)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_relabel  # beside this script: a reopen undoing a relabel marks its note read (j478)
+import sessions_role_reopen as role_reopen  # beside this script: a job a Codex chat closed for its role
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_repeat  # beside this script: possible repeats, flagged and cleared (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_triage  # beside this script: each session triages its own list (j478 T)
 from sessions_base import (
-    _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
+    _age, _clock, EVENTS_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
     CUT_REST, _cut_text, _one_line,
-    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, RecordsUnavailable, Refusal, ROLE_UNREADABLE, _stamp,
-    State, TEMP_MAX_AGE, _trim_job)
+    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, RecordsUnavailable, Refusal, ROLE_UNREADABLE,
+    SHELF_PREFIX, _stamp, State, TEMP_MAX_AGE, _trim_job)
+from sessions_coordinator_gate import CoordinatorCaller, outside_caller
+from sessions_coordinator_out import DONE, others_words, outcome
 from sessions_files import (
-    once_saved, _input_text, last_job_id, load_session_files, _own_key, _reading, SessionFile, _unlink_once_saved,
+    once_saved, _input_text, last_job_id, load_session_files, _own_key, project_root, _reading, SessionFile, _unlink_once_saved,
     _unlink_text_file_once_saved, _writing)
 from sessions_ask_items import asks_on_user, stuck_on_user
 from sessions_coordination import (
-    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator,
-    _queue_data, queued_for, _save_coordinator, say_unavailable)
+    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, _queue_data, queued_for,
+    _save_coordinator, say_unavailable)
+from sessions_seat import project_seat, ROLE_ADDRESS, seat_name, Seated
 from sessions_directory import (build_directory, Caller, Directory, find_caller, _holder_name, _mine, _owner_name,
                                 _session_caller)
 from sessions_harness import session_word
-from sessions_resolve import resolve_session
+from sessions_links import linked_folder
+from sessions_own_folder import own_folder, STAMPED_NAME
+from sessions_role_shelf import named_chat, NEXT_CLAIM
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _project_named)
 from sessions_external import _one_line as external_one_line, frame_external, title_of
 from sessions_handed import FLAG_WITH_DONE, BUILD_SAID, check_handed_to, close_done
+from sessions_here_line import _job_progress
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
 from sessions_sender_verbs import sender_line  # j325 Q1: a sender title hides its body
@@ -53,6 +61,9 @@ from sessions_workload import session_work
 # spec D3: a peer's filing proves its sender by process and conversation; outside agents send instead
 PEER_UNPROVEN = ('queue files work as a running session of this project: run it from that session (outside agents: '
                  'sessions.py send --external).')
+
+
+NO_FOLD_HERE = '--replaces is for a Claude chat: a fold is kept under its row. File the work without it.'
 
 
 def _proven_id(root: Path, env: Mapping[str, str]) -> str | None:
@@ -89,28 +100,64 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if replaces is not None and (job is None or drop is not None):
         raise Refusal('--replaces goes with --job: the new work the old jobs fold under.')
     _link_words(project, phase)
+    writes = job is not None or drop is not None
+    outside = outside_caller(root, env, 'queue', writes=writes, power='queue')
+    if outside is not None:
+        if replaces is not None:
+            raise Refusal(NO_FOLD_HERE)
+        return _queue_as_coordinator(root, env, now, outside, outside.chat or '', session, job, text_file, drop, project,
+                                     phase, text, labels, None)
     as_coordinator = job is None or _proven_id(root, env) == ''  # None: records unreadable, refused below
     import sessions_role
     if as_coordinator:  # j508 D7: listing, --drop, a filing from no session: role check before the write scope
         sessions_role.fence(root, 'queue', env)
-    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=job is not None or drop is not None)
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
+    caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=writes)
+    seated = project_seat(caller.root)
+    if seated is None:
         raise Refusal("This project has no coordinator: queue records work in a project that has one (/sessions, §8).")
+    coordinator = seated.record
+    if not isinstance(coordinator, Coordinator):  # held outside Claude: every session here files as a peer
+        return _queue_for_peer(root, env, now, caller, seated, None, session, job, text_file, drop, state_of, project,
+                               phase, text, labels, replaces)
     holder = holder_record(coordinator, caller.records, state_of)
     proven = coordinator_process(caller, coordinator, state_of)  # spec D1: a forged CLAUDE_PID takes no branch here
     if proven is None:
         say_unavailable()  # D1a: chain unreadable -> env identity, as before (filing passes)
     if proven is False or holder is None:
-        return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
+        return _queue_for_peer(root, env, now, caller, seated, holder, session, job, text_file, drop, state_of,
                                project, phase, text, labels, replaces)
     if not as_coordinator:  # j508 D7: a session's filing as holder; the fence reuses the scope's connection
         sessions_role.fence(root, 'queue', env)
+    return _queue_as_coordinator(root, env, now, CoordinatorCaller(caller, coordinator, state_of), holder.session_id,
+                                 session, job, text_file, drop, project, phase, text, labels, replaces)
+
+
+def _outside_text(caller: Caller, env: Mapping[str, str], text_file: str) -> str:
+    from sessions_msg_send import text_from_file  # call time: it sits above this part
+    return text_from_file(project_root(Path.cwd()), caller.root, env, text_file, 'text')
+
+
+def _queue_as_coordinator(root: Path, env: Mapping[str, str], now: datetime, pacer: CoordinatorCaller, own_id: str,
+                          session: str | None, job: str | None, text_file: str | None, drop: str | None,
+                          project: str | None, phase: str | None, text: str | None, labels: Mapping,
+                          replaces: Sequence[int] | None) -> int:
+    """`queue` by the coordinator, proven: `own_id` is its conversation, or its chat outside Claude. That chat has no
+    sessions row: its id is kept as who queued the item (Queued.by), and its text file stays where it is."""
+    caller, coordinator, state_of, chat = pacer.caller, pacer.record, pacer.state_of, pacer.chat
+
+    def own_row(conn: store.Connection) -> int | None:
+        return _own_key(conn, caller, None) if chat is None else None
+
+    def consumed() -> None:
+        if text_file is not None and chat is None:
+            _unlink_text_file_once_saved(Path(text_file))
+    if (session or '').strip() == chat:
+        raise Refusal('The coordinator does no project work: queue it for the session that will do it.')
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
-    who = resolve_session(directory, session or '', files=files, antigravity=True,
-                          follow_merged=True)  # spec D4: an outside row's backlog (AG, Pi)
-    if who.session_id == holder.session_id:
+    who = named_chat(directory, session or '', shelf=True, files=files, antigravity=True,
+                     follow_merged=True)  # spec D4: an outside row's backlog (AG, Pi)
+    if who.session_id == own_id:
         raise Refusal('The coordinator does no project work: queue it for the session that will do it.')
     ids, done = _ids_of(who.session_id, directory, files)
     items = queued_for(coordinator, ids, done)
@@ -119,54 +166,63 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         number = _queued_handle(drop)
         target = next((item for item in items if item.id == number), None)
         if target is None:
-            raise Refusal(f'{who.name} has no queued j{number}. What it has:\n'  # spec G4: name prose, command apart
+            raise Refusal(f'{who.shown} has no queued j{number}. What it has:\n'  # spec G4: name prose, command apart
                           f'  sessions.py queue {session_word(who.name, who.session_id, directory, files)}')
         if target.external is not None:  # j58 R28: one drop path for outside work
             raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not
             store.close_job(conn, number, 'dropped', _stamp(now), 'command', 'dropped from the queue')
             unfolded = sessions_fold.unfold_said(conn, number, 'queue --drop', _stamp(now),
-                                                 _own_key(conn, caller, None))
+                                                 own_row(conn))
         kept = {key: (name, [item for item in held if item.id != number]) for key, (name, held) in current.items()}
         _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(kept)}, f'drop j{number}', now)
-        print('\n'.join([f'Dropped j{number} for {who.name}: {target.job}.', *unfolded]))
+        outcome(DONE, f'j{number}')
+        print('\n'.join([f'Dropped j{number} for {who.shown}: {others_words(target.job)}.', *unfolded]))
         return 0
     if job is None:
-        print(f'{who.name}: nothing queued.' if not items else '\n'.join(
-            [f'{who.name}:'] + [f'  {item.handle}  {item.job}  (queued {_clock(item.queued)}'
-                                + (f' by {item.sender.name}' if item.sender is not None else '') + ')'
+        print(f'{who.shown}: nothing queued.' if not items else others_words('\n'.join(
+            [f'{who.shown}:'] + [f'  {item.handle}  {item.job}  (queued {_clock(item.queued)}'
+                                + (f' by {item.sender.name}' if item.sender is not None else
+                                   f' by {_by_coordinator(item.by)}' if item.by is not None else '') + ')'
                                 if item.external is None else
                                 f'  {item.handle}  {item.job}  (from outside {item.external}, unverified)'
-                                for item in items]))
+                                for item in items])))
         return 0
-    text = _input_text(text_file, 'text') if text_file is not None else text or ''
+    if chat is not None:
+        text = _outside_text(caller, env, text_file) if text_file is not None else store.sanitize(text or '')
+        job = store.sanitize(job)
+    else:
+        text = _input_text(text_file, 'text') if text_file is not None else text or ''
     joins = _project_named(caller, project)
     key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # review F1
     filing = sessions_labels.label_message(
-        caller.root, lambda conn: (store.party(conn, key, who.name), _own_key(conn, caller, None)),
-        target_id=who.session_id, target_name=who.name, sender_name=directory.display.get(caller.session_id) or
-        caller.session_id[:8], origin='queued', title=job, text=text, labels=labels, stamp=_stamp(now),
+        caller.root, lambda conn: (store.party(conn, key, who.name), own_row(conn)),
+        target_id=who.session_id, target_name=who.shown, sender_name=chat or
+        directory.display.get(caller.session_id) or caller.session_id[:8], origin='queued', title=job, text=text, labels=labels, stamp=_stamp(now),
         waiting=sessions_labels.waits_on(directory.waits, directory.aliases, caller.session_id, who.session_id),
         linked=joins is not None, replaces=replaces or (), coordinator=True,
+        guard=lambda conn, label: standby.refuse_filing(conn, key, who.name, label),
         name_of=lambda conversation: _owner_name(root, directory, conversation))
     if filing.labelled.note is not None:
+        outcome(DONE, f'n{filing.labelled.note}')
         sessions_labels.note_filed(caller.root, filing)
-        if text_file is not None:
-            _unlink_text_file_once_saved(Path(text_file))
+        consumed()
         return 0
     line, text = _trim_job(filing.label.title, text)
     text = _cut_text(text, 'ask the coordinator for the rest')
     number = _next_queue_id(coordinator.data, files, last_job_id(caller.root))
     _, held = current.get(key, (who.name, []))
-    current[key] = (who.name, held + [Queued(id=number, job=line, text=text, queued=_stamp(now))])
+    current[key] = (who.name, held + [Queued(id=number, job=line, text=text, queued=_stamp(now), by=chat)])
     _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(current), 'queueLast': number},
                       f'queue the work for {who.name}', now, added=[number])
     if joins is not None:  # C1: after the save, on the same transaction; the queue's own rows never carry it
         with _writing(caller.root) as conn:
             store.link_job(conn, number, joins['id'], None if phase in (None, 'none') else phase)
-    if text_file is not None:
-        _unlink_text_file_once_saved(Path(text_file))
-    print(f'Queued for {who.name} as j{number}: {line}. It sees it in its backlog; grant it when its turn comes.')
+    outcome(DONE, f'j{number}')
+    consumed()
+    print(f'Queued for {who.shown} as j{number}: {others_words(line)}. ' + (
+        NEXT_CLAIM if who.session_id.startswith(SHELF_PREFIX) else
+        'It sees it in its backlog; grant it when its turn comes.'))
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
     sessions_labels.warn(caller.root, filing, f'j{number}')
@@ -174,7 +230,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     return 0
 
 
-def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
+def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, seated: Seated,
                     holder: Record | None, session: str | None, job: str | None, text_file: str | None,
                     drop: str | None, state_of: Callable[[int, int | None], State], project: str | None,
                     phase: str | None, text: str | None = None, labels: Mapping | None = None,
@@ -186,9 +242,12 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     caller. Listing a queue and --drop stay the coordinator's. The sender is proven first (spec D3): the process
     CLAUDE_PID names runs this command, and holds this conversation or held it before a /clear."""
     if job is None or drop is not None:
-        raise Refusal(f"Listing a queue and --drop are the coordinator's, and "
-                      f'{_holder_name(root, coordinator, caller.records)} is the coordinator, not this session. '
-                      f'{BY_PROCESS} To file work for another session: queue SESSION --job "<one line>" '
+        closed = (f"Listing a queue and --drop are the coordinator's, and "
+                  f'{_holder_name(root, seated.record, caller.records)} is the coordinator, not this session. '
+                  f'{BY_PROCESS}' if isinstance(seated.record, Coordinator) else
+                  f"Listing a queue and --drop are the coordinator's: {seat_name(caller.root, seated.seat)}. Write to "
+                  f'it: {ROLE_ADDRESS}.')
+        raise Refusal(f'{closed} To file work for another session: queue SESSION --job "<one line>" '
                       '(--text-file for the rest).')
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
@@ -199,9 +258,9 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     if unavailable:
         say_unavailable()  # D1a: chain unreadable -> env identity, the conversation match still applied
     directory = build_directory(root, env, now, state_of, caller=caller)
-    who = resolve_session(directory, session or '', files=files, antigravity=True,
-                          follow_merged=True)  # spec D4: an outside row's backlog (AG, Pi)
-    if holder is not None and who.session_id == holder.session_id:
+    who = named_chat(directory, session or '', shelf=True, files=files, antigravity=True,
+                     follow_merged=True)  # spec D4: an outside row's backlog (AG, Pi)
+    if (holder is not None and who.session_id == holder.session_id) or who.session_id == seated.seat.chat:
         raise Refusal('The coordinator does no project work: send it a message instead.')
     if directory.aliases.get(who.session_id, who.session_id) == directory.aliases.get(caller.session_id,
                                                                                      caller.session_id):
@@ -213,8 +272,9 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
         caller.session_id[:8]
     filing = sessions_labels.label_message(
         caller.root, lambda conn: (store.party(conn, key, who.name), _own_key(conn, caller, mine)),
-        target_id=who.session_id, target_name=who.name, sender_name=sender_name, origin='queued', title=job,
+        target_id=who.session_id, target_name=who.shown, sender_name=sender_name, origin='queued', title=job,
         text=text, labels=labels or {}, stamp=_stamp(now), linked=joins is not None, replaces=replaces or (),
+        guard=lambda conn, label: standby.refuse_filing(conn, key, who.name, label),
         name_of=lambda conversation: _owner_name(root, directory, conversation),
         waiting=sessions_labels.waits_on(directory.waits, directory.aliases, caller.session_id, who.session_id))
     if filing.labelled.note is not None:
@@ -231,19 +291,14 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
             store.link_job(conn, number, joins['id'], None if phase in (None, 'none') else phase)
     if text_file is not None:
         _unlink_text_file_once_saved(Path(text_file))
-    print(f'Queued for {who.name} as j{number}: {line}. It is in its backlog, from you; nothing was sent to wake it.')
+    print(f'Queued for {who.shown} as j{number}: {line}. ' + (
+        NEXT_CLAIM if who.session_id.startswith(SHELF_PREFIX) else
+        'It is in its backlog, from you; nothing was sent to wake it.'))
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
     sessions_labels.warn(caller.root, filing, f'j{number}')
     once_saved(lambda: print_decision_count(caller.root, env, line))  # never changes the queue
     return 0
-
-
-def _job_progress(row) -> str:
-    if not row['plan_file']:
-        return row['stage']
-    total = row['plan_total']
-    return f"{row['stage']} {row['plan_done'] or 0}/{total if total is not None else '?'}"
 
 
 def _job_sender(row) -> str | None:
@@ -257,10 +312,17 @@ def _job_sender(row) -> str | None:
     return None if row['origin'] in ORIGIN_WORDS else (row['origin_name'] or (row['origin_id'] or '')[:8])
 
 
+def _by_coordinator(chat: str) -> str:
+    """Who queued an item as coordinator outside Claude: true after the seat moved on too."""
+    return f'the coordinator of then, {chat} (Codex)'
+
+
 def _job_origin(row) -> str:
     sender = _job_sender(row)
     if row['origin'] == 'queued':
-        return f'queued from {sender}' if sender else ORIGIN_WORDS['queued']
+        by = store.queued_by(row['origin_id']) if not sender else None
+        return (f'queued from {sender}' if sender else f'queued by {_by_coordinator(by)}' if by is not None else
+                ORIGIN_WORDS['queued'])
     if row['origin'] == 'external':  # j58 R18
         return f'from outside {sender}' if sender else ORIGIN_WORDS['external']
     return ORIGIN_WORDS.get(row['origin']) or f"from {sender}"
@@ -281,19 +343,20 @@ def _job_shown(row, block: str) -> str:
     return frame_external(row['origin_name'] or '', shown) + '\n' + block
 
 
-def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:
-    """Needs you (J35): the owner's state, shown on its current job."""
+def _job_waiting(row, files: Mapping[str, SessionFile], user: str = 'you') -> str | None:
+    """Needs you (J35): the owner's state, shown on its current job. `user`: what another reader's page calls them."""
     file = files.get(row['owner_id']) if row['current'] else None
     if file is None:
         return None
     if asks_on_user(file.asks) or stuck_on_user(file.status, file.asks):  # j142: answered: its session's
-        return 'you'
+        return user
     return file.waiting.on_name if file.waiting is not None else None
 
 
 def _job_line(row, now: datetime, files: Mapping[str, SessionFile], owner: str | None = None,
-              place: int | None = None, links: Sequence[str] = (), lead: Sequence[str] = ()) -> str:
-    """`lead`: tags shown before the title, in brackets (the board's facts: a long title's cut never takes them)."""
+              place: int | None = None, links: Sequence[str] = (), lead: Sequence[str] = (), user: str = 'you') -> str:
+    """`lead`: tags shown before the title, in brackets (the board's facts: a long title's cut never takes them).
+    `user`: _job_waiting's."""
     tags = [owner] if owner else []
     if row['closed_at']:
         tags.append(f"{row['closed_how']} {_age(row['closed_at'], now)} ago")
@@ -304,7 +367,7 @@ def _job_line(row, now: datetime, files: Mapping[str, SessionFile], owner: str |
             tags.append(f'next {place}')
         tags.append(f"{_age(row['stage_at'] or row['created_at'], now)} in {row['stage']}")
     tags.append(_job_origin(row))
-    waiting = None if row['closed_at'] else _job_waiting(row, files)
+    waiting = None if row['closed_at'] else _job_waiting(row, files, user)
     if waiting:
         tags.append(f'waiting on {waiting}')
     tags += links
@@ -351,6 +414,9 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
         raise Refusal('job reopen takes the closed job: job j<id> reopen.')
     found = store.job(conn, number)
     if found is None or (found['owner'] != key and found['owner'] not in keys):
+        if found is not None and (said := role_reopen.by_holder(conn, found, key, stamp, keep_current)):
+            _say(said)
+            return 0
         raise Refusal(f'j{number} is not a job of yours (sessions.py jobs --all lists them).')
     if found['closed_at'] is None:
         raise Refusal(f'j{number} is open: nothing to reopen.')
@@ -369,6 +435,7 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
                                                 else 'not made current' if keep_current else 'your current job')
           + f": {found['title']}.")
     _say(sessions_fold.reopen_closed_with(conn, number, stamp, 'session', key))  # j478 S: what closed with it
+    _say(standby.reopened_lines(conn, number))
     _say(sessions_fold.pickup(conn, number) if not (keep_current or former) else [])
     if undone is not None:  # spec P1: the relabel undone, its note is not news
         notes_store.mark_notes_read(conn, [undone['id']], stamp, key)
@@ -625,10 +692,14 @@ def _same_folder(first: Path, second: Path) -> bool:
 
 
 def _sweep_events(folder: Path, keep: Path) -> None:
-    """Event files a day old (a run failed twice): their moment has passed; never replayed (R30)."""
+    """Event files a day old (a run failed twice): their moment has passed; never replayed (R30).
+    Only files named as the mod names them."""
+    if linked_folder(folder) is not None:  # the look before the read is old by now
+        return
     for path in folder.glob('*.json'):
         with contextlib.suppress(OSError):
-            if path != keep and time.time() - path.stat().st_mtime > TEMP_MAX_AGE.total_seconds():
+            if (path != keep and STAMPED_NAME.fullmatch(path.name)
+                    and time.time() - path.stat().st_mtime > TEMP_MAX_AGE.total_seconds()):
                 path.unlink()
 
 
@@ -636,8 +707,8 @@ def _job_event(root: Path, env: Mapping[str, str], now: datetime, event_file: st
     """`job --event-file`: the mod's report of a main-loop call that may move this session's job (J27). The file is
     deleted once what it said is saved; a busy database leaves it for the mod's retry."""
     caller = _session_caller(root, env, need_records=False)
-    folder, path = caller.root / FILES_DIR / EVENTS_DIR, Path(event_file)
-    if path.suffix != '.json' or not _same_folder(path.parent, folder):
+    folder, path = own_folder(caller.root, EVENTS_DIR), Path(event_file)
+    if not STAMPED_NAME.fullmatch(path.name) or not _same_folder(path.parent, folder):
         raise Refusal(f'An event file lives in {folder.as_posix()}; {event_file} is not there: nothing read.')
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
@@ -662,7 +733,7 @@ def _job_event(root: Path, env: Mapping[str, str], now: datetime, event_file: st
 def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool = False, closed: bool = False,
              since: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`jobs`: open jobs, this session's or (--all) every session's; --closed: the last 50 closed, --since a local
-    date (R28)."""
+    date (R28). A chat of another tool reads --all checked, with nothing of any chat's own: no triage, no notes."""
     since_stamp = None
     if since is not None:
         if not closed:
@@ -672,11 +743,13 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
         except ValueError as error:
             raise Refusal('--since is a date, like 2026-10-15.') from error
         since_stamp = _stamp(day.astimezone())  # that local midnight
-    caller = _session_caller(root, env, writes=False)
+    from sessions_jobs_outside import outside_reader  # call time: it sits above this part
+    outside = outside_reader(root, env) if everyone else None
+    caller = _session_caller(root, env, writes=False) if outside is None else outside.caller
     if not everyone and not closed:  # j478 T: a session looking for its next task triages first when due
         sessions_triage.print_first(root, env, now, caller, state_of)
     files = load_session_files(caller.root)
-    mine, _ = _mine(caller, files)
+    mine = _mine(caller, files)[0] if outside is None else None
     with _reading(caller.root) as conn:
         key = _own_key(conn, caller, mine, make=False) if conn is not None and not everyone else None
         rows = [] if conn is None or (key is None and not everyone) else store.job_list(conn, key, closed, since_stamp)
@@ -690,11 +763,14 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
                       key=lambda row: (row['owner'], row['next_rank'], row['id'])):
         counted[row['owner']] = counted.get(row['owner'], 0) + 1
         places[row['id']] = counted[row['owner']]  # R55: its place on its owner's list, gaps closed
-    print('\n'.join(_job_line(row, now, files, _owner_name(root, directory, row['owner_id']) if directory else None,
-                              place=places.get(row['id']),
-                              links=_link_tags(row, *facts) + sessions_repeat.repeat_tags(repeats, row['id'])
-                              + sessions_fold.fold_tags(held, row['id']))
-                    for row in rows)
-          or 'No jobs.')
-    sessions_notes.print_unread(caller, mine)
+    lines = [_job_line(row, now, files, _owner_name(root, directory, row['owner_id']) if directory else None,
+                       place=places.get(row['id']),
+                       links=_link_tags(row, *facts) + sessions_repeat.repeat_tags(repeats, row['id'])
+                       + sessions_fold.fold_tags(held, row['id']), user='you' if outside is None else 'the user')
+             for row in rows]
+    if outside is not None:
+        lines = [outside.job_line(row['id'], line) for row, line in zip(rows, lines)]
+    print('\n'.join(lines) or 'No jobs.')
+    if outside is None:
+        sessions_notes.print_unread(caller, mine)
     return 0

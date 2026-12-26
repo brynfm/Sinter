@@ -256,3 +256,49 @@ def test_project_root_found_from_a_subfolder(tmp_path, project):
     (worktree / 'deep').mkdir(parents=True)
     (worktree / '.git').write_text('gitdir: elsewhere\n', encoding='utf-8')
     assert project_root(worktree / 'deep') == worktree
+
+
+PLAIN = b'# P\n'
+
+
+@pytest.mark.parametrize('present, holding, written', [
+    (('AGENTS.md',), None, 'AGENTS.md'),
+    (('CLAUDE.md',), None, 'CLAUDE.md'),
+    (('AGENTS.md', 'CLAUDE.md'), None, 'CLAUDE.md'),
+    (('AGENTS.md', 'CLAUDE.md'), 'AGENTS.md', 'AGENTS.md'),
+    ((), None, 'CLAUDE.md'),
+], ids=['agents only', 'claude only', 'both, no block', 'both, AGENTS.md holds it', 'neither'])
+def test_block_goes_to_the_file_holding_it_else_the_one_claude_code_loads(env, shipped, cli, project, present, holding, written):
+    for name in present:
+        (project / name).write_bytes(PLAIN + b'\n' + block('old') + b'\n' if name == holding else PLAIN)
+    code, _, err = adopt(cli, env, project, 'sinter', '--apply')
+    assert (code, err) == (0, '')
+    assert claude_line('sinter') in (project / written).read_text(encoding='utf-8')
+    for name in {'AGENTS.md', 'CLAUDE.md'} - {written}:
+        path = project / name
+        assert (path.read_bytes() == PLAIN) if name in present else not path.exists()
+
+
+def test_both_holding_the_block_refused_naming_both(env, shipped, cli, project):
+    for name in ('AGENTS.md', 'CLAUDE.md'):
+        (project / name).write_bytes(PLAIN + block('old') + b'\n')
+    snapshot = tree(project)
+    code, _, err = adopt(cli, env, project, 'sinter', '--apply')
+    assert code == 2
+    assert 'AGENTS.md' in err and 'CLAUDE.md' in err
+    assert tree(project) == snapshot
+
+
+def test_a_claude_md_above_the_project_decides_too(env, shipped, cli, project):
+    # fault: the block in an AGENTS.md Claude Code skips
+    (project / 'AGENTS.md').write_bytes(PLAIN)
+    (project.parent / 'CLAUDE.md').write_bytes(PLAIN)
+    assert adopt(cli, env, project, 'sinter', '--apply')[0] == 0
+    assert claude_line('sinter') in (project / 'CLAUDE.md').read_text(encoding='utf-8')
+    assert (project / 'AGENTS.md').read_bytes() == PLAIN
+
+
+def test_the_instruction_file_rules_are_the_sessions_skills():
+    skills = Path(__file__).resolve().parents[2]
+    ours, theirs = (skills / name / 'skill' / 'instruction_files.py' for name in ('design-systems', 'sessions'))
+    assert ours.read_bytes() == theirs.read_bytes()

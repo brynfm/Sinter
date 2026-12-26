@@ -171,6 +171,8 @@ class Source:
         literal = [part.value if isinstance(part, ast.Constant) else None for part in words]
         if 'ls-files' not in literal and 'grep' not in literal:
             return
+        if isinstance(node.func, ast.Attribute) and node.func.attr == 'parametrize':  # a list of words, no call of git
+            return
         places = [part.value for part in node.keywords if part.arg == 'cwd']
         places += [words[index + 1] for index, word in enumerate(literal[:-1]) if word == '-C']
         here = [RepoPath()] if words is not node.args and not places else []  # no folder named: tests run at the root

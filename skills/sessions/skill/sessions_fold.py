@@ -143,8 +143,8 @@ def _touched(found: sqlite3.Row) -> str | None:
     return None if found['stage'] == 'intake' else f"is at {found['stage']}"
 
 
-def _why_not(found: sqlite3.Row | None, number: int, made: sqlite3.Row, held: Mapping[int, int], caller: int,
-             is_coordinator: bool, names: Callable[[str], str]) -> str | None:
+def _why_not(conn: store.Connection, found: sqlite3.Row | None, number: int, made: sqlite3.Row,
+             held: Mapping[int, int], caller: int, is_coordinator: bool, names: Callable[[str], str]) -> str | None:
     """Spec S's allowances, in order; the refusal's reason, or None when job `number` may fold under `made`."""
     if found is None or found['closed_at'] is not None:
         return 'it is not an open job'
@@ -160,8 +160,10 @@ def _why_not(found: sqlite3.Row | None, number: int, made: sqlite3.Row, held: Ma
     if made['id'] in held:
         return f"j{made['id']} is folded under j{held[made['id']]}: a folded job holds no folds"
     if found['owner'] != made['owner']:  # spec G4: `--owner` takes a bare name, else the full id (no pool here)
+        from sessions_role_work import command_name  # call time: it reads folds from this module
+        word = command_name(conn, names(made['owner_id']), made['owner_id'])
         return (f"j{number} belongs to {names(found['owner_id'])}: move it first "
-                f"(job j{number} --owner {command_word(names(made['owner_id']), made['owner_id'])})")
+                f"(job j{number} --owner {command_word(word, made['owner_id'])})")
     if found['current']:  # every caller, the owner too: job new's flow sets the old current aside before it folds
         return CURRENT_NEVER_FOLDS
     if found['owner'] == caller:
@@ -186,7 +188,7 @@ def apply_replaces(conn: store.Connection, new_job: int, listed: Sequence[int], 
     said = []
     for number in dict.fromkeys(listed):
         found = store.job(conn, number)
-        why = _why_not(found, number, made, held, caller, is_coordinator, names)
+        why = _why_not(conn, found, number, made, held, caller, is_coordinator, names)
         if why is not None or found is None:
             said.append(f'j{number} not folded: {why}.')
             continue

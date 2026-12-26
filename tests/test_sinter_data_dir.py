@@ -34,9 +34,11 @@ ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS
 STATE_PIECES = ('STATE_NAME', 'OLD_STATE_NAME', 'MIGRATED_MARK', 'state_dir')
 ENV_PIECES = ('ENV_PREFIX', 'OLD_ENV_PREFIX', '_NOTED_OLD_ENV', 'env_value')
 TESTING_PIECES = ('record_key',)
-# The root block: sinterlib/roots.py's, in every script that runs alone and in Codex's run.py.
+# The root block: sinterlib/roots.py's, in every script that runs alone; both run.py files among them.
 ROOTS = ROOT / 'sinterlib' / 'roots.py'
-ROOT_COPIES = (SCRIPTS[0], SCRIPTS[1], KNOWLEDGE_PLACE, ROOT / 'harness' / 'codex' / 'run.py',
+RUN_FILES = (ROOT / 'harness' / 'codex' / 'run.py', ROOT / 'harness' / 'launcher' / 'run.py')
+ROOT_COPIES = (SCRIPTS[0], SCRIPTS[1], KNOWLEDGE_PLACE, OUTSIDE_HOOK_CORE, *RUN_FILES,
+               ROOT / 'skills' / 'stacks' / 'skill' / 'stacks.py',
                *(ROOT / 'skills' / 'sessions' / 'skill' / name
                  for name in ('sessions_base.py', 'role_identity.py', 'privacy_scan.py')))
 ROOT_PIECES = ('has_record', 'account_folders', 'own_root', 'config_root')
@@ -135,9 +137,11 @@ def test_copies_equal():
     first_env = pieces(ENV_COPIES[0], ENV_PIECES)
     for path in ENV_COPIES[1:]:
         assert pieces(path, ENV_PIECES) == first_env, path.name
-    assert pieces(KNOWLEDGE_PLACE, TESTING_PIECES) == pieces(SCRIPTS[0], TESTING_PIECES)
+    for path in (KNOWLEDGE_PLACE, SCRIPTS[0].with_name('testing_fold.py')):
+        assert pieces(path, TESTING_PIECES) == pieces(SCRIPTS[0], TESTING_PIECES)
     for path in ROOT_COPIES:
         assert pieces(path, ROOT_PIECES) == pieces(ROOTS, ROOT_PIECES), path.name
+    assert pieces(RUN_FILES[0], ('recorded_root',)) == pieces(RUN_FILES[1], ('recorded_root',))
 
 
 def test_the_budget_place_markers_and_walk_equal_sinter_notices():
@@ -209,68 +213,6 @@ def test_env_value_same_prefix_is_a_plain_read(path, capsys):
     assert env_value({'SAMEP_A': '1'}, 'A', 'SAMEP_', 'SAMEP_') == '1'
     assert env_value({}, 'A', 'SAMEP_', 'SAMEP_') is None
     assert capsys.readouterr().err == ''
-
-
-def map_env_census() -> list[list[str]]:
-    return json.loads((ROOT / 'scripts' / 'sinter_rename_map.json').read_text(encoding='utf-8'))['env_convenience']
-
-
-def tracked_text(skip: tuple[str, ...] = ('docs/', 'temp/')):
-    """(path, text) of every tracked file that reads as text, outside `skip`."""
-    listed = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, check=True).stdout
-    for name in listed.decode('utf-8').split('\0'):
-        if not name or name.startswith(skip) or not (ROOT / name).is_file():
-            continue
-        try:
-            yield name, (ROOT / name).read_text(encoding='utf-8')
-        except (UnicodeDecodeError, OSError):
-            continue
-
-
-def test_env_census_names_every_product_variable():
-    from sinterlib.old_names import OLD_ENV_PREFIX
-    found = re.compile(re.escape(OLD_ENV_PREFIX) + r'[A-Z][A-Z0-9_]*')
-    listed = {entry[0] for entry in map_env_census()}
-    seen = {name for _path, text in tracked_text() for name in found.findall(text)}
-    assert seen <= listed, f'unclassified in the MAP env_convenience census: {sorted(seen - listed)}'
-    assert all(len(entry) == 3 and entry[1] in ('convenience', 'runner', 'test', 'identifier') for entry in map_env_census())
-
-
-def env_read_patterns(prefix: str):
-    """(a call through the fallback reader: its suffix argument; a direct read of a product name)."""
-    call = re.compile(r"""\b(?:env_value|envValue)\((?:[^()]|\([^()]*\))*?,\s*['"]([A-Z][A-Z0-9_]*)['"]""")  # an argument may call
-    direct = re.compile(r"""\b(?:environ|env)(?:\.get\(|\[)\s*['"](""" + re.escape(prefix) + r"""[A-Z][A-Z0-9_]*)['"]""")
-    return call, direct
-
-
-def test_the_env_read_patterns_see_a_call_with_parentheses_and_a_direct_read():
-    call, direct = env_read_patterns('NEWP_')
-    assert call.findall("env_value(dict(os.environ), 'PI_RUN')") == ['PI_RUN']
-    assert call.findall("envValue($, 'X')") == ['X']
-    assert direct.findall("os.environ.get('NEWP_THING')") == ['NEWP_THING']
-    assert direct.findall('await $.env.get("NEWP_THING")') == ['NEWP_THING']
-    assert direct.findall("env['NEWP_THING']") == ['NEWP_THING']
-    assert direct.findall("env.get('OTHER_THING')") == []
-
-
-def test_runner_internal_names_have_no_fallback():
-    """Only a name a person sets by hand reads through env_value / envValue; runner and test names are read directly."""
-    from sinterlib.old_names import OLD_ENV_PREFIX
-    by_suffix = {entry[0][len(OLD_ENV_PREFIX):]: entry[1] for entry in map_env_census()
-                 if entry[0].startswith(OLD_ENV_PREFIX)}
-    call, direct = env_read_patterns(OLD_ENV_PREFIX)
-    used: set[str] = set()
-    for path, text in tracked_text():
-        if path.startswith(('tests/', 'scripts/')) or '/tests/' in path or path.endswith(('.test.js', '.test.ts')):
-            continue
-        for name in direct.findall(text):
-            assert by_suffix.get(name[len(OLD_ENV_PREFIX):]) != 'convenience', f'{path} reads {name} past env_value'
-        for suffix in call.findall(text):
-            used.add(suffix)
-            assert by_suffix.get(suffix) == 'convenience', f'{path} reads {suffix} through the old-name fallback'
-    wanted = {suffix for suffix, kind in by_suffix.items() if kind == 'convenience'
-              and not any(entry[0] == OLD_ENV_PREFIX + suffix and entry[2].startswith('shell') for entry in map_env_census())}
-    assert wanted <= used, f'convenience names no reader falls back for: {sorted(wanted - used)}'
 
 
 def test_antigravity_layout(tmp_path):

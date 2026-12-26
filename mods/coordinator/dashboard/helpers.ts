@@ -197,12 +197,39 @@ const fillOf = (context: number | null | undefined, cap: number | null | undefin
 const columnOf = (s: BoardSession, board: Board): { height: number; fill: number | null; cold: boolean } =>
   ({ height: heightOf(s, board), fill: fillOf(s.context, board.contextCap), cold: Boolean(s.cold) })
 
+// A coordinator whose chat runs outside Claude (`harness`): its id is a role member's, so nothing here opens it.
+const isOutsideClaude = (co: BoardCoordinator | null | undefined): boolean =>
+  Boolean(co && co.harness && co.harness !== 'claude')
+
+// The coordinator outside Claude, from the page's roles: they change with the seat, the rest of the data may be older.
+const outsideHolder = (board: Board | null | undefined): RoleHolder | null => {
+  const line = board && Array.isArray(board.roles) ? board.roles.find(role => role.role === 'coordinator') : undefined
+  const holder = line ? line.holder : null
+  return holder && holder.harness && holder.harness !== 'claude' ? holder : null
+}
+const coordinatesFrom = (holder: RoleHolder): string => `${holder.label} coordinates from ${holder.harnessLabel || holder.harness}`
+// Who brings the page up to date then; null: the coordinator's own Claude chat does.
+const outsideKeeps = (board: PageBoard | null | undefined): string | null => {
+  const holder = outsideHolder(board)
+  if (!holder) return null
+  return `${coordinatesFrom(holder)}. ` + (board && board.noMachineId
+    ? 'This machine has no machine id, so nothing brings this page up to date by itself.'
+    : 'An open Claude chat or a VS Code window on this project brings this page up to date.')
+}
+// What a press of the side bar waits for.
+const pendingText = (board: PageBoard | null | undefined): string => {
+  const holder = outsideHolder(board)
+  if (!holder) return 'pending: waiting for the coordinator mod'
+  return board && board.noMachineId ? `not applied while ${coordinatesFrom(holder)}: this machine has no machine id`
+    : 'pending: applied within about 2 minutes'
+}
+
 // The coordinator's bar (j381, the user 2026-10-20): first in the graph and set apart, drawn from its own turn as a
-// session's is; counted in nothing. Null while it is not running.
+// session's is; counted in nothing. Null while it is not running, and outside Claude, whose turn nobody reads.
 const coordinatorBar = (board: Board | null | undefined): { id: string; name: string; height: number; busy: boolean; needs: boolean;
   fill: number | null; cold: boolean } | null => {
   const co = board && board.coordinator
-  if (!board || !co || !co.running) return null
+  if (!board || !co || !co.running || isOutsideClaude(co)) return null
   const busy = Boolean(co.isBusy)
   const needs = needsOf(board).some(n => n.term === co.id)
   return { id: co.id, name: co.name || 'coordinator', height: heightFor(busy, co.idleMinutes, co.warmUntil, needs, board), busy, needs,

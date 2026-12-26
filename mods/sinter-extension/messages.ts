@@ -40,6 +40,7 @@ export type PageMessage =
   | { type: 'terminal'; id: string }
   | { type: 'run'; session: string; ask: Pick<BoardAsk, 'id' | 'at' | 'run'> }
   | { type: 'reopen'; id: string }
+  | { type: 'offer'; uuid: string } // raises VS Code's own Start question again; only its button starts the session
   | { type: 'close'; id: string } // j161: a canClose row's Claude tab; the extension checks again before it closes
   | { type: 'openAll' }
   | { type: 'setCap'; provider: string; usd: number } // j438: types `pi models budget` into a terminal, unrun

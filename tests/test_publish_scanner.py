@@ -18,12 +18,15 @@ BACKSLASH = chr(92)
 SCANNER_MODULES = ('skills/sessions/skill/privacy_scan.py', 'skills/sessions/skill/privacy_readings.py',
                    'skills/sessions/skill/privacy_terms.py', 'skills/sessions/skill/privacy_text.py',
                    'skills/sessions/skill/outside_hook_privacy.py', 'skills/sessions/skill/outside_hook_core.py',
-                   'skills/sessions/skill/outside_hook_paths.py')
+                   'skills/sessions/skill/outside_hook_paths.py', 'skills/sessions/skill/git_start.py')
 # The privacy git hooks (j277 T5, T6): the push-safety list holds them too.
 HOOK_MODULES = ('skills/sessions/skill/privacy_hooks.py', 'skills/sessions/skill/privacy_hooks_install.py',
                 'skills/sessions/skill/privacy_commits.py', 'skills/sessions/skill/privacy_config.py',
                 'skills/sessions/skill/role_fence.py', 'skills/sessions/skill/role_identity.py',
-                'skills/sessions/skill/role_console.py', 'skills/sessions/skill/pid_namespace.py')
+                'skills/sessions/skill/role_console.py', 'skills/sessions/skill/pid_namespace.py',
+                'skills/sessions/skill/push_range.py')
+# How the checks and the choice of the version ask git: a wrong answer there reads as a pass.
+ASKING_MODULES = ('sinterlib/git_start.py', 'sinterlib/process.py', 'sinterlib/proven.py')
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +67,7 @@ def test_publish_loader_imports_siblings():
 def test_check_files_hold_scanner_modules():
     targets = json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
     paths = next(target for target in targets if target['name'] == 'publish')['paths']
-    for module in SCANNER_MODULES + HOOK_MODULES:
+    for module in SCANNER_MODULES + HOOK_MODULES + ASKING_MODULES:
         assert module in publish.CHECK_FILES and module in paths, module
 
 

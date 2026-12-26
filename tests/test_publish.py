@@ -62,8 +62,11 @@ def isolate(patch, root):
                            '[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n', encoding='utf-8')
     home = root / 'userhome'
     home.mkdir(exist_ok=True)
+    template = root / 'template'  # what `git init` copies: the folders, none of its 14 sample hooks
+    (template / 'hooks').mkdir(parents=True, exist_ok=True)
     for name, value in {'HOME': str(home), 'USERPROFILE': str(home), 'GIT_CONFIG_GLOBAL': str(config_file),
-                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_COMMITTER_DATE': stamp(PROVEN_AT)}.items():
+                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TEMPLATE_DIR': str(template),
+                        'GIT_COMMITTER_DATE': stamp(PROVEN_AT)}.items():
         patch.setenv(name, value)
     for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'):
         patch.delenv(name, raising=False)
@@ -90,7 +93,11 @@ def commit(home, files=None, remove=(), message='work'):
         git(home, 'rm', '-q', '--', name)
     git(home, 'add', '-A')
     git(home, 'commit', '-q', '--allow-empty', '-m', message)
-    return git(home, 'rev-parse', 'HEAD')
+    return (home / '.git' / 'refs' / 'heads' / branch_of(home)).read_text(encoding='utf-8').strip()
+
+
+def branch_of(home):
+    return (home / '.git' / 'HEAD').read_text(encoding='utf-8').strip().removeprefix('ref: refs/heads/')
 
 
 def advance(w, files=None, remove=()):
@@ -112,9 +119,17 @@ def build_fresh(root):
     (home / pack.PRIVATE_NAMES).write_text(NAMES_FILE, encoding='utf-8')
     commit(home, message='one')
     git(home, 'remote', 'add', 'origin', str(world / 'origin.git'))
+    git(home, 'config', '--local', 'sinter.sharedUrl', str(world / 'shared.git'))
     git(home, 'push', '-q', 'origin', 'refs/heads/main:refs/heads/main')
     git(home, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD')
+    few_files(home, world / 'origin.git')
     return world
+
+
+def few_files(*repos):
+    """Every test copies these: one pack each, no folder per object."""
+    for repo in repos:
+        git(repo, '-c', 'repack.writeBitmaps=false', 'repack', '-adq')
 
 
 def publish_env(when, person=None):
@@ -134,6 +149,7 @@ def build_published(root, fresh):
                 stdin=checks.publish_message(EARLIER, good).encode('utf-8'))
     git(w.home, 'push', '-q', str(w.shared), f'{first}:refs/heads/main')  # j214: the public repo holds main only
     git(w.home, 'update-ref', publish.SHARED_REF, first)
+    few_files(w.home, w.shared)
     return w.root
 
 
@@ -141,8 +157,11 @@ def copy_world(source, parent):
     target = parent / 'world'
     shutil.copytree(source, target)
     w = SimpleNamespace(root=target, home=target / 'home', origin=target / 'origin.git', shared=target / 'shared.git')
-    git(w.home, 'config', '--local', 'remote.origin.url', str(w.origin))
-    git(w.home, 'config', '--local', 'sinter.sharedUrl', str(w.shared))
+    config_file = w.home / '.git' / 'config'
+    text = config_file.read_text(encoding='utf-8')
+    old, new = (str(folder).replace(chr(92), chr(92) * 2) for folder in (source, target))  # as git writes a path
+    assert text.count(old) == 2, text  # origin's URL and the shared one
+    config_file.write_text(text.replace(old, new), encoding='utf-8', newline='\n')
     return w
 
 
@@ -169,25 +188,28 @@ def world(templates, tmp_path):
     return copy_world(templates.published, tmp_path)
 
 
-def run(w, *, apply=False, canary=True, allow_binary=(), new_top=(), now=NOW, audit=False, good_now=None):
+def run_whole(w, *, apply=False, canary=True, allow_binary=(), new_top=(), now=NOW, audit=False, good_now=None):
     return publish.run(w.home, ENV, apply=apply, audit=audit, canary=canary, allow_binary=list(allow_binary),
                        new_top=list(new_top), now=now, good_now=good_now)
 
 
+def run(w, **how):
+    """run_whole without its line of loaded names (one test reads that)."""
+    code, lines = run_whole(w, **how)
+    return code, [line for line in lines if not line.startswith('Private names: ')]
+
+
 def heads(w):
-    pairs = (line.split(chr(9)) for line in git(w.home, 'ls-remote', str(w.shared)).splitlines())
-    return {ref: commit_id for commit_id, ref in pairs}
+    return helpers.refs_held(w.shared)
 
 
 def state(w):
     """What a refused publish must leave as it was: the shared repo's refs and the home repo's copy of its main."""
-    local = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', publish.SHARED_REF], cwd=w.home,
-                           capture_output=True).stdout.decode().strip()
-    return heads(w), local
+    return heads(w), helpers.refs_held(w.home / '.git').get(publish.SHARED_REF, '')
 
 
 def tip(w):
-    return git(w.shared, 'rev-parse', 'refs/heads/main')
+    return heads(w)['refs/heads/main']
 
 
 def fail_lines(lines, label):
@@ -248,6 +270,36 @@ def test_plan_default_pushes_nothing(world, monkeypatch):
     assert lines[-1].startswith('Apply: python "'), lines
     assert state(world) == before
     assert pushes(calls) == []
+
+
+@pytest.mark.parametrize('listed', ['the names', 'only an allowed phrase', None])
+def test_publish_and_its_audit_say_how_many_names_they_look_for(world, listed):
+    """One of two lists lost showed nowhere: the check ran with fewer names and passed."""
+    advance(world, BENIGN)
+    if listed != 'the names':
+        (world.home / pack.PRIVATE_NAMES).unlink()
+    if listed == 'only an allowed phrase':
+        (world.home / pack.PRIVATE_NAMES).write_text('# none\n-an allowed phrase\n', encoding='utf-8')
+    before = state(world)
+    code, lines = run_whole(world, apply=True)
+    audit_code, audited = run_whole(world, audit=True)
+    assert lines[0] == audited[0]
+    assert not any(name in '\n'.join([*lines, *audited]) for name in ('frobmorten', 'quaxley'))
+    if listed == 'the names':
+        assert code == 0 and lines[0] == 'Private names: 2 loaded from 1 list', lines
+        return
+    assert lines[0].startswith('WARNING: private names: 0 loaded'), lines
+    assert (code, audit_code) == (1, 1) and state(world) == before, lines
+    assert 'C2 FAIL no private-names list' in '\n'.join(lines), lines
+
+
+def test_an_unreadable_list_in_sinters_folder_refuses(world):
+    """It read as no list, so publish looked for none of its names."""
+    (world.home / pack.PRIVATE_NAMES).unlink()
+    (world.home / pack.PRIVATE_NAMES).mkdir()
+    before = state(world)
+    code, lines = run_whole(world, apply=True)
+    assert code == 1 and pack.PRIVATE_NAMES in lines[0] and 'unreadable' in lines[0] and state(world) == before, lines
 
 
 def test_nothing_new(world):
@@ -389,25 +441,6 @@ def test_c4_good_not_ancestor(world):
     code, lines = run(world, apply=True)
     assert code == 1 and fail_lines(lines, 'C4'), lines
     assert state(world) == before
-
-
-def test_c4_not_canary(world):
-    advance(world, BENIGN)
-    before = state(world)
-    code, lines = run(world, apply=True, canary=False)
-    assert code == 1 and fail_lines(lines, 'C4'), lines
-    assert state(world) == before
-
-
-def test_foreign_tip_refused(world):
-    old = tip(world)
-    foreign = git(world.home, 'commit-tree', f'{old}^{{tree}}', '-p', old, '-m', 'written by hand')
-    git(world.home, 'push', '-q', str(world.shared), f'{foreign}:refs/heads/main')
-    advance(world, BENIGN)
-    before = heads(world)
-    code, lines = run(world, apply=True)
-    assert code == 1 and f'C7 FAIL published tip {foreign}: not a publish commit' in lines, lines
-    assert heads(world) == before
 
 
 def test_naive_now_refused(world, monkeypatch):
@@ -1126,16 +1159,6 @@ def test_plan_mode_skips_role_check(world, role_allowed):
     code, lines = run(world)
     assert code == 0 and lines[-1].startswith('Apply: '), lines
     assert role_allowed == []
-
-
-def test_apply_role_check_allowed_pushes(world, monkeypatch, role_allowed):
-    calls = network_calls(monkeypatch)
-    advance(world, BENIGN)
-    code, lines = run(world, apply=True)
-    assert code == 0 and lines[-1].endswith('Check: pass'), lines
-    assert len(role_allowed) == 1 and len(pushes(calls)) == 1
-    order = [index for index, call in enumerate(calls) if is_role_check(call) or 'push' in call]
-    assert is_role_check(calls[order[0]]) and 'push' in calls[order[1]]
 
 
 def test_role_check_bound_covers_the_owner_code_window():

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from sinterlib import apply as applying
-from sinterlib import config, old_install, process
+from sinterlib import config, old_install, on_demand, process
 from sinterlib import plan as planning
 from sinterlib.config import Refusal, Want, context_list_label, posix
 
@@ -20,13 +20,15 @@ GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md
 GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
 # G10, Codex's plain-read test, the lexer, the POSIX parse (j524), the git half (G2-G4): guard.py loads each by
 # path and denies every call without one: written before it, removed after
-GUARD_PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
-               'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
+GUARD_PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py', 'guard_requests.py', 'guard_lexer.py',
+               'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 BOARD_CORE = 'scripts/outside_hook_core.py'  # ag_hook imports it from beside itself (j361): written before the hook
+BOARD_PATHS = 'scripts/outside_hook_paths.py'  # its look at links; it imports the core
 BOARD_BUDGET = 'scripts/pi_budget_start.py'  # j550 T11: the start line's spawn and parse, shared with the Pi hook
 # Plugin path -> repo source of the board hook's files, in write order (the core before the hook that imports it)
 BOARD_FILES = ((BOARD_CORE, 'skills/sessions/skill/outside_hook_core.py'),
+               (BOARD_PATHS, 'skills/sessions/skill/outside_hook_paths.py'),
                (BOARD_BUDGET, 'skills/sessions/skill/pi/pi_budget_start.py'),
                (BOARD_HOOK, f'{HARNESS_SOURCE}/ag_hook.py'))
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
@@ -64,8 +66,6 @@ APPROVAL_LINES = ('Antigravity command prefix: {prefix}', 'Antigravity File acce
 CLAUDE_TOOL_WORDS = ('sessions.py', '~/.claude/settings.json')
 SKILL_DIR_VARIABLE = b'${CLAUDE_SKILL_DIR}'  # j391: Claude substitutes it; Antigravity does not
 GEMINI_HOME_SHORTHAND = b'~/.gemini/'  # j391: skill text gets the absolute home: `~` never expands inside quotes
-EXAMPLE_LISTS = {'win32': 'machine-windows.json'}  # harness/antigravity/: the list built for each system
-EXAMPLE_LIST_DEFAULT = 'machine-example.json'  # macOS, Linux
 INBOX_DUE = ("The Antigravity plugin has no sinter-inbox skill ({path}): it ships only beside a Claude install with the "
              'sessions skill. Run the Antigravity install too (sinter.py install {machine}--harness antigravity --apply), '
              'so its chats get the board commands.')
@@ -163,16 +163,22 @@ def _sinter_file(ctx, source: str) -> tuple[bytes, str]:
                       'written.') from None
 
 
-def _rules(ctx) -> bytes:
-    data = b''.join(_rewritten(part, f'rules/{name}.md') for name, part in config.rule_parts(ctx))
+def _fitted(ctx, data: bytes) -> bytes:
+    """Rewritten rule text without what this machine lacks, the home folder absolute."""
     if not claude_installed(ctx):
         data = _without_claude_tools(data)
-    data = _gemini_home_absolute(ctx, data)  # review M4: PowerShell 5.1 hands python a bare `~` as it is
+    return _gemini_home_absolute(ctx, data)  # review M4: PowerShell 5.1 hands python a bare `~` as it is
+
+
+def _rules(ctx) -> bytes:
+    data = _fitted(ctx, b''.join(_rewritten(part, f'rules/{name}.md') for name, part in config.rule_parts(ctx)))
     size, limit = len(data), _shared('RULES_LIMIT_BYTES')
     if size > limit:
+        from sinterlib import tool_list  # here: it imports codex, which imports this module
+        fitting = tool_list.default_name(config.ANTIGRAVITY) or f'{config.ANTIGRAVITY}-linux'
         raise Refusal(f'The rules for Antigravity are {size:,} bytes, {size - limit:,} over the '
                       f'{limit:,}-byte limit (Antigravity cuts an always-on file at 24,000): install from the list made '
-                      f'for it (--machine-file harness/antigravity/{example_list(sys.platform)}, which leaves out the '
+                      f'for it (--machine {fitting}, which leaves out the '
                       f'Claude-only rules), or drop rules from "rules" in {context_list_label(ctx)}. Nothing was '
                       f'written.')
     return data
@@ -181,11 +187,6 @@ def _rules(ctx) -> bytes:
 def _gemini_home_absolute(ctx, data: bytes) -> bytes:
     """`~/.gemini/` as the absolute home (j391): `~` never expands inside quotes, nor on PowerShell 5.1."""
     return data.replace(GEMINI_HOME_SHORTHAND, f"{ctx.values['home']}/.gemini/".encode('utf-8'))
-
-
-def example_list(platform: str) -> str:
-    """The Antigravity machine list made for `platform` (sys.platform form)."""
-    return EXAMPLE_LISTS.get(platform, EXAMPLE_LIST_DEFAULT)
 
 
 def _without_claude_tools(data: bytes) -> bytes:
@@ -430,7 +431,7 @@ def _plugin_json(ctx) -> bytes:
 def desired(ctx) -> dict:
     """Plugin path -> Want, in write order: skills (SKILL.md last per skill), the inbox skill, guard (guard_windows.py
     and GUARD_PARTS first: guard.py imports them, F1, j436; a removal goes by sorted path, guard.py first), board hook
-    (its core first: j361) and its prefix (before hooks.json names them), hooks.json, rules, plugin.json last (the
+    (its core first) and its prefix (before hooks.json names them), hooks.json, the rules' full texts, rules, plugin.json last (the
     plugin is complete before its manifest changes). The Claude tree's ag-command.json is the Claude install's
     (claude_prefix_copy)."""
     out = {}
@@ -454,6 +455,8 @@ def desired(ctx) -> dict:
     board = out[BOARD_HOOK]
     out[PREFIX_FILE] = Want(prefix_json(prefix), config.GENERATED)
     out[HOOKS] = _hooks(ctx, interpreter, _write_tools(board.data, board.source))
+    for rel, want in on_demand.files(ctx).items():
+        out[rel] = Want(_fitted(ctx, _rewritten(want.data, want.source)), want.source)
     out[RULES] = Want(_rules(ctx), 'rules')
     out[PLUGIN] = Want(_plugin_json(ctx), 'plugin.json')
     return out

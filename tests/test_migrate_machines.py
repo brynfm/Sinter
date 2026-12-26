@@ -47,19 +47,25 @@ MACHINE = 'windows' if sys.platform == 'win32' else 'linux'  # a kind every list
 AG_MACHINE_FILE = 'harness/antigravity/machine-example.json'
 REAL_FIND_INTERPRETER = antigravity.find_interpreter  # before the seams fixture fakes it
 FAKED = ('code', 'claude', 'agy', 'schtasks')
-# carry P5: names a child keeps from this process (the window's REHEARSE_CHILD_ENV_KEEP minus PATH); TEMP stays real
+# carry P5: names a child keeps from this process; TEMP stays real
 CHILD_ENV_KEEP = ('PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
                   'PYTHON_BASIC_REPL', 'PYTHONIOENCODING')
 OLD_INSTALL_SECONDS = 600
 OLD_HARNESSES = (config.CLAUDE, config.ANTIGRAVITY)  # what an old (CIDE-era) home installed; never Codex
 LINE = f'old install: run `{NEW_INSTALLER} migrate`'  # install's refusal on an old home (T13)
 OWN_EXTENSIONS = (OLD_EXTENSION, NEW_EXTENSION, *OLD_RETIRED_EXTENSIONS)
-WINDOW_SCRIPT = ROOT / 'scripts' / 'sinter_window.py'
+OLD_PLAN_ITEM = re.compile(r'^  (add|replace|remove|edited|install|update|extra|retire)\s+(?:VS Code\s+|code-server\s+)?'
+                           r'([^\s:(]+)')
+ABSOLUTE_PATH = re.compile(r'(?<![\w/\\])[A-Za-z]:[\\/]|(?<![\w/\\:])[\\/]{2}(?=[^\s\\/])' if sys.platform == 'win32' else
+                           r'(?<![^\s"\'=(\[,:])/(?=[^\s/])')
+CLIMBS = re.compile(r'/\.\.(?=$|[/\s,;)\]])')  # a `..` segment: may leave the folder whatever the prefix
 
 FAKE_TOOL = '''"""A faked outside program: logs its argv to calls.jsonl beside it; `code` keeps VS Code's own list of
-installed extensions (<home>/.vscode/extensions/extensions.json), which install's plan reads too."""
+installed extensions (<home>/.vscode/extensions/extensions.json) and each package's packed.json beside it, which
+install's plan reads too."""
 import json
 import os
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -76,6 +82,9 @@ entries = json.loads(listing.read_text(encoding='utf-8')) if listing.is_file() e
 
 
 def drop(wanted):
+    for entry in entries:
+        if entry['identifier']['id'].casefold() == wanted.casefold() and 'relativeLocation' in entry:
+            shutil.rmtree(listing.parent / entry['relativeLocation'])
     entries[:] = [entry for entry in entries if entry['identifier']['id'].casefold() != wanted.casefold()]
 
 
@@ -84,14 +93,23 @@ if '--list-extensions' in args:
         print(entry['identifier']['id'] + ('@' + entry['version'] if '--show-versions' in args else ''))
 elif '--install-extension' in args:
     target = args[args.index('--install-extension') + 1]
+    packed = None
     if target.endswith('.vsix'):
         with zipfile.ZipFile(target) as archive:
             package = json.loads(archive.read('extension/package.json'))
+            if 'extension/packed.json' in archive.namelist():
+                packed = archive.read('extension/packed.json')
         wanted, version = package['publisher'] + '.' + package['name'], package['version']
     else:
         wanted, _, version = target.partition('@')
     drop(wanted)
-    entries.append({'identifier': {'id': wanted}, 'version': version or '1.0.0'})
+    entry = {'identifier': {'id': wanted}, 'version': version or '1.0.0'}
+    if packed is not None:
+        entry['relativeLocation'] = wanted + '-' + version
+        folder = listing.parent / entry['relativeLocation']
+        folder.mkdir(parents=True)
+        (folder / 'packed.json').write_bytes(packed)
+    entries.append(entry)
 elif '--uninstall-extension' in args:
     drop(args[args.index('--uninstall-extension') + 1])
 elif '--version' in args:
@@ -360,6 +378,14 @@ def seams(monkeypatch):
         monkeypatch.setattr(module, name, never)
 
 
+def _load_extension_installer():
+    """This tree's, never a machine's: its helper modules stay imported after that machine is deleted."""
+    spec = importlib.util.spec_from_file_location('extension_installer', ROOT / extensions.INSTALLER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _removed(base: Path) -> None:
     """M1: the machine's folder goes whole (a leftover = something under it a plain delete cannot remove)."""
     shutil.rmtree(base, ignore_errors=True)
@@ -387,9 +413,9 @@ def old_machine(request, tmp_path, monkeypatch, font_registry) -> Machine:
         if Path(words[0]).stem.casefold() == 'code':
             return machine.fake('code', *words[1:])[0]
         if any(Path(word).as_posix().endswith(extensions.INSTALLER) for word in words):  # builds, then hands it on
-            package = json.loads((source / extensions.INSTALLER).with_name('package.json').read_text(encoding='utf-8'))
-            identity = f"{package['publisher']}.{package['name']}@{package['version']}"
-            return machine.fake('code', '--install-extension', identity)[0]
+            vsix = base / 'sinter.vsix'
+            _load_extension_installer().build_vsix((source / extensions.INSTALLER).parent, vsix)
+            return machine.fake('code', '--install-extension', str(vsix))[0]
         raise AssertionError(f'an outside call was made: {words}')
 
     def run_editor(args, env) -> tuple[int, str]:
@@ -474,8 +500,8 @@ def _last_step(out: str) -> tuple[tuple[str, str], list[tuple[list[str], bool]]]
 
 
 def _plan_items(out: str) -> list[str]:
-    """An old install plan's items as the window reads them (OLD_PLAN_ITEM; `extra` lines ignored, as it does)."""
-    found = [_load_window().OLD_PLAN_ITEM.match(line) for line in out.splitlines()]
+    """An old install plan's items; `extra` lines ignored."""
+    found = [OLD_PLAN_ITEM.match(line) for line in out.splitlines()]
     return [f'{item[1]} {item[2]}' for item in found if item and item[1] != 'extra']
 
 
@@ -520,12 +546,22 @@ def _own_extensions(machine: Machine) -> list[str]:
     return [name for name in machine.extensions() if name.casefold() in {own.casefold() for own in OWN_EXTENSIONS}]
 
 
-def _load_window():
-    spec = importlib.util.spec_from_file_location('window_by_path', WINDOW_SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules['window_by_path'] = module
-    spec.loader.exec_module(module)
-    return module
+def _folded(path) -> str:
+    """Compare form: forward slashes, no long-path prefix, case folded."""
+    text = re.sub(r'^[\\/]{2}[?.][\\/](UNC[\\/])?', lambda found: '//' if found[1] else '', str(path), flags=re.I)
+    return os.path.normpath(text).replace('\\', '/').casefold().rstrip('/')
+
+
+def _outside(text: str, folder: Path) -> list[str]:
+    """Absolute paths in the text outside the folder, or climbing out through `..`; a space under it splits none."""
+    inside = [re.escape(_folded(place)) + r'(?=$|[/"\'\s,;)\]])' for place in (folder, folder.resolve())]
+    found = []
+    for match in ABSOLUTE_PATH.finditer(text):
+        rest = text[match.start():]
+        folded = re.match(r'[^"\'\n]*', rest.replace('\\', '/').casefold()).group()
+        if CLIMBS.search(folded) or not any(re.match(prefix, folded) for prefix in inside):
+            found.append(re.match(r'[^\s"\']+', rest).group())
+    return found
 
 
 # --- the builder against the real thing (C1) ---
@@ -631,18 +667,17 @@ def test_plan_shows_every_step(old_machine):
 
 
 def test_plan_names_every_write_path_absolute(old_machine):
-    """R2-C1 d, W3's scrape input contract: every write line names its paths absolute, under the machine's folder, each
+    """R2-C1 d: every write line names its paths absolute, under the machine's folder, each
     after a space, quote or `=` (carry 2: glued after a colon, the scrape would skip it)."""
     old_machine.pull()
     code, out = _new(old_machine, 'migrate')
     assert code == 0, out
-    window = _load_window()
-    assert window.plan_outside(out, old_machine.home.root) == []
+    assert _outside(out, old_machine.home.root) == []
     writes = [line for line in out.splitlines() if line.startswith(('saved: ', *(f'{step}: ' for step in
                                                                                   migrate_plan.STEPS)))]
     assert writes
     for line in writes:
-        starts = [found.start() for found in window.ABSOLUTE_PATH.finditer(line)]
+        starts = [found.start() for found in ABSOLUTE_PATH.finditer(line)]
         assert starts, line
         assert all(line[start - 1] in ' "\'=' for start in starts), line
 
@@ -656,7 +691,9 @@ def test_apply_then_install_passes(old_machine):
     matches = statusing.format_status({name: [] for name in statusing.LISTS})[0]
     for argv in ([], ['--harness', config.ANTIGRAVITY]):  # M4: both harnesses, nothing to do
         code, out = _new(old_machine, 'status', *argv)
-        assert code == 0 and out.splitlines()[-1] == matches, (argv, out)
+        *_, said, main_tool = out.splitlines()
+        assert code == 0 and said == matches, (argv, out)
+        assert main_tool.startswith('Main tool: Claude Code. Also here: Antigravity. '), (argv, out)
 
 
 def test_apply_install_rollback_original(old_machine):

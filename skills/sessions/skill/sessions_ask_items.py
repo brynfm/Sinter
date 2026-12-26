@@ -7,7 +7,7 @@ import dataclasses
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import TYPE_CHECKING, TypeVar
 
 from sessions_base import LINE_MAX, _number, Refusal, RUN_MAX, _stuck_kind, _text
@@ -18,6 +18,8 @@ if TYPE_CHECKING:  # annotations only: sessions_files imports this module
 _Item = TypeVar('_Item')
 
 
+OWN, FROM_COORDINATOR = 'own', 'coordinator'  # Ask.origin, as the store keeps it
+DECIDED = 'decided-for-user'  # Ask.by of an answer the coordinator decided for the user; no chat can be named so
 DIALOG_MARK = 'dialog open: answer at the PC'  # j152: a dialog ask's mark on the phone list and board; a relay is no use
 
 
@@ -36,14 +38,27 @@ class Ask:
     at_pc: bool = False  # the question waits for the user at the PC: the phone list leaves it out
     answer: str = ''  # the user's words, relayed by the coordinator; read-only here, kept in `ask_answers`
     answered_at: str = ''
+    by: str = ''  # who the answer is by: the relaying coordinator, or a name no chat can have; read-only here too
     blocks: int | None = None  # the job it holds (`--job`, autonomous mode); None: the whole session. Never a turn's
     later: bool = False  # j171 D1: `ask --later`, when you can: never buzzed to the phone. A turn's ask: never
+    origin: str = ''  # who put it on the card: OWN, FROM_COORDINATOR; '' unknown (asked before it was kept)
+
+
+def answer_verb(item: Ask) -> str:
+    """How its chat reads the answer: the user's own words and the coordinator's choice never by the same verb."""
+    return f'ask --{"decision" if item.by == DECIDED else "answer"} a{item.id}'
 
 
 def asks_on_user(asks: Iterable[Ask]) -> list[Ask]:
     """The asks that wait on the user (j142): one with an answer recorded waits on its session, to read it; as the
     phone list, the roadmap count and the dashboard's Needs you count."""
     return [item for item in asks if not item.answer]
+
+
+def asks_holding(asks: Iterable[Ask], jobs: Collection[int], per_job: bool) -> list[Ask]:
+    """The asks on the user that hold work on `jobs`. `per_job` (autonomous): one tied to another job holds only that."""
+    return [item for item in asks_on_user(asks)
+            if not per_job or item.turn or item.blocks is None or item.blocks in jobs]
 
 
 def _folded(text: str) -> str:
@@ -76,26 +91,31 @@ def _grouped(items: list[_Item], key: Callable[[_Item], str], owner: Callable[[_
     return [sorted(group, key=order) for group in groups]
 
 
-def _shown_first(group: list[_Item], waits: Callable[[_Item], bool]) -> list[_Item]:
-    """The group's shown ask first: its oldest that is neither later nor at-PC (`waits` false), else its oldest; the
-    rest oldest first. Guards: decide.ts toasts and wakes only a non-sameAs ask, so a blocking member must be shown;
-    the phone, the board and the digest name the same one."""
-    shown = next((item for item in group if not waits(item)), group[0])
+def _shown_first(group: list[_Item], rank: Callable[[_Item], tuple[bool, ...]]) -> list[_Item]:
+    """The group's shown ask first: its lowest `rank`, the oldest of equals; the rest oldest first. Guards: decide.ts
+    toasts and wakes only a running chat's non-sameAs ask, so that chat's blocking member must be the shown one; the
+    phone, the board and the digest name the same one."""
+    shown = min(group, key=rank)
     return [shown, *(item for item in group if item is not shown)]
 
 
-def group_asks(items: list[tuple[SessionFile, Ask]]) -> list[list[tuple[SessionFile, Ask]]]:
-    """Open asks as the user's items (j171 D3): phone list, buzz, board, digest; each group's shown ask first."""
+def group_asks(items: list[tuple[SessionFile, Ask]], running: Collection[str] = (),
+               coordinator: Collection[str] = ()) -> list[list[tuple[SessionFile, Ask]]]:
+    """Open asks as the user's items: phone list, buzz, board, digest; each group's shown ask first: a
+    running chat's, a command the coordinator repeats last of those, then one neither later nor at-PC. `running`,
+    `coordinator`: the session ids their files carry."""
     groups = _grouped(items, lambda item: ask_key(item[1]), lambda item: item[0].session_id,
                       lambda item: (item[1].at, item[1].id))
-    return [_shown_first(group, lambda item: item[1].later or item[1].at_pc) for group in groups]
+    return [_shown_first(group, lambda item: (
+        item[0].session_id not in running, bool(item[1].run) and item[0].session_id in coordinator,
+        item[1].later or item[1].at_pc)) for group in groups]
 
 
 def group_rows(rows: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
-    """`group_asks` for `store.open_asks` rows (digest): the same rule over the row's run, why, owner, at and id."""
+    """`group_asks` for `store.open_asks` rows, where nobody can say who runs (digest, records unreadable)."""
     groups = _grouped(rows, lambda row: key_of(row['run'], row['why']), lambda row: row['owner_id'],
                       lambda row: (row['at'], row['id']))
-    return [_shown_first(group, lambda row: bool(row['later']) or bool(row['at_pc'])) for group in groups]
+    return [_shown_first(group, lambda row: (bool(row['later']) or bool(row['at_pc']),)) for group in groups]
 
 
 # A stuck line names its ask. Freeing a line on an answer (j145) takes `(ask a3)` only: a bare `a4` ("paper a4") is text.
@@ -166,11 +186,13 @@ def free_text(label: str, text: str) -> str:
 
 
 def ask_data(item: Ask) -> dict:
-    """An ask as a payload holds it: job, turn, dialog, detail and atPc only when set. Never the answer: the store keeps it."""
+    """An ask as a payload holds it: job, turn, dialog, detail, atPc and origin only when set. Never the answer: the store
+    keeps it."""
     return {'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at,
             **({'job': item.job} if item.job is not None else {}), **({'turn': True} if item.turn else {}),
             **({'dialog': True} if item.dialog else {}), **({'detail': item.detail} if item.detail else {}), **({'atPc': True} if item.at_pc else {}),
-            **({'blocks': item.blocks} if item.blocks is not None else {}), **({'later': True} if item.later else {})}
+            **({'blocks': item.blocks} if item.blocks is not None else {}), **({'later': True} if item.later else {}),
+            **({'origin': item.origin} if item.origin else {})}
 
 
 def _ask(item: object) -> Ask | None:
@@ -182,5 +204,6 @@ def _ask(item: object) -> Ask | None:
         return None
     return Ask(id=item['id'], run=item['run'], why=why, at=_text(item.get('at')), job=_number(item.get('job')),
                turn=item.get('turn') is True, dialog=item.get('dialog') is True, detail=_lines(item.get('detail')), at_pc=item.get('atPc') is True,
-               answer=_lines(item.get('answer')), answered_at=_text(item.get('answeredAt')),
-               blocks=_number(item.get('blocks')), later=item.get('later') is True)
+               answer=_lines(item.get('answer')), answered_at=_text(item.get('answeredAt')), by=_text(item.get('by')),
+               blocks=_number(item.get('blocks')), later=item.get('later') is True,
+               origin=item['origin'] if item.get('origin') in (OWN, FROM_COORDINATOR) else '')

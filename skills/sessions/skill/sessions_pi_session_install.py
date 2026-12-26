@@ -2,7 +2,7 @@
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
 outside_hook_core.py, outside_hook_paths.py, outside_hook_cost.py, outside_hook_plan.py, outside_hook_process.py, all
 in one folder (the hook finds the five outside_hook files beside itself), the guard mod's command check copies in
-guard/, joins.ts, config.ts, board.ts and woken.ts (index.ts imports them), and a generated session-command.json {python,
+guard/, joins.ts, config.ts, board.ts, woken.ts, filetools.ts (index.ts imports them), and a generated session-command.json {python,
 prefix, sessions}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent folder) -> skipped, one line.
 sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall (python and prefix: the machine
 list's interpreter and the Claude tree's sessions.py); the verb takes the Python that runs it and pi-command.json
@@ -24,9 +24,11 @@ COMMAND_FILE = 'session-command.json'  # pi/sinter-session/config.ts CONFIG; pi_
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
 GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
 GUARD = ('ansic.ts', 'brackets.ts', 'broadpytest.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
-         'folders.ts', 'heredocs.ts', 'names.ts', 'refs.ts', 'rules.ts', 'shell.ts', 'typed.ts')
+         'folders.ts', 'heredocs.ts', 'names.ts', 'refs.ts', 'rules.ts', 'shell.ts', 'toolfiles.ts',
+         'typed.ts')
 JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
-EXTENSION_PARTS = ('config.ts', 'board.ts', 'woken.ts')  # index.ts imports each: config, board events, woken check
+# index.ts imports each: config, board events, woken check, file tools' paths
+EXTENSION_PARTS = ('config.ts', 'board.ts', 'woken.ts', 'filetools.ts')
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_paths.py': 'outside_hook_paths.py',
            'outside_hook_cost.py': 'outside_hook_cost.py', 'outside_hook_plan.py': 'outside_hook_plan.py',
            'outside_hook_process.py': 'outside_hook_process.py', 'outside_hook_privacy.py': 'outside_hook_privacy.py',
@@ -70,6 +72,9 @@ PREFIX_UNSAFE = ('Pi session extension not installed: the command prefix {prefix
                  'and ~ past its first character. Use an interpreter and a Claude config path made of those (an 8.3 '
                  'short name avoids a space).')
 WRITE_FAILED = 'Pi session extension: could not write {path} ({error}). Files written before it: {names}.'
+PI_RECORD = 'sinter/installed.json'  # under the agent folder: Pi's own install (= sinterlib/pi_harness.RECORD_ID)
+PI_OWNS = ("Pi session extension: Pi's own Sinter install ({record}) keeps it, so this command leaves it alone: run "
+           '`python sinter.py {verb} --harness pi` in the Sinter checkout instead. Nothing was written.')
 
 
 class InstallRefused(Exception):
@@ -156,6 +161,12 @@ def wanted(skill: Path, python: str, prefix: str, sessions: str) -> dict[str, by
     return files
 
 
+def pi_record(agent: Path) -> Path | None:
+    """Pi's own install record in `agent` when there (a broken link counts): that install owns the extension."""
+    path = agent / PI_RECORD
+    return path if path.exists() or path.is_symlink() else None
+
+
 def absent_line(agent: Path) -> str | None:
     """PI_ABSENT when Pi's agent folder is not there; else None."""
     return None if agent.is_dir() else PI_ABSENT.format(agent=agent.as_posix())
@@ -225,8 +236,11 @@ def uninstall(agent: Path, *, apply: bool) -> list[str]:
 
 def run_verb(env: Mapping[str, str], skill: Path, python: str, *, plan: bool, remove: bool) -> list[str]:
     """`pi install-session`: Pi's agent folder from env (core.pi_agent_dir); ValueError for an unusable
-    PI_CODING_AGENT_DIR, InstallRefused as install."""
+    PI_CODING_AGENT_DIR, InstallRefused as install, and PI_OWNS (plan or not) while Pi's own install records it."""
     agent = core.pi_agent_dir(env)
+    record = pi_record(agent)
+    if record is not None:
+        raise InstallRefused(PI_OWNS.format(record=record.as_posix(), verb='uninstall' if remove else 'install'))
     if remove:
         return uninstall(agent, apply=not plan)
     return install(agent, skill, python, verb_prefix(skill, python), apply=not plan,

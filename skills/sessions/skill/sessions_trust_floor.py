@@ -5,7 +5,7 @@ else the marker `<root>/.sinter-project` (`marker:<32 hex>`), minted unwritten a
 after the helper applied the batch. A floor applies at its recorded roots only (outside_hook_store).
 
 A privacy.json mark is unconfirmed while the floor pinned at its root lacks it or holds it lower; it counts `restricted`
-till then (j277 level_of). One admin prompt (sessions_trust_change helper batch) per verb, terminal only: `privacy
+till then (level_of). Only `lower` and `unmark` send a level below the stored one. One admin prompt (sessions_trust_change helper batch) per verb, terminal only: `privacy
 confirm [PATH...]`, `privacy lower PATH --level L`, `privacy unmark` of a floor-held mark; `privacy mark` in the owner's
 terminal offers it at once (Q-B). Each batch offers the root's other unconfirmed marks. No trusted store: `lower` and
 `unmark` write privacy.json alone, terminal only (spec D2); `confirm` refuses. A linked worktree (`.git` file)
@@ -39,7 +39,7 @@ import outside_hook_store as store_reader
 import sessions_privacy as privacy_verbs
 import sessions_privacy_mark as marks
 import sessions_trust_change as trust_change
-from outside_hook_privacy import CONFIG, LEVELS, ConfigUnreadable, Level, StoreView, level_rank, marks_at
+from outside_hook_privacy import CONFIG, LEVELS, ConfigUnreadable, Level, StoreView, level_rank, marks_at, one_form
 from privacy_hooks_install import CHANGED, Change as FileChange, apply_changes
 from sessions_base import Refusal, config_root
 from sessions_privacy_paths import _literal, _same, mark_pattern
@@ -155,7 +155,7 @@ def _key(path: str) -> str:
 
 
 def _folded(pattern: str) -> str:
-    return pattern.casefold() if PLATFORM in ('win32', 'darwin') else pattern
+    return one_form(pattern, PLATFORM in ('win32', 'darwin'))
 
 
 def unconfirmed(root: Path, store: StoreView) -> list[str]:
@@ -198,15 +198,16 @@ def _raw_marks(store: StoreView, project: str) -> dict[str, Level | None]:
 
 
 def floor_changes(root: Path, store: StoreView, paths: Iterable[str], new: Level | None) -> list[Change]:
-    """Floor changes setting each path to `new` (None = unmark) at `root`, plus a `floor-root` when the root is not
-    yet pinned: a new record, or the project's record re-pointed here (old roots still holding it kept)."""
+    """Floor changes setting each path to `new` (None = unmark; one stored higher stays) at `root`, plus a `floor-root`
+    when the root is not yet pinned: a new record, or the project's re-pointed here (old roots still holding it kept)."""
     return floor_batch(Path(root), store, {path: new for path in paths})
 
 
 def floor_batch(root: Path, store: StoreView, targets: Mapping[str, Level | None],
-                minted: dict[str, str] | None = None) -> list[Change]:
+                minted: dict[str, str] | None = None, lowers: bool = False) -> list[Change]:
     """Floor changes setting each target pattern at `root` to its level (None = unmark), plus the `floor-root` that
-    pins `root` when needed. `minted`: the batch's new marker id per root, shared by a verb and its offer (T9 review
+    pins `root` when needed. Without `lowers` a pattern stored higher keeps that level, wherever the project is pinned:
+    a second clone's privacy.json is no word to lower it. `minted`: the batch's new marker id per root, shared by a verb and its offer (T9 review
     I1: one id per batch)."""
     if os.path.isfile(os.path.join(root, '.git')):
         raise Refusal(WORKTREE)
@@ -229,7 +230,10 @@ def floor_batch(root: Path, store: StoreView, targets: Mapping[str, Level | None
                         'new': [*kept, real]})
         pinned = real
     held = _raw_marks(store, project) if record else {}
+    levels = {} if lowers else _stored_levels(root, store, project)
     for path, new in targets.items():
+        if new is not None:
+            new = max(new, levels.get(_folded(path), new), key=level_rank)
         stored = next((pattern for pattern in held if _folded(pattern) == _folded(path)), path)
         if held.get(stored) != new:
             changes.append({'kind': 'floor', 'project': project, 'root': pinned, 'path': stored,
@@ -239,9 +243,20 @@ def floor_batch(root: Path, store: StoreView, targets: Mapping[str, Level | None
     return changes
 
 
+def _stored_levels(root: Path, store: StoreView, project: str | None) -> dict[str, Level]:
+    """Folded pattern -> level the store holds for `root`: the floor pinned there, else `project`'s, pinned elsewhere."""
+    pinned = store.floor_for_root(Path(root)) if store.trusted else None
+    marks = pinned.marks if pinned else next(
+        (record.marks for record in _records(store) if project is not None and record.project == project), {})
+    levels: dict[str, Level] = {}
+    for pattern, level in marks.items():
+        levels[_folded(pattern)] = max(levels.get(_folded(pattern), level), level, key=level_rank)
+    return levels
+
+
 def offer_unconfirmed(roots: Iterable[Path], store: StoreView | None = None, skip: Collection[str] = (),
                       minted: dict[str, str] | None = None) -> list[Change]:
-    """Every elevated verb: the roots' unconfirmed marks (but `skip`), at their privacy.json levels, joining its
+    """Every elevated verb: the roots' unconfirmed marks (but `skip`), at floor_batch's levels, joining its
     batch when the owner says yes; else none. A worktree or unreadable config offers nothing. `minted`: the verb's
     (floor_batch)."""
     view = store if store is not None else privacy.current_store(PLATFORM)
@@ -395,13 +410,6 @@ def _write(path: Path, text: str) -> None:
         raise Refusal(f'{path.name}: {CHANGED}')
 
 
-def _floor_level(top: Path, store: StoreView, pattern: str) -> Level | None:
-    """The level the floor pinned at `top` holds for `pattern`; None: no trusted store, or not held."""
-    pinned = store.floor_for_root(Path(top)) if store.trusted else None
-    return next((level for held, level in (pinned.marks if pinned else {}).items()
-                 if _folded(held) == _folded(pattern)), None)
-
-
 def stored_pattern(top: Path, target: str) -> str:
     """The privacy.json pattern `target` names: as stored, or a path as mark stores it (as unmark finds it)."""
     patterns = list(file_levels(top))
@@ -466,18 +474,15 @@ def run_privacy_floor(root: Path, env: Mapping[str, str], now: datetime, args: a
             targets = named or unconfirmed(top, store)
         except ConfigUnreadable as why:
             raise Refusal(f'{CONFIG} cannot be read ({why})') from None
-        # confirm never lowers a floor: max(file, floor); only `lower` brings one down
-        raised = {pattern: max(levels[pattern], _floor_level(top, store, pattern) or levels[pattern], key=level_rank)
-                  for pattern in targets}
-        batch = floor_batch(top, store, raised, minted)
+        batch = floor_batch(top, store, {pattern: levels[pattern] for pattern in targets}, minted)
         batch += offer_unconfirmed([top], store, skip=targets, minted=minted) if named else []
         if not batch:
             print('privacy confirm: nothing to confirm (every mark is in the floor at its level)')
             return 0
         return _finish(top, env, batch)
     pattern = stored_pattern(top, args.target)
-    held = _floor_level(top, store, pattern)
-    current = max(levels[pattern], held or levels[pattern], key=level_rank)  # review M3: the effective level
+    held = _stored_levels(top, store, project_id(top)) if store.trusted else {}
+    current = max(levels[pattern], held.get(_folded(pattern), levels[pattern]), key=level_rank)  # review M3: effective
     if level_rank(args.level) >= level_rank(current):
         raise Refusal(f'{args.level} is not below the mark\'s {current}: raising is sessions.py privacy mark '
                       f'PATH --level L --apply')
@@ -486,7 +491,7 @@ def run_privacy_floor(root: Path, env: Mapping[str, str], now: datetime, args: a
         print(no_store_text(store, lowering=True))
         refresh_guard_paths(env, [top])
         return 0
-    batch = floor_batch(top, store, {pattern: args.level}, minted)
+    batch = floor_batch(top, store, {pattern: args.level}, minted, lowers=True)
     batch += offer_unconfirmed([top], store, skip=[pattern], minted=minted)
     return _finish(top, env, batch, after=lambda: _set_level(top, pattern, args.level))
 
@@ -497,7 +502,7 @@ def after_mark(top: Path, env: Mapping[str, str], pattern: str) -> None:
     refresh_guard_paths(env, [top])
     import sessions_directory  # deferred: large
     try:
-        sessions_directory._terminal_only(env)
+        sessions_directory._terminal_only(env, can_ask=False)
     except Refusal:
         return  # a session's mark stays unconfirmed; the next elevated verb offers it
     store = privacy.current_store(PLATFORM)

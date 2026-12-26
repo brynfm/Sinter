@@ -32,11 +32,12 @@ def _pattern(template: str, **fields: str) -> str:
                    for text, field, _, _ in string.Formatter().parse(template))
 
 
+MERGE_BACK = 'back from {target} (merge {number} undone)'  # a job whose merge was undone
 _LINK = '|'.join(_pattern(template) for template in (LINK_PROJECT, LINK_PHASE, LINK_PHASE_SET))
 # Bookkeeping notes (spec B.1 + CURRENT_NOTE): a row with one of these never restarts a job's untouched clock
 ADMIN_NOTES: tuple[re.Pattern, ...] = (
     *(re.compile(_pattern(template)) for template in (NEW_NOTE, MOVED_TO, MOVED_NOTE, MERGE_MOVED, MOVE_NOTE,
-                                                      QUEUED_TO, CLEARED_NOTE, STAGE_2_NOTE, CURRENT_NOTE,
+                                                      QUEUED_TO, CLEARED_NOTE, STAGE_2_NOTE, CURRENT_NOTE, MERGE_BACK,
                                                       TO_TRIAGE_NOTE)),  # F1's flag: never restarts the clock
     re.compile(_pattern(LINK_BY, change=f'(?:{_LINK})(?:, (?:{_LINK}))*')))
 _KEPT = re.compile(_pattern(KEPT_NOTE))

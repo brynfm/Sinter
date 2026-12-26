@@ -22,7 +22,7 @@ class StoreUnfit(store.StoreError):
 @contextlib.contextmanager
 def foreign_reading(path: Path) -> Iterator[store.Connection | None]:
     """One read transaction on another project's database at `path`, opened mode=ro (store.connect quotes the
-    path in the URI). None: no file (none made) or never filled (version 0: its JSON files are read). Any schema
+    path in the URI). None: no file (none made) or never filled (version 0). Any schema
     is read as it is, older or newer, never upgraded; what the reader cannot fit raises StoreUnfit. A database
     in WAL mode is not opened: a read-only open would make its -wal and -shm files (StoreReadOnly)."""
     if not path.is_file():

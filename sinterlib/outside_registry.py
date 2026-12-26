@@ -5,6 +5,7 @@ Ages are the host's own times, never the author's. Addresses are built here from
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,8 @@ WHEEL_INFO = re.compile(r'([^/-]+)-([^/-]+)\.(dist-info|data)/')
 MAX_ANSWER = 60_000_000  # bytes of JSON; a long-lived package's full record is a few
 NPM = 'https://registry.npmjs.org/'
 DEPENDENCIES = ('peerDependencies', 'dependencies', 'optionalDependencies')  # npm installs all; the last one naming a package counts
+RUN_AT_INSTALL = ('preinstall', 'install', 'postinstall')  # of a package's scripts
+BUILDS = 'node-gyp rebuild'  # the install script npm puts in the record of a package with a binding.gyp
 DEPRECATED = 200  # characters of a version's deprecation text
 DEPRECATED_SHOWN = 20  # versions
 CHANGED = 'changed after publication'
@@ -174,11 +177,17 @@ def _integrity(version: Any) -> str:
     hashes = [part for part in found.split() if SHA512.fullmatch(part)] if isinstance(found, str) else []
     if len(hashes) != 1:
         raise Refusal('a version without a sha512')
+    if found.count('sha512-') != 1:  # npm takes a package that fits any of them, one with options behind it too
+        raise Refusal('a version with two sha512')
     return hashes[0]
 
 
+def _address(name: str, version: str) -> str:
+    return f'{NPM}{name}/-/{name.rsplit("/", 1)[-1]}-{version}.tgz'
+
+
 def _tarball(get: Get, name: str, version: str) -> bytes:
-    return get(f'{NPM}{name}/-/{name.rsplit("/", 1)[-1]}-{version}.tgz')
+    return get(_address(name, version))
 
 
 def look_npm(row: Row, caps: Caps, now: datetime, get: Get, pinned: str) -> Look:
@@ -209,7 +218,7 @@ def npm_trees(row: Row, old: str, old_hash: str, take: Candidate, get: Get) -> t
         raise Refusal('the pinned version is gone upstream')
     before = _unpacked(_pinned(_tarball(get, row.upstream, old), old_hash, _integrity(versions[old]), 'tgz'))
     after = _unpacked(_checked(_tarball(get, row.upstream, take.version), take.hash, 'tgz'))
-    _agree(versions.get(take.version), after)
+    _agree(versions.get(take.version), after, _address(row.upstream, take.version))
     trees = []
     for version, main in ((old, before), (take.version, after)):
         parts = [_shipped(row, main)]
@@ -219,7 +228,7 @@ def npm_trees(row: Row, old: str, old_hash: str, take: Candidate, get: Get) -> t
             record = answer(get, f'{_package(name)}/{wanted}')
             extra = _unpacked(_checked(_tarball(get, name, wanted), _integrity(record), 'tgz'))
             if version == take.version:
-                _agree(record, extra)
+                _agree(record, extra, _address(name, wanted))
                 if any(taken.get(other, needs) != needs for other, needs in _wants(record).items()):
                     raise Refusal('the packages it ships with want two versions of one of them')
             parts.append(_renamed(extra, lambda path, name=name: f'node_modules/{name}/{path}'))
@@ -230,8 +239,11 @@ def npm_trees(row: Row, old: str, old_hash: str, take: Candidate, get: Get) -> t
 
 def _wants(record: Any) -> dict:
     record = _object(record, 'the version')
-    return {name: wanted for kind in DEPENDENCIES if isinstance(record.get(kind), dict)
-            for name, wanted in record[kind].items()}
+    for kind in DEPENDENCIES:
+        wants = record.get(kind, {})
+        if not isinstance(wants, dict) or not all(isinstance(wanted, str) for wanted in wants.values()):
+            raise Refusal(f'{kind} that are no plain list of names and versions')
+    return {name: wanted for kind in DEPENDENCIES for name, wanted in record.get(kind, {}).items()}
 
 
 def _dependency(record: Any, name: str, get: Get) -> str:
@@ -244,15 +256,66 @@ def _dependency(record: Any, name: str, get: Get) -> str:
     return wants[name]
 
 
-def _agree(record: Any, tree: Tree) -> None:
-    """npm installs what the registry's record names; only the package's own file is scanned for it."""
+def _agree(record: Any, tree: Tree, address: str) -> None:
+    """npm goes by the registry's record: where the package lies, what it installs beside it, runs and puts on the PATH.
+    Only the package's own file is scanned for that, so the record may name nothing the file does not."""
+    record = _object(record, 'the version')
+    if _object(record.get('dist'), 'a download').get('tarball') != address:
+        raise Refusal('the registry names another address for the package')
     try:
         own = json.loads(tree.read('package.json')) if 'package.json' in tree.hashes else {}
     except (ValueError, RecursionError):
         own = {}
-    own = _wants(own) if isinstance(own, dict) else {}
-    if any(own.get(name) != wanted for name, wanted in _wants(record).items()):
+    own = own if isinstance(own, dict) else {}
+    wants, listed = _wants(own), _wants(record)
+    if any(wants.get(name) != wanted for name, wanted in listed.items()) or \
+            _optional_peers(own) & set(listed) - _optional_peers(record) or \
+            record.get('acceptDependencies') not in (None, {}, own.get('acceptDependencies')):
         raise Refusal('the registry names other dependencies than the package itself')
+    if _bundled(own) - _bundled(record) or \
+            'npm-shrinkwrap.json' in tree.hashes and record.get('_hasShrinkwrap') is not True:
+        raise Refusal('the registry leaves out dependencies the package brings along')
+    scripts, run = _plain_map(own.get('scripts')), _plain_map(record.get('scripts'))
+    if 'binding.gyp' in tree.hashes and not scripts.keys() & {'preinstall', 'install'}:
+        scripts['install'] = BUILDS
+    if any(name in run and run[name] != scripts.get(name) for name in RUN_AT_INSTALL):
+        raise Refusal('the registry names other install scripts than the package itself')
+    if _commands(record, tree).items() - _commands(own, tree).items():
+        raise Refusal('the registry names other commands than the package itself')
+
+
+def _plain_map(value: Any) -> dict[str, str]:
+    """What npm keeps of a list of names and texts."""
+    return {name: text for name, text in value.items() if isinstance(text, str)} if isinstance(value, dict) else {}
+
+
+def _optional_peers(about: dict) -> set[str]:
+    meta = about.get('peerDependenciesMeta')
+    return {name for name, says in meta.items() if isinstance(says, dict) and says.get('optional')} \
+        if isinstance(meta, dict) else set()
+
+
+def _bundled(about: dict) -> set[str]:
+    named = about.get('bundleDependencies', about.get('bundledDependencies'))
+    if named is True:
+        return set(_plain_map(about.get('dependencies')))
+    return {name for name in named if isinstance(name, str)} if isinstance(named, (list, dict)) else set()
+
+
+def _commands(about: dict, tree: Tree) -> dict[str, str]:
+    """Command -> file, as npm links them: `bin` as one path or a map, else each file below `directories.bin`."""
+    named, folders = about.get('bin'), about.get('directories')
+    if isinstance(named, str):
+        named = {str(about.get('name')): named}
+    if not named and isinstance(folders, dict) and isinstance(folders.get('bin'), str):
+        inside = f'{_inside(folders["bin"])}/'.lstrip('/')
+        named = {path.rsplit('/', 1)[-1]: path for path in tree.hashes if path.startswith(inside)}
+    return {re.split(r'[\\/:]', name)[-1]: _inside(path) for name, path in _plain_map(named).items()}
+
+
+def _inside(path: str) -> str:
+    """As npm takes a path of a package: `./x`, `/x` and `../x` are all x."""
+    return posixpath.normpath('/' + path.replace('\\', '/')).lstrip('/')
 
 
 def _unpacked(tree: Tree) -> Tree:

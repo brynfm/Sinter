@@ -1,7 +1,8 @@
 # testing: run what a change can affect; reuse a passed run on identical content
 
-Two tiers: when a job is finished, once, the tests a change can affect (none while building; after a failure only
-what failed); the whole suite at key moments (a release, going to production, the user asks). A test checks one behaviour at the least cost: an injected clock, a small
+Three tiers: when a job is finished, once, the tests a change can affect (none while building; after a failure only
+what failed); the main run, the top seam tests (`main: true` in the map, at most half of all; none marked: the whole
+suite), for a release, before irreversible work, or when the user asks; the whole suite only before production. A test checks one behaviour at the least cost: an injected clock, a small
 input; whole-system tests (a real server, a full app) belong to the full tier only.
 
 ## In chat
@@ -22,12 +23,14 @@ No repository or test runner here: choose tests by reading the change.
 `.claude/tests.json`; none yet -> read `<skill folder>/adopt.md` and write one.
 
 - `python <skill folder>/testing.py run --since <BASE>`: the targets the paths changed since BASE (dirty and untracked
-  included) can affect; per step and at task end. BASE = the commit the work started from.
+  included) can affect; once, when the job is finished. BASE = the commit the work started from.
 - `python <skill folder>/testing.py run --target NAME...`: exactly these targets, never escalates.
 - `python <skill folder>/testing.py run --one TARGET TEST`: one named test through the target's `one` command; unrecorded.
 - `python <skill folder>/testing.py run --plan`: what would run, what is reused, the expected time; runs nothing. Use
   it before a long run.
-- `python <skill folder>/testing.py run --full`: every target (a pass on identical code is reused), at key moments only.
+- `python <skill folder>/testing.py run --main`: the targets marked `main: true`; an error when none is.
+- `python <skill folder>/testing.py run --full`: every target (a pass on identical code is reused), before production, or
+  as the main run when no target is marked `main: true`.
 - `python <skill folder>/testing.py check-map`: every file's category; exit 1 while any path matches no target,
   `full_on` or `no_tests`.
 - `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.
@@ -59,6 +62,6 @@ Flags in a run's output:
   machine (run it again once).
 - FELL BACK: changed paths no target claims forced the full tier. Map them (a target's `paths` or `inputs`,
   `full_on`, `no_tests`), then `check-map` until it exits 0.
-- CHECK DUE: 30 days since the map's last routine check, or a flag raised since. Fix what the other flags name; say
+- CHECK DUE: 30 days or many test minutes since the map's last routine check, or a flag raised since. Fix what the other flags name; say
   in the report that it is due. In a cloud session no routine check has run, so CHECK DUE means a flag above was
   raised in this session: fix what it names; say in the report that it is due.

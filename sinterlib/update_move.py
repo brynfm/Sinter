@@ -8,10 +8,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sinterlib import config, proven, update, update_check
+from sinterlib import config, main_tool, proven, update, update_check
+from sinterlib.own_command import sinter_command
 from sinterlib.process import pass_through_kwargs, Ran
 
 ALREADY_RUNNING = 'An update is already running.'
+NO_LOCK = ('Refused: the lock {path} could not be made ({error}), so an update running at the same time would go unseen. '
+           'Check that you can write to that folder, then run this again. Nothing changed.')
 STATUS_SHOWN = 10  # lines of git status --short in a failure report
 GIT_SHOWN = 5  # lines of git's own message in a failure report (the files it names follow its first line)
 NO_BRANCH_MOVED = ' No branch moved.'
@@ -32,8 +35,12 @@ def run_install(clone: Path, harness: str, env) -> int:
 
 def apply(clone: Path, env, run_install=run_install, now=datetime.now) -> int:
     """One apply at a time (a lock beside the check's): survey, move, install. Exit: 1 when another apply runs, on a
-    refusal or a failed move (no install then), else the first non-zero install exit, else 0."""
-    lock = update_check.take_apply_lock(env, datetime.now(timezone.utc))
+    refusal or a failed move (no install then), or when a tool's install failed (the others still ran)."""
+    try:
+        lock = update_check.take_apply_lock(env, datetime.now(timezone.utc))
+    except OSError as error:
+        print(NO_LOCK.format(path=config.posix(update_check.apply_lock_path(env)), error=error.strerror or error))
+        return 1
     if lock is None:
         print(ALREADY_RUNNING)
         return 1
@@ -61,19 +68,27 @@ def _apply(clone: Path, env, run_install, now) -> int:
     else:
         try:
             _fetch(clone, env, situation)
-        except config.Refusal as refusal:
+            _move(clone, env, situation, now)
+        except config.Refusal as refusal:  # each before the first branch moves
             print(refusal)
             return 1
-        try:
-            _move(clone, env, situation, now)
         except Stopped as stopped:
             if str(stopped):
                 print(stopped, file=sys.stderr)
             return 1
-    codes = [run_install(clone, harness, env) for harness in harnesses]
-    if update.codex_names_clone(clone, env):  # I1: never installed here; its own command, on the owner's yes
-        print(update.CODEX_NOT_UPDATED)
-    return next((code for code in codes if code != 0), 0)
+    failed = []
+    for harness in harnesses:
+        if harness == config.PI and config.CLAUDE in failed:  # its extension runs Claude Code's sessions.py
+            print(update.PI_WAITS)
+        elif run_install(clone, harness, env) != 0:
+            failed.append(harness)
+    skipped = update.pi_skipped_line(clone, env)
+    if skipped:
+        print(skipped)
+    for harness in failed:  # after the last install's own lines
+        print(update.INSTALL_FAILED.format(name=config.TOOL_NAMES[harness],
+                                           command=sinter_command(f'install --harness {harness} --apply')))
+    return 1 if failed else 0
 
 
 def _finish_current(clone: Path, env, situation: update.Situation) -> None:
@@ -111,19 +126,20 @@ def _fetch(clone: Path, env, situation: update.Situation) -> None:
     if fetched is None or fetched.code != 0:
         raise config.Refusal(f'Refused: git could not reach origin: {update.first_line(fetched)}. Run git fetch '
                              'origin once by hand if it needs you to sign in.' + NO_BRANCH_MOVED)
-    if not situation.good_live and update.commit_at(clone, env, proven.ORIGIN_GOOD):  # prune skips unlisted refs
+    if not situation.good_live and update.commit_at(clone, env, proven.ORIGIN_GOOD, NO_BRANCH_MOVED):
+        # prune skips unlisted refs
         ran = update.git(clone, 'update-ref', '-d', proven.ORIGIN_GOOD, env=env, kind='move')
         if ran is None or ran.code != 0:
             raise config.Refusal(f"Refused: git could not forget origin's old good: {update.first_line(ran)}." +
                                  NO_BRANCH_MOVED)
-    if update.commit_at(clone, env, f'refs/remotes/origin/{branch}') != target:
+    if update.commit_at(clone, env, f'refs/remotes/origin/{branch}', NO_BRANCH_MOVED) != target:
         raise config.Refusal('Refused: origin moved during the update: run it again.' + NO_BRANCH_MOVED)
 
 
 def _backup_name(clone: Path, env, now) -> str:
     base = update.BACKUP_PREFIX + now().strftime('%Y%m%d-%H%M%S')
     name, number = base, 1
-    while update.commit_at(clone, env, f'refs/heads/{name}'):
+    while update.commit_at(clone, env, f'refs/heads/{name}', NO_BRANCH_MOVED):
         number += 1
         name = f'{base}-{number}'
     return name
@@ -140,7 +156,7 @@ def _move(clone: Path, env, situation: update.Situation, now) -> None:
         print(REPLACED.format(name=backup))  # now: a stop or a git still running later must not hide it
         undo_to = backup
     if situation.kind == 'forward' and situation.branch == branch:
-        _step(clone, env, undo_to, 'merge', '--ff-only', target)
+        _step(clone, env, undo_to, 'merge', '--ff-only', '--no-overwrite-ignore', target)
     else:  # main -> live good, good -> main, or a replaced history: local <branch> holds nothing own (step 7)
         _step(clone, env, undo_to, 'switch', '-C', branch, target)
     upstream = f'--set-upstream-to=origin/{branch}'
@@ -152,7 +168,7 @@ def _move(clone: Path, env, situation: update.Situation, now) -> None:
                       f'{update.first_line(ran)}. Nothing was installed. Set it: git branch {upstream} {branch}; '
                       'then python sinter.py update --apply installs.')
     print(f'Updated {branch} to {target[:7]}.')
-    if not situation.good_live and branch != 'good' and update.commit_at(clone, env, proven.GOOD):
+    if not situation.good_live and branch != 'good' and situation.local_good:
         _drop_old_good(clone, env)
 
 
@@ -171,7 +187,7 @@ def _failure(clone: Path, env, what: str, ran: Ran, undo_to: str) -> str:
     said = [line.strip() for line in (ran.err + '\n' + ran.out).splitlines() if line.strip()][:GIT_SHOWN]
     lines = [f'Stopped: {what} failed: {update.first_line(ran)}. Nothing was installed.']
     lines += [f'  {line}' for line in said[1:]]
-    status = update.git(clone, 'status', '--short', env=env)
+    status = update.git(clone, 'status', '--short', '--untracked-files=normal', '--ignore-submodules=none', env=env)
     rows = []
     if status is None or status.code != 0:
         lines.append(f'git status could not run: {update.first_line(status)}')

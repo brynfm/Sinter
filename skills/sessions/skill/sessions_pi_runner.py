@@ -33,8 +33,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, Any, Callable, NoReturn
 
+import outside_hook_core as core
 import outside_hook_cost as cost
 import outside_hook_plan as plans
+import sessions_pi_git as pi_git
 import sessions_pi_models
 import sessions_pi_spend
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
@@ -43,9 +45,11 @@ from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
 from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
                              end_own_job, job_stance)
 from sessions_pi_billing import api_billed, run_budget
+from sessions_pi_clone import CONTEXT_FILES
 from sessions_pi_fingerprint import observe_reply
 from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, claim_start,
                                commit_identity, load_models, read_ledger, read_run, runs, start_lock, write_record)
+from sessions_pi_store import refuse_led_out
 from sessions_store import sanitize, title_of
 
 PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
@@ -58,6 +62,8 @@ PRIVATE_WORKER_MD = PI_DIR / 'private-worker.md'  # j277 D23: a private run's sy
 PRIVATE_FAILED = 'worker-failed'  # = sessions_pi_private REASONS value: a private record's reason is an enum only
 PI_PACKAGE_NAME = '@earendil-works/pi-coding-agent'
 PI_LEAST = (1, 7, 0)  # spec: Pi >= 1.7.0, major 1
+PI_NEWER = ('Pi {found} is newer than the tested {least} to below {below}: the check that keeps the run in its folder may '
+            'miss a file; tell the user.')
 WORKER_TOOLS = 'read,grep,find,ls,edit,write'
 READ_ONLY_TOOLS = 'read,grep,find,ls'
 TOKEN_KEYS = ('input', 'output', 'cacheRead', 'cacheWrite')
@@ -129,6 +135,17 @@ def pi_version_meets(version: str) -> bool:
     found = re.match(r'(\d+)\.(\d+)\.(\d+)', version)
     parts = tuple(int(part) for part in found.groups()) if found else ()
     return bool(parts) and parts[0] == PI_LEAST[0] and parts >= PI_LEAST
+
+
+def newer_line() -> str | None:
+    """What `pi run` adds when Pi is past the versions its path checks were proven with; the run goes on."""
+    command = sessions_pi_models.pi_command() if PI_COMMAND is None else None
+    version = sessions_pi_models.pi_package_version(Path(command[1])) if command is not None else None
+    found = re.match(r'(\d+)\.(\d+)\.(\d+)', version or '')
+    if found is None or tuple(int(part) for part in found.groups()) < core.PI_TESTED_BELOW:
+        return None
+    least, below = ('.'.join(map(str, version)) for version in (core.PI_TESTED_FROM, core.PI_TESTED_BELOW))
+    return PI_NEWER.format(found=found[0], least=least, below=below)
 
 
 def pi_cli() -> Path:
@@ -391,9 +408,11 @@ class _Runner:
         return self.runs / f'{self.run}.{suffix}'
 
     def pi_env(self) -> dict[str, str]:
-        """Pi's env alone: a local run's key added (D1); the test command and git keep self.env without it."""
+        """Pi's env alone: a local run's key added (D1). Pi asks for `rg` and `fd` by name: Windows must not take the
+        clone's own first. The test command (`gradlew test`) and git keep self.env without either."""
         import sessions_pi_run_local  # j272: lazy, it imports parts after this one
-        return sessions_pi_run_local.pi_env(self.env, self.record, os.environ)
+        env = sessions_pi_run_local.pi_env(self.env, self.record, os.environ)
+        return {**env, 'NoDefaultCurrentDirectoryInExePath': '1'} if sys.platform == 'win32' else env
 
     def go(self) -> int:
         view = read_run(self.state, self.run)
@@ -521,7 +540,12 @@ class _Runner:
 
     # seams of pi_round (PF11): a private run overrides them
     def guard_private(self) -> None:
-        """A check before each Pi start; raises _Ended, nothing started. A clone run has none."""
+        """A check before each Pi start; raises _Ended, nothing started. A clone run: its context files, which the last
+        round or its tests could have made links."""
+        try:
+            refuse_led_out(self.pi_cwd(), CONTEXT_FILES)
+        except Refusal as error:
+            raise _Ended('failed', str(error)) from None
 
     def guard_private_file(self) -> Path | None:
         """The guard's --private config (j277 S6); a clone run has none."""
@@ -665,9 +689,8 @@ class _Runner:
         return code
 
     def git(self, *args: str) -> subprocess.CompletedProcess[str]:
-        done = subprocess.run(['git', *args], cwd=self.record['clone'], env=self.env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=GIT_SECONDS,
-                              creationflags=_NO_WINDOW)
+        done = pi_git.run(self.record['clone'], *args, seconds=GIT_SECONDS, env=self.env,
+                          own=True)  # the worker's own clone, whose tests ran just before
         if done.returncode != 0:
             verb = next(arg for index, arg in enumerate(args) if arg != '-c' and args[index - 1:index] != ('-c',))
             raise _Ended('failed', GIT_FAILED.format(verb=verb, detail=_cut(done.stderr or done.stdout)))

@@ -253,7 +253,7 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
 export const paneReadError = (ran: { exitCode: number; stderr: string }) => {
   if (ran.exitCode === 0) return 'here --json printed no JSON'
   const said = ran.stderr.trim().split('\n').at(-1)?.trim().slice(0, 200) ?? ''
-  const older = said.includes('unrecognized arguments') ? ' (sessions.py is older than the mod: run sinter.py install)' : ''
+  const older = said.includes('unrecognized arguments') ? ' (sessions.py is older than the mod: run sinter.py install --harness claude)' : ''
   return `here --json exit ${ran.exitCode}${said ? `: ${said}` : ''}${older}`
 }
 

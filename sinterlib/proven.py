@@ -3,12 +3,16 @@ forward only); other machines install only what origin/good holds, else --unprov
 Never fetches, never pushes. j741 D2 (O8): a proof soaks SOAK_SECONDS (reflog time of the canary's proven entry, never
 commit time) before it is shared: `sessions.py push-main` moves origin/good, `sinter.py publish` the public repo, each to
 soaked_good. The installed skill cannot import this file: sessions_push_good.py holds twins (tests/test_proven.py)."""
+import os
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sinterlib import git_start
 from sinterlib.config import CLAUDE, NEVER_INSTALLED
+from sinterlib.pack import shown_paths
 from sinterlib.old_names import OLD_PROVEN_REFLOG, OLD_SHARED_URL_KEY
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -18,8 +22,11 @@ ORIGIN_MAIN = 'refs/remotes/origin/main'  # full names: a local branch called or
 ORIGIN_GOOD = 'refs/remotes/origin/good'
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
 MOVED = 'Not proven: a commit landed during the install (install again).'
+EDITED = ('Not proven: shipped files changed during the install and are not committed ({paths}). Commit them or put them '
+          'back, then install again.')
+EDITS_UNKNOWN = 'Not proven: git could not say whether shipped files changed during the install (install again).'
 PROVEN = 'Proven: good = {short}.'
-PUBLISH_HINT = ' Publish it: python sinter.py publish.'  # j214 M8: only where the public URL is set (the maintainer)
+PUBLISH_HINT = ' Publish it: python sinter.py publish.'  # only where the public URL is set (the maintainer)
 SHARED_URL_KEY = 'sinter.sharedUrl'  # = prepush_scan.SHARED_URL_KEY (test_proven pins it): publish's URL key
 KEPT = 'Proven: {short}; good stays at {good} (it moves only forward).'
 NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
@@ -31,6 +38,7 @@ STALE_GOOD = ('origin/good is left from a replaced history (no commit in common 
               'then install again.')
 PROVEN_REFLOG = 'sinter install: proven on the canary'  # good's reflog line; publish's C4 reads it
 FORMER_PROVEN_REFLOG = OLD_PROVEN_REFLOG  # the line an old install wrote: still proof
+UNREAD = 'git could not read all of both commits here. In a partial clone: try again once its server answers.'
 REFUSED = "{line} Install it anyway only on the user's yes: --apply --unproven. Nothing was written."
 SOAK_SECONDS = 24 * 3600  # O8 (d500): a proof this old is shared; docs name proven.SOAK_SECONDS
 REFLOG_TIME = re.compile(r'@\{([0-9]+)\}\Z')  # %gd under --date=unix: good@{<unix seconds>}
@@ -43,10 +51,15 @@ def is_proven_line(subject: str) -> bool:
 
 
 def _git(sinter: Path, *args: str):
-    """git in `sinter`; None when it cannot run."""
+    """git in `sinter`; None when it cannot run. `env`: own_commits takes GIT_DIR's word, git_start alone drops it."""
     try:
+        # What reads a tree fetches one a partial clone lacks. git_start never does, and gate would take a missing
+        # origin/good tree for no origin/good: open.
+        if args[0] != 'diff-tree' and not any(word.endswith('^{tree}') for word in args):
+            return git_start.git(sinter, *args, seconds=GIT_TIMEOUT_SECONDS, env=os.environ, own=True)
         return subprocess.run(['git', '-C', str(sinter), *args], capture_output=True, timeout=GIT_TIMEOUT_SECONDS,
-                              creationflags=NO_WINDOW)
+                              creationflags=NO_WINDOW, env={**os.environ, 'GIT_NO_REPLACE_OBJECTS': '1',
+                                                            'GIT_GRAFT_FILE': git_start.NOWHERE})
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -54,6 +67,8 @@ def _git(sinter: Path, *args: str):
 def own_commits(sinter: Path, *names: str):
     """Each name's object id when `sinter` is a clone's own top folder (empty --show-prefix: a folder inside another
     repo is not its commit) and every name resolves; else None. The repo guard of the record, D3 and D4."""
+    if not os.environ.get('GIT_DIR') and not (sinter / '.git').exists():  # no clone's top folder: git not started
+        return None
     done = _git(sinter, 'rev-parse', '--show-prefix', *names)
     if done is None or done.returncode != 0:
         return None
@@ -72,7 +87,7 @@ def origin_good(sinter: Path):
 
 
 def _stale(sinter: Path, head: str, good: str) -> bool:
-    """j214 D5: origin/good shares no commit with HEAD (left from a replaced history, until a fetch --prune). Only a
+    """origin/good shares no commit with HEAD (left from a replaced history, until a fetch --prune). Only a
     full clone can tell: in a shallow one a cut history looks the same, so never stale there."""
     done = _git(sinter, 'merge-base', head, good)
     if done is None or done.returncode != 1:
@@ -112,13 +127,15 @@ def _behind(sinter: Path, good: str, head: str):
 
 
 def prove(sinter: Path, canary: bool, harness: str, dirty: list, extensions_failed: bool,
-          started: str) -> list:
+          started: str, edits: Callable[[], list[str] | None]) -> list:
     """D3, after `Check: pass`: on a canary under Claude Code, with no --uncommitted dirt and no failed extensions step,
     the installed commit moves local `good`. Proven = origin/main when HEAD's tree is its tree or HEAD only adds docs/
     to it (the proof names the pushed commit); HEAD when it is an ancestor of origin/main; else NOT_PROVEN. HEAD moved
-    by more than docs/ since `started`, HEAD as the install began: MOVED. No own repo or origin/main: nothing."""
+    by more than docs/ since `started`, HEAD as the install began: MOVED. `edits`: shipped files changed since
+    then (EDITED), None when git could not say (EDITS_UNKNOWN). No own repo or origin/main: nothing."""
     if not canary or harness != CLAUDE or dirty or extensions_failed:
         return []
+    edited = edits()  # before HEAD is read: an edit committed in between shows as MOVED
     found = own_commits(sinter, 'HEAD^{commit}', f'{ORIGIN_MAIN}^{{commit}}', 'HEAD^{tree}', f'{ORIGIN_MAIN}^{{tree}}')
     if found is None:
         return []
@@ -133,6 +150,10 @@ def prove(sinter: Path, canary: bool, harness: str, dirty: list, extensions_fail
         commit = main
     else:
         return [NOT_PROVEN]
+    if edited is None:
+        return [EDITS_UNKNOWN]
+    if edited:
+        return [EDITED.format(paths=shown_paths(edited))]
     return [_move_good(sinter, commit)]
 
 
@@ -173,26 +194,29 @@ def gate(sinter: Path, canary: bool) -> tuple:
     here = _proof_here(sinter)
     if canary or _proven_here(sinter, here):
         return [], True
-    found = own_commits(sinter, 'HEAD^{commit}', f'{ORIGIN_GOOD}^{{commit}}', 'HEAD^{tree}', f'{ORIGIN_GOOD}^{{tree}}')
+    found = own_commits(sinter, 'HEAD^{commit}', f'{ORIGIN_GOOD}^{{commit}}')
     if found is None:
         return [], True
-    head, good, head_tree, good_tree = found
-    if head_tree == good_tree or _is_ancestor(sinter, head, good) is True or docs_after(sinter, good, head):
+    head, good = found
+    trees = own_commits(sinter, 'HEAD^{tree}', f'{ORIGIN_GOOD}^{{tree}}')  # apart: none read is no clone without good
+    if trees and trees[0] == trees[1] or _is_ancestor(sinter, head, good) is True or docs_after(sinter, good, head):
         return [], True
     if _stale(sinter, head, good):
         return [STALE_GOOD], False
     count = _behind(sinter, good, head)
     behind = '' if count is None else f' ({count} commit{"" if count == 1 else "s"} behind HEAD)'
     lines = [UNPROVEN.format(head=short(head), good=short(good), behind=behind)]
-    return lines + ([PROVE_HERE_FIRST] if here else []), False
+    return lines + ([PROVE_HERE_FIRST] if here else []) + ([] if trees else [UNREAD]), False
 
 
 def _proof_here(sinter: Path):
     """Local good's commit when its newest reflog entry is the proven line and names good's tip (only prove() writes
     it: a good branch made or moved by hand opens nothing); else None."""
     tip = own_commits(sinter, f'{GOOD}^{{commit}}')
+    if tip is None:
+        return None
     done = _git(sinter, 'reflog', 'show', '-1', '--format=%H%x00%gs', GOOD, '--')
-    if tip is None or done is None or done.returncode != 0:
+    if done is None or done.returncode != 0:
         return None
     parts = done.stdout.decode(errors='replace').strip().split('\0')
     return tip[0] if len(parts) == 2 and parts[0] == tip[0] and is_proven_line(parts[1]) else None

@@ -6,7 +6,8 @@ restarts; its conversation and its name do not. This joins Claude Code's own rec
 keeps in its project: a note on what it handles, the requests it holds, and whom it waits on.
 
 It reads Claude Code's files. Of them it changes only two, on a command: setup and tidy set the conversation
-retention (cleanupPeriodDays) in ~/.claude/settings.json; tidy deletes old subagent transcripts. Else it writes only
+retention (cleanupPeriodDays) in ~/.claude/settings.json; tidy deletes old subagent transcripts, tidy --empty
+old scratch and test folders without a file. Else it writes only
 in a project that has been set up: <project>/.claude/rules/sessions.md, the agreement every session there loads, and
 <project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py), and
 the coordinator's notes (.md). Design: docs/ in the source folder.
@@ -42,7 +43,9 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
+    sessions.py push [--dry-run]                      the user's own terminal: test what is left, push this branch
     sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--no-good | --good-only] [--good-now d<N> [--check-good <sha>]] [--dry-run]  the coordinator: main to origin, on passed job runs or a full pass (j554), then good once soaked (j741)
+    sessions.py main-back [--dry-run]                 the coordinator: the main folder back on main when nothing is lost
     sessions.py push-rights [--role R on|off | --grant <session|role:R> <sha> | --revoke g<N>]  who may push besides the coordinator (j719)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
@@ -70,7 +73,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
     sessions.py role show|join|claim|release|fence|leave|check|hook|adopt-names [ROLE|POWER]   project roles (j508)
-    sessions.py msg join --label L|admit CODE|revoke MEMBER|leave|trust [on|off]|members [--json]   chat members: Codex by code or trust (S2)
+    sessions.py msg join --label L|admit CODE|admit --pressed|revoke MEMBER|leave|trust [on|off]|members [--json]   chat members: Codex by code or trust (S2)
     sessions.py msg send --to WHO --text T|--text-file F|inbox [--peek] [--after mN]|read mN|sent [--all]   messages (S2)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
@@ -80,6 +83,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR | --project DIR]   session names, see -h
     sessions.py raise --title "<line>" --text-file F  Sinter work noticed here: a report in <sinter>/issues/
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
+    sessions.py raised --done FILE --why LINE         a report closed: moved to issues/done with that line
     sessions.py busy [--json] [--own]                 free for costly work? exit 75 while a heavy program runs or load;
                                                       plain and --own: also while this session's own processes are over
     sessions.py fable [--unattended] [--json] [--refresh]   Fable or opus now (SINTER_FABLE_SHARE); --hook: PreModelSwitch
@@ -95,242 +99,9 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
 
-Code: one module per area beside this file (j207); lower parts never import higher ones, in _PARTS order. This file
-keeps check and dispatch, and imports a verb's part in that verb's branch: loading every part costs more than most verbs' own work. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
-
-    sessions_base               constants, errors, time stamps; Claude Code's records: processes
-    sessions_transcript         a conversation's transcript: find it, its title, its last request; warmth
-    sessions_process_arguments  a process's command line as started; a `claude -p` run
-    sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
-    sessions_ask_items          asks and stuck lines: grouping, whose answer they wait on (split from sessions_files)
-    sessions_files              project root, each session's own file, the database scope a command writes in
-    sessions_store              the database, sessions.db
-    sessions_upgrade_log        a store upgrade: refused under code changed on disk, else logged for rollback (j727)
-    sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
-    sessions_coordinator_store  the coordinator's record: data, queue as queued jobs, triage stamps (j478; re-exported by store)
-    sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
-    sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
-    sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
-    sessions_msg_store          schema 23's rows: chat members, messages, msg log, job harness columns (S2 D1)
-    sessions_pi_roles_migrate   schema 24: `pi:<role>` seats as project roles; a Pi chat's member row (j614 S2b)
-    sessions_msg_members        msg join, admit, revoke, leave, members; speaker: who a msg caller is (S2 D2)
-    sessions_msg_trust          msg trust: the user's one yes per project; who it lets in (S2, j686)
-    sessions_msg_task           a coordinator's task to a Codex chat: who may send it, its header and limits, open ones (S2, j686)
-    sessions_codex_places       a Codex chat's open task holds a place: rows, text, codexPlaces[], release (j774)
-    sessions_msg_ring           the doorbell: a stored message starts its Codex chat's turn (S2, j686)
-    sessions_msg_ring_due       pending rings: settle, the hour freeing, the detached msg ring child (j772)
-    sessions_codex_chats        Codex's own chat files, read only: thread id, folder, who started it (S2, j686)
-    sessions_msg                msg: the parser and the sub-verb dispatch (S2)
-    sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
-    sessions_role_seat          role claim, owner takeover, release, owner fence switch: seat moves, holder_gone (j508)
-    sessions_pi_seat            a Pi chat and a role's seat: join's refusals, owner moves to or from Pi (j614 S2b)
-    sessions_pi_pick            pi session roles: what /sinter-join with no role offers, the role to retake (j614 S2b)
-    sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
-    sessions_msg_unread         messages waiting for a session: advance's need, the unread line, held roles (S2, j684)
-    sessions_msg_send           msg send, inbox, read, sent; the message frame, caps, dedupe (S2 D3, D4)
-    sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
-    sessions_role_lines         role lines: seat state, chat mode, how each member continues a role; role show lines (j529)
-    sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
-    sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
-    sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
-    sessions_repeat             backlog copies caught, possible-repeat flags set and cleared (j478)
-    sessions_notes              notes, note: reading notes; unread lines and counts, refused rows on the board (j478)
-    sessions_fold               --replaces: old jobs folded under the new one; pickup lines, close together, unfold (j478)
-    sessions_handed             --handed-to: a design-only job closed done, handed to the job that builds it (j567)
-    sessions_tagged             untouched intake jobs tagged to triage, live; admin history notes (j478 B)
-    sessions_relabel            relabel: job <-> note in one step, who may, the owner told; reopen undoes it (j478)
-    sessions_owner              retitle: a job's new title, the old one kept in history (j478 F3)
-    sessions_when               a park or pause stamp as text: its date when not today (j478 F4)
-    sessions_agreement          the agreement's parts and rendering
-    sessions_coordination       the coordinator's file: day, grants, usage budget, queue
-    sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
-    sessions_level              the usage level: board data, plan hint, keep-level, register's line
-    sessions_fanout             fanout: split a reading job into parts, check the workers' results; go's line
-    sessions_other_usage        Codex and Antigravity usage beside the accounts, indication only; tools.json (j707)
-    sessions_pace               the places at once the week's pace allows (day --pace on)
-    sessions_spend              which tracked account to be on: spend order, switch advice
-    sessions_outside_rows       AG, Pi rows: listing, verb refusal, grant line, Pi month cost, per-harness constants
-    sessions_wake_file          a Pi row's wake file: made after the commit (grant, message, clear), its cap; grant line
-    sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
-    sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
-    sessions_caller_proof       a caller's env session id counts only when bound to the Claude process above (j676)
-    sessions_directory          who is calling; the directory of sessions: rows, warnings
-    sessions_listing            the listing's text (no command, all): columns, former names
-    sessions_background         background --hook: a session idle on its own background run is working (j291)
-    sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
-    sessions_park               parks: the data a parked session is read from (j55)
-    sessions_halt               halt: the user's stop, pause or wrap-up; every automatic send holds till resume (j765)
-    sessions_workload           each session's work and ready counts; open me (j161)
-    sessions_placement          offline preview of job requirements against a local session binding and host capabilities
-    sessions_reopen             reopen files read: an ask's held place, failed reopens, why one did not start (j427)
-    sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
-    sessions_state_dir          setup --state-dir: the state outside .claude, linked
-    sessions_state              state_dir, env_value: the state folder and settings read by old or new name (j285)
-    sessions_setup              register, setup, tidy, migrate, backup
-    sessions_projects           projects' rules: progress, date check, holds
-    sessions_project_commands   project, projects, gates
-    sessions_ask_record         ask records in a session's payload: put, scope check, unstick, lines (j414)
-    sessions_handover           backlog, wait, status, asked
-    sessions_shape_gate         a job's own close asks testing.py shape --job first, before the write
-    sessions_ask                ask: commands and questions for the user, --for, relayed answers (j414)
-    sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
-    sessions_relayed            ask --for S --answer: the coordinator's relayed answers, open-checked in the write (j377)
-    sessions_claude_md          autonomous mode's files: the CLAUDE.md decision section, the pre-push hook (j68)
-    sessions_autonomous         mode: autonomous project mode, its terminal-only switch and settings (j68)
-    sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
-    sessions_routes             routes: Claude Code's undocumented open command and link, checked per version (j347)
-    sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
-    sessions_role_choices       role selection from checked membership, capabilities and allowance pools
-    sessions_open               open: a named, briefed session under its opener; its row first, then its route (j404)
-    sessions_launch             launch: an opened session's terminal starts or resumes it; model and env rules (j404)
-    sessions_jobs               job stages a skill, plan script or gate moves
-    sessions_next               a session's next lines as jobs
-    sessions_work               queue, job, jobs, triage; job events
-    sessions_adopt              adopt, forget, recover-prompt; the handoff note (j203)
-    sessions_stale              jobs --stale: open jobs that look finished (j203)
-    sessions_triage             triage: a session's own list, close, done; triage first when due (j478 T)
-    sessions_day                day, grant, grants, park; day roll (j68); week-used readings
-    sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
-    sessions_seen               seen: when the user last looked at each session, seen.json (j209)
-    sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
-    sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
-    sessions_board_outside      the board's Pi sessions block, piSessions[] and codexSessions[] items
-    sessions_chat_view          one read model of every chat's state: board chats[], here chat (j614 S6)
-    sessions_progress           plan progress from project ledgers for the board and roadmap (j775)
-    sessions_board_jobs         jobs and projects on the text and JSON boards
-    sessions_board_activity     session activity, stuck work and close eligibility
-    sessions_board_views        board and here JSON fragments, optional summaries and test status
-    sessions_board_text         text board and here presentation
-    sessions_board              board, close-ask (j169)
-    sessions_user_view          who reads the board as the user: the process walk, no harness on it (S2 D5)
-    sessions_here               here, state; the caller's grant go reads
-    sessions_tick               tick: the coordinator mod's cycle in one run: roll, board, advance, line
-    sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
-    sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
-    sessions_publish            board --publish
-    sessions_decline            decline: the agreement's Declined roles line (j387)
-    sessions_ready              ready: the full setup's items and their fixes (j387)
-    sessions_roadmap            roadmap: the page's data and files
-    sessions_go                 go
-    sessions_decisions          the owner's decisions: go prints them, grant and queue their count
-    sessions_advance            plan, advance
-    sessions_spaces             space, survey
-    sessions_hosting            hosting signs, hosting.json cache, the brief's platform lines (j780)
-    sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
-    sessions_style              check: the work-style lines, split-board warnings (j226)
-    sessions_check              check: run_check and its lines (records, agreement, retention, spaces, sandbox, lost transcripts)
-    sessions_raised             raise, raised: Sinter work noticed in any project (j1)
-    sessions_sinter_update      the board's Sinter update line, from the update check's cache
-    sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
-    sessions_busy               busy
-    sessions_busy_top           which programs use the CPU or memory: process table snapshots
-    sessions_own_load           busy's own-tree check: threads the calling session's child processes use (j497)
-    sessions_updates            updates: Anthropic's changelog and model table against what Sinter relies on (j18)
-    sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
-    sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
-    sessions_worktrees_pi       worktrees: left Pi role trees, cleaned once clean and landed (T4b-M8)
-    sessions_worktrees_landed   worktrees, land --branch: j<N> trees removed once landed, branch kept (j548)
-    sessions_catch_up           catch-up: a job's evidence and lean; --drop: owner check, leftovers, the drop (j703)
-    sessions_catch_up_git       catch-up: own commits, paths, later commits, branches, merge-tree, job's trees (j703)
-    sessions_rename             rename-project: Sinter's stores follow a project folder rename (j187)
-    sessions_rename_names       rename-names: session names in each project's sessions.db take a new prefix (j285)
-    sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
-    sessions_tokens             tokens: the store, sinter/tokens.db, its update, the weekly summary, the view (j743)
-    sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
-    sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
-    sessions_speed              speed: delivery time per finished job, where it went, weekly trend (j616)
-    sessions_speed_roles        speed --roles: test cost per session role, place-full minutes (j791)
-    sessions_machine            machine: chats working across projects vs the machine total (j497)
-    sessions_place_full         place-full: minutes every place was full while a job waited, advance's log, the brief line (j791)
-    sessions_calls              call log: one line per command-line run; calls: the day's table
-    sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
-    sessions_key                key: the key sessions of an autonomous project, their flag (j108)
-    sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
-    sessions_process_chain      the process tree above this process: chain_state (j260 D1a), walk_chain, markers_here
-    sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
-    sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join, leave (Pi I10)
-    sessions_outside_verbs      outside harness working verbs: status, inbox, go, done, send (split from sessions_outside)
-    sessions_ag                 ag: an Antigravity chat's board row: caller check, row id, join..done (go_decision)
-    sessions_codex_gate         which forms a Codex chat may run: caller test, allowlist (_dispatch, _terminal_only)
-    sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
-    sessions_codex_text         Codex text: Claude paths in Sinter's .md -> absolute paths (the Codex install)
-    sessions_bridge             bridge: Claude rules -> .agents/rules, unsafe lines dropped; join's missing/stale check
-    sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
-    sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
-    sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
-    sessions_batch_ready        batch --ready: which neighbouring tasks are free of each other, what ties the rest
-    sessions_land_tests         land: the test run's setting (--tests on|off, its default and reason)
-    sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
-    sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
-    sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
-    sessions_merge              merge: the planner: refusals, reference lines, counts, retired names, plan id (j219)
-    sessions_closed             a folder's closed Claude Code conversations: title, id, date, size; no transcript text (j257)
-    sessions_merge_fold         merge: the database fold, one source's rows into the target by SQL (j219)
-    sessions_merge_check        merge --check: every record's orphans, counts, rename, mentions, stored state (j219)
-    sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
-    sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
-    sessions_pi_state           pi: workers' state: {pi_state}, models.json, ledger, start lock, claims, spend (j240)
-    sessions_pi_fingerprint     pi: model fingerprint: local server probe, seen-sets, lower-only reset, unstable (j325)
-    sessions_pi_spend           pi: paid spend per provider: month total (workers + Pi sessions), levels, the level file (j402)
-    sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
-    sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
-    sessions_pi_local_estimate  pi local: memory class and budget, model need estimate, pre-download refusal (j299)
-    sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
-    sessions_pi_local_fetch_named fetch --name: artefact placement, runner + companion zips, manifest, d336 (j299)
-    sessions_pi_local_fit       pi local setup --fit: local-limits.json, the start's -c, the fit rule, trial loads (j374)
-    sessions_pi_onboard         pi onboarding verbs: scan, propose, apply; their parser and dispatch (j299)
-    sessions_pi_scan            pi scan: read-only machine scan, local servers on loopback, scan.json (j299)
-    sessions_pi_smoke           pi smoke: one add_numbers tool-call request to a loopback local model (j299)
-    sessions_pi_propose         pi propose: proposal verbs, steps, the proposals folder, hash, load re-check, ask (j299)
-    sessions_pi_propose_rules   pi propose: content rules: start argv (R2), manifests (R5), Pi fields (R3), R30 text
-    sessions_pi_apply           pi apply ID: owner's yes, steps in order, key prompt, one trust prompt, marker; --status
-    sessions_pi_local_template  pi local setup: the GGUF chat template, later system turns allowed (j359)
-    sessions_pi_manifest        pi local: artefact manifests, entry uses, file placement (R4, R19; j299)
-    sessions_pi_remove          pi local remove: deletion rules (R15), stop first, removal, propose row, orphan identities
-    sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark every verb but busy refuses (j240)
-    sessions_pi_models          pi models: list, spend, track record, TIER_UP; add/set/remove/budget/apply; PI_PROBE (j240)
-    sessions_pi_job             pi: the runner's kill-on-close Job Object, its end, kill_tree, breakaway check (j240)
-    sessions_pi_runner          pi: the detached runner: Pi rounds, live cost and caps, tests, commit; launch (j240)
-    sessions_pi_clone           pi run: the clone outside the project, room and workspace checks (j240)
-    sessions_room               tree room: checkout estimate vs cap, disk floor; the worktree hook loads it (j353 R7)
-    sessions_pi_private         pi run --private: model gate, run-folder deny, per-run model file, run folder (j277)
-    sessions_pi_private_runner  pi: the runner of a private run: fresh Pi rounds, no report or test output, hand-over (j277)
-    sessions_outside_takeover   pi session join: a successor's takeover of an ended Pi row's role (j353 D3)
-    sessions_pi_session         `pi session <verb>`: PI harness verbs, a joined row's own worktree (j353 D3)
-    sessions_pi_join_intent     `pi session join --add`: the one-shot intent the extension writes after the confirm (j403)
-    sessions_pi_session_install `pi install-session`: Sinter's Pi extension into the Pi agent dir, its uninstall (j353)
-    sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
-    sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
-    sessions_land_worktree      land --branch for a worktree branch: names, no merge commits, the recorded OK (j562)
-    sessions_push_main          push-main: main to origin, fast-forward, protected paths on the push-ok OK (j554)
-    sessions_push_good          push-main's good step: origin/good to the canary's soaked proof, lease, holder only (j741)
-    sessions_push_rights        push-rights: push roles and one-sha push grants the role fence reads; writer gate (j719)
-    sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
-    sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
-    sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
-    sessions_gpu                gpu: the GPU record gpu.json: holds, waiters, freed, needs; take, release, go check (j272)
-    sessions_pi_server          pi local model server: lock, leases, start, verify, stop, orphans, GPU probes (j272)
-    sessions_pi_server_os       pi local: the server's OS side: detached launcher, HTTP probe, tree kill, argv (j272)
-    sessions_pi_run_local       pi run local: refusals, endpoint check, lease to every end, Pi-env key, wakes (j272)
-    sessions_pi_server_stop     pi local: record files, owner check, stop and clear (GPU hold, woken waiters) (j272)
-    sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
-    sessions_pi_billing         pi session billing: how a Pi session's provider bills (plan, key, unknown), in its
-                                state file (j484)
-    sessions_privacy            privacy on, off, check: privacy mode for a git repo; the check line, CLAUDE.md blocks (j277)
-    sessions_privacy_report     privacy scan (the gate), history, share (j277)
-    sessions_privacy_mark       privacy mark, unmark: plans and applies a mark; the private: check line (j277)
-    sessions_privacy_paths      mark patterns, Read deny rules, the workspace, .gitignore and settings bytes (j277)
-    sessions_trust              destination trust: level and trust ranks, identity, shipped defaults (j325)
-    sessions_trust_change       store change file, its console text, helper choice, elevated launch (j325)
-    sessions_trust_floor        project id, floors, privacy confirm/lower, mark's admin offer, guard paths (j325)
-    sessions_trust_check        machine store diagnostics, guard paths refresh and board count (j325)
-    sessions_trust_cli          store setup [--update-helper]; trust list, set, remove; privacy rules set (j325)
-    sessions_high_water         high-water records: raise (never lower), inherit on re-key and Pi takeover (j325)
-    sessions_sender_check       sender checks: free text only to readers the rule trusts; code-made titles (j325)
-    sessions_parts              every part in import order, where sessions.<name> looks a name up
-    sessions_parser             the commands and flags
-    sessions_forms              the common forms, misspelled reads accepted, the error reply naming the right form
-    sessions_sender_verbs       sender checks in verbs: text table, the _dispatch gate, named delivery check (j325)
+Code: one module per area beside this file; lower parts never import higher ones, in _PARTS order. This file
+keeps check and dispatch; each verb's branch imports its part (speed). Find a part: `code_map` in ../tests, no ending
+named here, else each new line there picks every test of this file.
 """
 
 from __future__ import annotations
@@ -366,7 +137,7 @@ import sessions_pi_caller
 import sessions_pi_identity
 import sessions_sender_verbs
 from sessions_base import config_root, Refusal
-from sessions_codex_gate import codex_allowed, codex_caller, CODEX_VERBS
+from sessions_codex_gate import codex_allowed, codex_caller, CODEX_VERBS, coordinator_form
 from sessions_directory import (
     antigravity_caller, build_directory, OUTSIDE_VERBS, outside_allowed, pi_allowed, pi_context, _terminal_only, _utf8_output)
 from sessions_files import _in_scope, project_root
@@ -407,12 +178,18 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         raise Refusal(pi.reason)
     if pi.kind == 'caller' and args.command == 'external':  # Pi spec D5: a bound row's list needs the mark too
         sessions_pi_caller.require_extension_listing(env, pi.session_id or '', now)
-    if pi.kind == 'none' and not outside_allowed(args) and antigravity_caller(env, markers):  # j215 D3
+    if pi.kind == 'none' and antigravity_caller(env, markers) and not outside_allowed(args):  # last: it builds the parser
         raise Refusal(OUTSIDE_VERBS)
     if codex_caller(env, markers) and not codex_allowed(args):  # whatever Pi or AG marks the chat's shell also holds
         raise Refusal(CODEX_VERBS)
     sessions_sender_verbs.sender_gate(args, env, now, pi, markers)  # j325 R20: before any verb, one walk
     if args.command in (None, 'all'):
+        if not (root / 'sessions').is_dir() and 'CLAUDE_CODE_SESSION_ID' not in env:  # a Claude chat always has the folder
+            from sessions_codex_listing import no_claude_lines
+            from sessions_listing import codex_block
+            project = sessions_directory.find_caller(root, env, need_records=False).root
+            print(no_claude_lines(root, project, codex_block(project)))
+            return 0
         directory = build_directory(root, env, now, everything=args.command == 'all')
         for path in directory.stale:
             with contextlib.suppress(OSError):
@@ -431,6 +208,11 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
                          args.state_dir, args.style, args.own_board, staged=args.staged_roles,
                          resume_staged=args.resume_staged)
+    if args.command == 'register' and args.offer is not None:
+        if args.coordinator or args.role or args.join:
+            raise Refusal('register --offer takes no other option: the offer holds the role.')
+        from sessions_offer import run_join
+        return run_join(root, env, now, args.offer)
     if args.command == 'register':
         from sessions_setup import run_register
         return run_register(root, env, now, args.note, args.coordinator, role=args.role, join=args.join)
@@ -462,15 +244,22 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'open':
         from sessions_open import run_open
         return run_open(root, env, now, args.name, args.brief_file, args.model, args.harness, args.dry_run)
+    if args.command == 'offer':
+        from sessions_offer import run_offer
+        return run_offer(root, env, now, args)
     if args.command == 'launch':
         from sessions_launch import run_launch
-        return run_launch(root, env, args.session)
+        with contextlib.redirect_stdout(sys.__stdout__):  # _in_scope holds output back: its words must show before Enter
+            return run_launch(root, env, args.session, args.pressed, args.lets_in, args.proved)
     if args.command == 'reach':
         from sessions_reach import run_reach
         return run_reach(root, env, now, args.to, as_json=args.json)
     if args.command == 'merge' and args.suggest:
         from sessions_merge_suggest import run_merge_suggest
         return run_merge_suggest(root, env, now)
+    if args.command == 'merge' and args.undo is not None:
+        from sessions_merge_undo import run_undo
+        return run_undo(root, env, now, args)
     if args.command == 'merge':
         from sessions_merge_apply import apply_merge
         from sessions_merge_text import run_merge
@@ -507,7 +296,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         from sessions_adopt import run_recover_prompt
         return run_recover_prompt(root, env, now, args.session)
     if args.command == 'ask' and args.check_closed:
-        if any(value is not None for value in (args.why, args.for_session, args.detail, args.answer, args.text, args.job)):
+        if args.taste or any(value is not None for value in (
+                args.why, args.for_session, args.detail, args.answer, args.text, args.job, args.decide, args.option,
+                args.decision)):
             raise Refusal('ask --check-closed takes no other option: it clears the asks for closed GitHub issues.')
         from sessions_gh_closed import run_check_closed
         return run_check_closed(root, env, now)
@@ -515,7 +306,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         from sessions_ask import run_ask
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
                        also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text,
-                       job=args.job, later=args.later)
+                       job=args.job, later=args.later, decide=args.decide, option=args.option, decision=args.decision,
+                       taste=args.taste)
     if args.command == 'board' and args.brief and (args.json or args.publish or args.loop):
         raise Refusal('--brief is the text page alone: it takes no --json, --publish or --loop.')
     if args.command == 'board' and (args.publish or args.loop):
@@ -532,12 +324,15 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'roadmap':
         from sessions_roadmap import run_roadmap
         return run_roadmap(root, env, now)
+    if args.command == 'wake':
+        from sessions_claude_wake import run_wake
+        return run_wake(root, env, now, args.kept)
     if args.command == 'go':
         from sessions_go import run_go
         return run_go(root, env, now, args.task, args.entry, needs=args.needs and args.needs.removeprefix('gpu:'))
     if args.command == 'mode':
         from sessions_autonomous import run_mode
-        return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite)
+        return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite, args.while_away, args.words)
     if args.command == 'decided':
         from sessions_digest import run_decided
         return run_decided(root, env, now, args.text, args.where, args.taste, args.job)
@@ -555,6 +350,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'tick':  # the mod's cycle; each part its own write scope (sessions_tick)
         from sessions_tick import run_tick
         return run_tick(root, env, now, pane=args.pane)
+    if args.command == 'beat':
+        from sessions_beat import run_beat
+        return run_beat(root, env, now, as_json=args.json, is_window=args.window)
     if args.command == 'advance':
         from sessions_advance import run_advance
         return run_advance(root, env, now, as_json=args.json)
@@ -565,7 +363,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         from sessions_halt import run_halt
         return run_halt(root, env, now, args.action, args.words, args.relayed, as_json=args.json)
     if args.command == 'park':
-        from sessions_day import run_park
+        from sessions_park_verb import run_park
         return run_park(root, env, now, args.session, args.reason, args.until, args.off)
     if args.command == 'restore':
         from sessions_restore import run_restore
@@ -680,6 +478,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'land':
         from sessions_land import run_land
         return run_land(Path.cwd(), args, env, now)
+    if args.command == 'main-back':
+        from sessions_main_back import run_main_back
+        return run_main_back(Path.cwd(), args.dry_run, now)
     if args.command == 'push-main':
         from sessions_push_main import run_push_main
         return run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests, now,
@@ -716,12 +517,12 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'survey':
         from sessions_spaces import run_survey
         return run_survey(root, env, args.days)
+    if args.command == 'tidy' and args.empty:
+        from sessions_tidy import run_tidy_empty
+        return run_tidy_empty(env, now, args.dry_run)
     if args.command == 'tidy':
         from sessions_setup import run_tidy
         return run_tidy(root, now, args.subagent_days, args.conversation_days, args.dry_run)
-    if args.command == 'migrate':
-        from sessions_setup import run_migrate
-        return run_migrate(root, env, now, args.dry_run)
     if args.command == 'backup':
         from sessions_setup import run_backup
         return run_backup(root, env, now)
@@ -750,6 +551,11 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
             _terminal_only(env)
             from sessions_raised import post as post_raised
             return post_raised(root, Path(args.post))
+        if args.done is not None or args.why is not None:
+            if args.done is None:
+                raise Refusal('--why goes with --done.')
+            from sessions_raised import close_report
+            return close_report(root, env, now, args.done, args.why)
         if args.refresh:
             from sessions_raised import refresh as refresh_raised
             refresh_raised(root, now)  # detached, nothing reads its output: the cache holds why it failed
@@ -757,6 +563,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         from sessions_raised import run_raised
         return run_raised(root, now)
     if args.command == 'worktrees':
+        if args.remove is not None:
+            from sessions_worktrees_one import run_remove
+            return run_remove(Path.cwd(), args.remove, env)
         from sessions_worktrees import run_worktrees
         return run_worktrees(Path.cwd(), now, args.clean, args.brief, args.into, args.names)
     if args.command == 'fanout':
@@ -772,6 +581,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         from sessions_rename_names import run_rename_names
         return run_rename_names(project_root(Path.cwd()), args.projects_folder, args.from_prefix, args.to_prefix,
                                 args.apply, args.json, only=args.project)
+    if args.command == 'instructions':
+        from sessions_instructions import run_instructions
+        return run_instructions(project_root(Path.cwd()), env,
+                                'link' if args.link else 'move' if args.to_agents else 'show')
     if args.command == 'updates':
         from sessions_updates import run_updates
         return run_updates(root, now)
@@ -839,7 +652,16 @@ def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | N
 def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
     _utf8_output()
     env = os.environ if env is None else env
-    now = now or datetime.now(timezone.utc)
+    from sessions_coordinator_store import MARKS
+    MARKS.clear()
+    code = _answered(argv, env, now or datetime.now(timezone.utc))
+    if MARKS:  # last of all, the answer out: a coordinator outside Claude has a plan that may go on
+        from sessions_plan_run import after_command
+        after_command(config_root(env), env, now, ' '.join(argv[:2] if argv[0] in ('day', 'plan', 'halt') else argv[:1]))
+    return code
+
+
+def _answered(argv: list[str], env: Mapping[str, str], now: datetime) -> int:
     argv = accepted(argv)
     parser = build_parser(argv[0] if argv else None)
     args = parser.parse_args(argv)
@@ -849,6 +671,9 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         parser.error('spell out --resume-staged to reuse an empty state directory')
     if args.command == 'key' and args.session is not None and args.action is None:
         parser.error('key <session> needs on or off')
+    if args.command == 'push':  # before the gates and the store: its own caller rule refuses every chat, and it needs neither
+        from sessions_push import run_push
+        return run_push(Path.cwd(), env, args.dry_run)
     if args.command == 'merge':
         from sessions_merge_text import merge_usage
         if (problem := merge_usage(args)) is not None:
@@ -864,7 +689,14 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         if args.command in CLOSING_VERBS:
             from sessions_shape_gate import before_close
             before_close(args, root, env)
-        code = _in_scope(lambda: _dispatch(args, root, env, now))
+
+        def run() -> int:
+            return _in_scope(lambda: _dispatch(args, root, env, now))
+        form = coordinator_form(args)
+        if form is not None and codex_caller(env, lambda: sessions_directory._markers_above()):
+            from sessions_coordinator_out import told
+            return told(form, root, run)
+        code = run()
         if getattr(args, 'pi_wait', None) is None:
             return code
         from sessions_pi import after_command

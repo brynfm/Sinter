@@ -1,13 +1,15 @@
-"""Tests for sessions.py on its database (spec 2026-10-15 stage 1a): the JSON files read until the first write
-imports them; one transaction per command; busy, damaged and newer databases."""
+"""Tests for sessions.py on its database (spec 2026-10-15 stage 1a): one transaction per command; busy, damaged and newer databases."""
 import json
+import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import sessions_store as store
-from helpers import (SID_A, SID_B, SID_C, START, add, cli, crew, jsonl, message_file, project, put_file, put_json_file,
-                     read_file, request, sessions, title, write_record, write_transcript)
+from helpers import (NOW, SID_A, SID_B, SID_C, START, add, cli, crew, jsonl, message_file, link_folder, project, put_file,
+                     read_file, sessions, title, write_record, write_transcript)
+from pi import pi_session_snapshot as snapshots
 
 
 def db(root):
@@ -23,70 +25,28 @@ def refuse(conn):
     raise store.StoreBusy(conn.path, 'database is locked')
 
 
-def test_a_project_without_a_database_is_read_from_its_files(tmp_path):
-    put_json_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships')])
-    files = sessions.load_session_files(project(tmp_path))
-    assert files[SID_A].note == 'Weapons.' and len(files[SID_A].backlog) == 1
-    assert not db(tmp_path).exists()
-
-
-def test_the_first_write_imports_every_record_and_moves_the_files_aside(tmp_path):
+def test_files_beside_the_database_are_never_taken_in_or_moved(tmp_path, capsys):
     guns(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.', pid=100, procStart=str(START + 100),
-                  backlog=[request(SID_B, 'ships', job='one'), request(SID_B, 'ships', job='two')])
-    put_json_file(tmp_path, SID_C, 'Terrain.', queueDone=[3])
-    roles = project(tmp_path) / '.claude' / 'session-roles'
-    (roles / '_coordinator.json').write_text(json.dumps({
-        'holder': SID_C, 'holderPid': 102, 'holderProcStart': None, 'since': '2026-10-08T21:00:00Z', 'queueLast': 4,
-        'queue': {SID_A: {'name': 'guns', 'items': [{'id': 3, 'job': 'done one', 'text': '', 'queued': 't'},
-                                                    {'id': 4, 'job': 'open one', 'text': '', 'queued': 't'}]}}}),
-        encoding='utf-8')
+    roles, home = project(tmp_path) / '.claude' / 'session-roles', tmp_path / 'made-up-home'
+    roles.mkdir(parents=True)
+    home.mkdir()
+    (home / 'settings.json').write_text('mine', encoding='utf-8')
+    brought = [roles / 'settings.json', roles / '_coordinator.json']
+    for path in brought:
+        path.write_text(json.dumps({'sessionId': SID_B, 'holder': SID_B, 'name': 'theirs'}), encoding='utf-8')
+    link = roles / f'imported-{datetime.now().astimezone().date().isoformat()}'
+    link_folder(link, home)
+    assert cli(tmp_path, 'status', '--doing', 'Guns', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 1
+    assert (home / 'settings.json').read_text(encoding='utf-8') == 'mine' and all(path.is_file() for path in brought)
+    link.unlink() if link.is_symlink() else link.rmdir()
     assert cli(tmp_path, 'status', '--doing', 'Guns', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    assert [entry['job'] for entry in read_file(tmp_path)['backlog']] == ['one', 'two']
-    assert read_file(tmp_path)['status']['doing'] == 'Guns'
-    assert read_file(tmp_path, SID_C)['queueDone'] == [3]
-    queue = sessions.load_coordinator(project(tmp_path)).data['queue']
-    assert [entry['id'] for entry in queue[SID_A]['items']] == [4]
-    moved = sorted(path.name for path in next(roles.glob('imported-*')).iterdir())
-    assert moved == sorted(['_coordinator.json', f'{SID_A}.json', f'{SID_C}.json'])
-    conn = store.connect(db(tmp_path), read_only=True)
-    assert store.last_job_id(conn) >= 4  # backlog entries' ids come after every queue id ever given
-    conn.close()
+    assert (home / 'settings.json').read_text(encoding='utf-8') == 'mine' and all(path.is_file() for path in brought)
+    assert list(sessions.load_session_files(project(tmp_path))) == [SID_A]
+    assert sessions.load_coordinator(project(tmp_path)) is None
 
 
-def test_a_file_that_is_not_a_record_is_skipped_and_named(tmp_path, capsys):
+def test_board_json_makes_no_database(tmp_path, capsys):
     guns(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
-    roles = project(tmp_path) / '.claude' / 'session-roles'
-    (roles / 'broken.json').write_text('{not json', encoding='utf-8')
-    cli(tmp_path, 'status', '--doing', 'Guns', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
-    assert 'broken.json' in capsys.readouterr().err
-    conn = store.connect(db(tmp_path), read_only=True)
-    assert store.get_setting(conn, 'import_skipped') == ['broken.json']
-    conn.close()
-
-
-def test_migrate_dry_run_counts_and_writes_nothing(tmp_path, capsys):
-    guns(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships')])
-    assert cli(tmp_path, 'migrate', '--dry-run', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    said = capsys.readouterr().out
-    assert 'Would import: 1 session' in said and '1 backlog entry' in said
-    assert not db(tmp_path).exists()
-
-
-def test_migrate_imports_now(tmp_path, capsys):
-    guns(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.')
-    assert cli(tmp_path, 'migrate', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    assert db(tmp_path).exists() and read_file(tmp_path)['note'] == 'Weapons.'
-    assert cli(tmp_path, 'migrate', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    assert 'nothing to import' in capsys.readouterr().out
-
-
-def test_board_json_reads_without_importing(tmp_path, capsys):
-    guns(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.')
     cli(tmp_path, 'board', '--json', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
     json.loads(capsys.readouterr().out)  # one JSON document
     assert not db(tmp_path).exists()
@@ -94,7 +54,7 @@ def test_board_json_reads_without_importing(tmp_path, capsys):
 
 def test_a_busy_database_refuses_with_the_busy_line(tmp_path, capsys, monkeypatch):
     guns(tmp_path)
-    put_json_file(tmp_path, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
+    put_file(tmp_path, SID_A, 'Weapons.', pid=100, procStart=str(START + 100))
     cli(tmp_path, 'status', '--doing', 'one', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
     capsys.readouterr()
     monkeypatch.setattr(store, 'BUSY_SECONDS', 0.1)
@@ -119,7 +79,51 @@ def test_a_damaged_database_says_tell_the_user_and_never_says_copy(tmp_path, cap
     assert cli(tmp_path, 'status', '--doing', 'x', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 1
     said = capsys.readouterr().out
     assert 'is damaged' in said and 'tell the user' in said and 'sessions-2026-10-14.db' in said
-    assert 'copy' not in said.lower()
+    # The message names the database's path, and the temp folder's own name may hold the word.
+    assert 'copy' not in said.lower().replace(str(tmp_path).lower(), '')
+
+
+@pytest.mark.parametrize('left', ['no file', 'an empty file'])
+def test_a_lost_database_with_a_backup_refuses_reads_and_writes_until_it_is_copied_back(tmp_path, capsys, left):
+    guns(tmp_path)
+    env, path = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}, db(tmp_path)
+    assert cli(tmp_path, 'status', '--doing', 'one', **env) == 0
+    assert cli(tmp_path, 'backup', **env) == 0
+    [copy] = (path.parent / 'backup').iterdir()
+    path.unlink()
+    if left == 'an empty file':
+        path.write_bytes(b'')
+    for command in (['jobs'], ['go', '--task', 'x'], ['status', '--doing', 'two'], ['backup']):
+        capsys.readouterr()
+        assert cli(tmp_path, *command, **env) == 1
+        said = capsys.readouterr().out
+        assert 'database is gone' in said and copy.as_posix() in said and path.as_posix() in said
+        assert path.exists() == (left == 'an empty file')
+    path.write_bytes(copy.read_bytes())
+    assert read_file(tmp_path)['status']['doing'] == 'one'
+
+
+def test_a_lost_database_names_the_journal_to_move_away_before_the_copy(tmp_path, capsys):
+    guns(tmp_path)
+    path = db(tmp_path)
+    backups = path.parent / 'backup'
+    backups.mkdir(parents=True)
+    old, new = backups / 'pre-v9-2026-11-02.db', backups / 'pre-v10-2026-11-03.db'
+    for number, copy in enumerate((old, new, backups / 'pre-role-cut-off.db')):
+        copy.write_bytes(b'' if number == 2 else b'made up')
+        os.utime(copy, (number, number))
+    journal = path.with_name(path.name + '-journal')
+    journal.write_bytes(b'half a write')
+    env = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
+    for command in (['jobs'], ['msg', 'inbox'], ['msg', 'send', '--to', 'x', '--text', 'y'], ['msg', 'ring'],
+                    ['push-rights', '--role', 'dev', 'on']):
+        capsys.readouterr()
+        assert cli(tmp_path, *command, **env) == 1
+        said = capsys.readouterr().out
+        assert f'move {journal.name} out of' in said and 'do not delete' in said and '-wal' not in said
+        assert new.as_posix() in said and 'before an upgrade' in said
+    assert journal.read_bytes() == b'half a write' and not path.exists()
+    assert snapshots.read(project(tmp_path), 'pi:x', NOW) is None
 
 
 def test_a_newer_database_is_refused(tmp_path, capsys):
@@ -219,8 +223,15 @@ def test_backup_copies_the_database_to_its_backup_folder(tmp_path, capsys):
     assert cli(tmp_path, 'backup', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
     assert capsys.readouterr().out == 'No sessions database yet: nothing to back up.\n'
     put_file(tmp_path, SID_A, 'Weapons.')
+    folder = db(tmp_path).parent / 'backup'
+    folder.mkdir()
+    week, older = (f'pre-role-terrain-{(NOW - timedelta(days=days)).astimezone(timezone.utc):%Y%m%dT%H%M%SZ}.db'
+                   for days in (6, 8))  # the copies from before a role's first move
+    for name in (week, older, 'pre-role-terrain-notes.db'):
+        (folder / name).write_bytes(b'')
     assert cli(tmp_path, 'backup', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 0
-    [copy] = (db(tmp_path).parent / 'backup').iterdir()
+    [copy] = folder.glob('sessions-*')
+    assert {path.name for path in folder.iterdir()} == {copy.name, week, 'pre-role-terrain-notes.db'}
     assert capsys.readouterr().out == f'Backed up to {copy.as_posix()}.\n'
     conn = store.connect(copy, read_only=True)
     assert [data['note'] for data in store.read_sessions(conn)] == ['Weapons.']

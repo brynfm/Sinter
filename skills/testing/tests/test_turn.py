@@ -14,6 +14,7 @@ from testing_budget import Gate
 from conftest import NO_WINDOW, SKILL
 from test_run import project, run_lines, script, with_one  # noqa: F401  (the fixture)
 from testing_queue import CALL_LIMIT_SECONDS, POLL_SECONDS, RESERVE_S, WAITING, Queue
+from testing_slots import Need
 
 SECOND = 10 ** 9
 NOW = 1_800_000_000 * SECOND
@@ -579,7 +580,7 @@ def test_two_runs_one_worktree_do_not_adopt_a_present_ticket(tmp_path):
 class ReadOnly(Queue):
     """A ticket folder this run can read and not write."""
 
-    def join(self, key, expected_s, need=None, urgent=False):
+    def join(self, key, expected_s, need=None, urgent=False, project=''):
         raise PermissionError(errno.EACCES, 'read-only folder')
 
 
@@ -651,18 +652,22 @@ def test_paused_text_names_run_queue_and_the_place(tmp_path):
     note = testing_turn.paused_note(found)
     assert note.startswith('PAUSED: another test run holds the machine (another project'), note
     assert note.endswith(f'): reserved (place 1 of 1, lapses after {RESERVE_S} s); to wait for it: the same testing.py '
-                         f'run with --queue, in the background (waits up to {testing_turn.QUEUE_MINUTES} min); '
+                         f'run with --queue, in the background (waits {testing_turn.QUEUE_MINUTES} min, longer while the queue moves); '
                          'foreground: testing.py turn --wait'), note
     assert any('not waited' in line for line in said), said
 
 
-def queue_clock(monkeypatch, first=None, release_at=None):
-    """`run`'s Turn.take on a fake clock (POLL 60 s): `first` lets go once `release_at` s have passed. The naps."""
+def queue_clock(monkeypatch, first=None, release_at=None, moves_until=0):
+    """`run`'s Turn.take on a fake clock (POLL 60 s): `first` lets go once `release_at` s have passed, and until
+    `moves_until` a run takes its slot at each nap. The naps."""
     now, naps, take = [0.0], [], testing_turn.Turn.take
 
     def sleep(seconds):
         naps.append(seconds)
         now[0] += seconds
+        if first is not None and now[0] <= moves_until:
+            first.info['taken_s'] = time.time() + now[0]
+            first._write_infos()
         if release_at is not None and now[0] >= release_at and first.descriptors:
             first.release()
 
@@ -688,18 +693,20 @@ def test_run_queue_waits_past_the_run_limit_and_records_the_wait(project, tmp_pa
     assert Queue(tmp_path / 'queue').listing() == []  # taken: no ticket left
 
 
-def test_run_queue_past_its_bound_pauses_and_keeps_the_ticket(project, tmp_path, monkeypatch):
+@pytest.mark.parametrize('moves_until, waits', [(0, 30), (1200, 50), (9000, 90)])
+def test_run_queue_past_its_bound_pauses_and_keeps_the_ticket(project, tmp_path, monkeypatch, moves_until, waits):
+    """Fault: it gives up its place while the runs before it still take their turns; or never gives up."""
     heavy(project, monkeypatch)
     monkeypatch.setenv(testing_turn.HARD_CALL_LIMIT_ENV, '0')
     first = holding(tmp_path / 'queue')
-    naps = queue_clock(monkeypatch)
+    naps = queue_clock(monkeypatch, first, moves_until=moves_until)
     try:
         result = project.run('--target', 'a', '--queue')
         [kept] = Queue(tmp_path / 'queue').listing()
     finally:
         first.release()
-    assert result.code == 75 and sum(naps) == testing_turn.QUEUE_MINUTES * 60, (result.out, naps)
-    assert 'reserved (place 1 of 1' in result.out and f'waited {testing_turn.QUEUE_MINUTES * 60} s' in result.out
+    assert result.code == 75 and waits <= sum(naps) / 60 <= waits + 1, (result.out, naps)
+    assert 'reserved (place 1 of 1' in result.out and f'waited {sum(naps):.0f} s' in result.out
     assert kept.key == key_of(project.repo.path) and not Queue(tmp_path / 'queue').present(kept)
 
 
@@ -755,6 +762,15 @@ def test_turn_wait_exits_0_when_head_and_free_and_leaves_a_reservation(tmp_path)
     assert queued(where, now).blocking(kept, now[0] + (RESERVE_S - 1) * SECOND)  # the hand-off window
     run = holding(where)  # the probe let turn.lock go: the real run takes it
     run.release()
+
+
+def test_turn_wait_keeps_the_runs_own_length(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    asked = queued(where, now)
+    asked.leave(asked.join('w', 200.0, Need(1)), keep=True, now=NOW)
+    assert wait_turn(where, now)[0] == 0
+    [kept] = asked.listing()
+    assert (kept.expected_s, kept.slots) == (200.0, 1)  # its place in the queue rests on it
 
 
 def test_turn_wait_exits_75_on_timeout_and_keeps_the_ticket(tmp_path):

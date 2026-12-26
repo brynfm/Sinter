@@ -102,7 +102,7 @@ def test_an_answered_ask_is_never_a_duplicate(three):
 
 # -- askSummary ------------------------------------------------------------------------------------------------------
 
-def test_the_summary_counts_a_group_once_later_included_answered_and_closed_left_out(three):
+def test_the_summary_counts_a_group_once_later_and_closed_included_answered_left_out(three):
     midnight = NOW.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     put_file(three, SID_A, 'Guns.', asks=[asked(1, at=stamp(midnight + timedelta(minutes=1))),
                                           asked(2, why='Zoom?', later=True, at=stamp(midnight + timedelta(minutes=2)))],
@@ -113,9 +113,9 @@ def test_the_summary_counts_a_group_once_later_included_answered_and_closed_left
     answer(three, SID_B, 2)
     put_file(three, SID_D, 'Gone.', asks=[asked(1, why='Old?', at=stamp(midnight - timedelta(days=3)))], askLast=1)
     summary = board(three)['askSummary']
-    # sight (oldest: ships, yesterday) + zoom (today); the answered and the closed session's asks not counted
-    assert summary == {'open': 2, 'newToday': 1,
-                       'oldest': {'name': 'ships', 'id': 1, 'at': stamp(midnight - timedelta(minutes=1))},
+    # sight (ships, yesterday) + zoom (today) + the closed chat's; the answered one not counted
+    assert summary == {'open': 3, 'newToday': 1,
+                       'oldest': {'name': SID_D[:8], 'id': 1, 'at': stamp(midnight - timedelta(days=3))},
                        'nudge': None}
 
 
@@ -128,16 +128,15 @@ def test_the_summary_without_asks_is_empty(three):
 def test_the_text_board_says_the_questions_open_when_there_are_some(three, capsys):
     put_file(three, SID_A, 'Guns.', asks=[asked(1, at='2026-10-06T17:00:00Z')], askLast=1)
     put_file(three, SID_B, 'Ships.', asks=[asked(1, at='2026-10-06T18:00:00Z')], askLast=1)
-    new_today = int(NOW.astimezone().date() == NOW.replace(hour=17).astimezone().date())
-    assert f'Questions: 1 open ({new_today} new today); oldest guns a1, 3 h.' in text_board(three, capsys)
+    assert 'Needs you: 1 (1 question, 0 at the PC); oldest guns a1, 3 h.' in text_board(three, capsys)
 
 
 def questions_lines(root, count, capsys):
-    """The Questions line and the line after it."""
+    """The Needs you line and the line after it."""
     put_file(root, SID_A, 'Guns.', asks=[asked(number, why=f'Which sight {number}?', at='2026-10-06T17:00:00Z')
                                          for number in range(1, count + 1)], askLast=count)
     lines = text_board(root, capsys)
-    at = next(index for index, line in enumerate(lines) if line.startswith('Questions:'))
+    at = next(index for index, line in enumerate(lines) if line.startswith('Needs you:'))
     return lines[at], lines[at + 1]
 
 
@@ -148,13 +147,13 @@ def test_the_questions_line_nudges_a_review_from_five_open(three, capsys):
     """j385: no cap on asks; from ASKS_NUDGE open the board nudges a review."""
     assert questions_lines(three, 4, capsys)[1] != REVIEW
     first, second = questions_lines(three, 5, capsys)
-    assert first.startswith('Questions: 5 open') and first.endswith('oldest guns a1, 3 h.') and second == REVIEW
+    assert first.startswith('Needs you: 5 (') and first.endswith('oldest guns a1, 3 h.') and second == REVIEW
 
 
 def test_the_questions_line_offers_a_walk_through_past_ten_open(three, capsys):
     assert questions_lines(three, 10, capsys)[1] == REVIEW
     first, second = questions_lines(three, 11, capsys)
-    assert first.startswith('Questions: 11 open') and first.endswith('oldest guns a1, 3 h.')
+    assert first.startswith('Needs you: 11 (') and first.endswith('oldest guns a1, 3 h.')
     assert second == 'Past 10: the coordinator offers the user a chat walk-through (all at once, or the 5 oldest first).'
 
 
@@ -169,4 +168,4 @@ def test_the_board_data_carries_the_text_boards_nudge_line(three, capsys):
 
 
 def test_the_text_board_has_no_questions_line_without_asks(three, capsys):
-    assert not any(line.startswith('Questions:') for line in text_board(three, capsys))
+    assert not any(line.startswith('Needs you:') for line in text_board(three, capsys))

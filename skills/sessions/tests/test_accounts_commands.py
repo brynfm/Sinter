@@ -1,16 +1,18 @@
 """Tests for the account commands (usage accounts, j276 task 2): `usage` feeds the machine-wide registry,
 `requests` applies an account request, `account` lists accounts and writes such a request."""
 import json
+import os
 import re
 from datetime import timedelta
 
 import pytest
 
 import sessions
+from sessions_store import StoreLinked
 import sessions_accounts as accounts
 import sessions_store as store
 import sessions_usage
-from helpers import NOW, SID_A, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project
+from helpers import NOW, SID_A, SID_C, START, alive, cli, coordinated, coordinator_file, crew, link_folder, me, project
 
 NOW_MS = 1791316800000  # NOW, in milliseconds
 READ_AT = '2026-10-06T19:00:00Z'
@@ -349,3 +351,24 @@ def test_an_old_plan_key_on_the_command_line_requests_its_new_plan(tmp_path):
     session = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
     assert cli(tmp_path, 'account', 'track', accounts.account_key(anchor), '--plan', 'max20x', **session) == 0
     assert written(tmp_path)[0]['account'] == {'action': 'track', 'anchor': anchor, 'plan': 'ultra'}
+
+
+def test_requests_take_only_the_side_bars_files_from_a_folder_of_their_own(tmp_path, capsys):
+    coordinate(tmp_path)
+    home = tmp_path / 'made-up-home'
+    home.mkdir()
+    kept = [home / 'settings.json', home / f'{NOW_MS}-a1b2.json']
+    for path in kept:
+        path.write_text('mine', encoding='utf-8')
+    folder = requests_folder(tmp_path)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    link_folder(folder, home)
+    with pytest.raises(StoreLinked, match='is a link'):
+        requests(tmp_path, capsys)
+    assert [path.read_text(encoding='utf-8') for path in kept] == ['mine', 'mine']
+    os.rmdir(folder) if os.name == 'nt' else folder.unlink()
+    other = ask(tmp_path, 'settings', {'at': NOW_MS})
+    assert requests(tmp_path, capsys) == []
+    damaged = ask(tmp_path, f'{NOW_MS}-a1b2', 'not a request')
+    [reply] = requests(tmp_path, capsys)
+    assert reply['said'] == 'unreadable' and other.exists() and not damaged.exists()

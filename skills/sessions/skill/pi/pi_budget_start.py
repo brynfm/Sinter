@@ -2,7 +2,7 @@
 Antigravity hook (harness/antigravity/ag_hook.py, T11) imports this file too (its install ships it beside the hook) and
 uses start_budget and collect with its own margin, limit and home: one spawn and parse logic for both.
 
-The installed knowledge.py (Claude config folder: CLAUDE_CONFIG_DIR, else <home>/.claude; absent -> nothing) runs as
+The installed knowledge.py (in the folder Sinter works from, core.config_root; absent -> nothing) runs as
 `-I -B <knowledge.py> budget --start-line --json --deadline-seconds S --cwd <hook cwd>`; its `{"line", "key"}` is the
 only logic: no pricing, no marked-top walk here. Pricing and the line's wording are KB's.
 
@@ -35,8 +35,7 @@ EVENT_LIMIT_SECONDS = 5.0  # = sinter-session/index.ts TIMEOUT_MS / 1000 (a test
 START_MARGIN_SECONDS = 0.8
 KEY_PREFIX = 'budget:'  # notify key prefix: `budget:<the child's key>`
 KEY_SHAPE = re.compile(r'[0-9A-Za-z_.:-]{1,128}')  # the key reaches the state file: plain text only
-KNOWLEDGE = Path('skills') / 'knowledge' / 'knowledge.py'  # below the Claude config folder
-CONFIG_ENV = 'CLAUDE_CONFIG_DIR'
+KNOWLEDGE = Path('skills') / 'knowledge' / 'knowledge.py'  # below the folder Sinter works from
 NOTHING = ('', '')
 
 
@@ -53,13 +52,11 @@ def collect_deadline(entry: float, lock_wait: float) -> float:
 
 
 def knowledge_script(env: Mapping[str, str], home: Path | None = None) -> Path | None:
-    """The Claude install's knowledge.py: CLAUDE_CONFIG_DIR (a full path), else <home>/.claude (`home` given: the
-    caller's, as ag_hook's; else the env's); not a file, a relative setting or any error -> None."""
+    """The install's knowledge.py, below core.config_root (`home` given: the caller's, as ag_hook's; else the env's);
+    not a file, a relative CLAUDE_CONFIG_DIR or any error -> None."""
     try:
-        given = env.get(CONFIG_ENV)
-        config = core._absolute(given, sys.platform, None, CONFIG_ENV) if given \
-            else (home if home is not None else core._home(env, sys.platform)) / '.claude'
-        script = config / KNOWLEDGE
+        root = core.config_root(env, home if home is not None else core._home(env, sys.platform))
+        script = core._absolute(str(root), sys.platform, None, 'CLAUDE_CONFIG_DIR') / KNOWLEDGE
         return script if script.is_file() else None
     except Exception:  # noqa: BLE001 -- a start never fails on this
         return None

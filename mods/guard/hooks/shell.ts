@@ -26,7 +26,15 @@ export type Command = {
   dirFileHint?: boolean // false excludes G10 file fragments and wildcards in dir
 }
 // fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
-export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
+// lists: the words a `for` or `select` goes through, which are no command, and the folder they are read in.
+export type Parsed = {
+  commands: Command[]
+  uncertain: boolean
+  home?: string
+  fallbackDir: string | null
+  lists?: WordList[]
+}
+export type WordList = { words: string[]; dir: string | null }
 
 // The engine's tools that run a shell command, with the shells each may use (D-F11: claude-code.d.ts
 // BuiltinToolInputs; Monitor's `command` is a "Shell command or script", its shell not stated: read as both).
@@ -35,7 +43,15 @@ export const SHELL_TOOLS: readonly { tool: 'Bash' | 'PowerShell' | 'Monitor'; sh
   { tool: 'PowerShell', shells: ['powershell'] },
   { tool: 'Monitor', shells: ['bash', 'powershell'] },
 ]
-export type Where = { cwd: string | null; home?: string }
+// fails: whether a `cd` to `dir` fails, given the call's commands before it; absent = every `cd` works.
+// skips: a `cd` that may not run (`test ... && cd x`), or runs in a shell of its own (a pipe, `&`), leaves the shell where
+// it was once its chain is over.
+export type Where = {
+  cwd: string | null
+  home?: string
+  fails?: (dir: string, before: readonly Command[]) => boolean
+  skips?: boolean
+}
 
 type Word = { v: string; subs: string[] }
 type Tok = { t: 'w'; w: Word } | { t: 'op'; v: string }
@@ -45,7 +61,7 @@ type Tok = { t: 'w'; w: Word } | { t: 'op'; v: string }
 // them, as j591 left it, so each reading only adds refusals (command.ts judges all three).
 // j668: bash52 'j668' = the j667 reading plus the j668 rules (heredocs.ts RR-M1 joins; an unclosed `$(`/`<(` read as
 // a subshell's `(`; memoised `(` scans); 'j667' stays as j667 left it (command.ts judges all four).
-type State = { uncertain: boolean; depth: number; bash52: boolean; j667: boolean; j668: boolean }
+type State = { uncertain: boolean; depth: number; bash52: boolean; j667: boolean; j668: boolean; lists: WordList[]; before: Command[]; fails?: Where['fails']; skips?: boolean }
 
 const MAX_DEPTH = 8
 
@@ -58,6 +74,10 @@ export const parse = (text: string, shell: Shell, where: Where, bash52: Reading 
     bash52: bash52 !== false,
     j667: bash52 === 'j667' || bash52 === 'j668',
     j668: bash52 === 'j668',
+    lists: [],
+    before: [],
+    fails: where.fails,
+    skips: where.skips,
   }
   const was = setCodeReading(st.j667)
   let commands: Command[]
@@ -66,7 +86,8 @@ export const parse = (text: string, shell: Shell, where: Where, bash52: Reading 
   } finally {
     setCodeReading(was)
   }
-  return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
+  const parsed: Parsed = { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
+  return st.lists.length > 0 ? { ...parsed, lists: st.lists } : parsed
 }
 
 // The command word as the rules compare it: basename, lower case, `.exe` dropped.
@@ -458,6 +479,10 @@ const tokenizePs = (s: string, st: State): Tok[] => {
 // ---- Commands from tokens.
 
 const REDIRECTS = new Set(['<', '<<', '<<<', '>', '<&', '>&'])
+const CHAIN_ENDS = new Set([';', '||', '&', ')'])
+const GOES_ON = new Set(['&&', '||', '|']) // a newline after one of these ends nothing
+// Commands whose failure is an answer, not a mishap: what follows with `&&` is often skipped.
+const ASKS = new Set(['test', '[', '[[', 'false', 'grep', 'rg', 'diff', 'cmp', 'which', 'pgrep'])
 
 const build = (
   toks: Tok[],
@@ -469,15 +494,23 @@ const build = (
 ): Command[] => {
   const out: Command[] = []
   let dir = cwd
-  const scopes: Folder[] = []
+  const scopes: { dir: Folder; stays: Folder | null; errexit: boolean; listDir: Folder }[] = []
   const pushed: Folder[] = []
   let words: Word[] = []
   let pipedIn = stdinIn
   let redirectedIn = false
   let target: string | null = null
   let targetSubs: string[] = [] // j509 FR-I1: a redirect word's substitutions run too (a heredoc mark: its body's)
+  let stays: Folder | null = null // after `cd gone &&`: where the shell is once that chain, which does not run, is over
+  let orElse: { dir: Folder; braces: boolean } | null = null // after `cd gone ||`: an `exit` there means the `cd` worked
+  let errexit = false // `set -e`: a failed `cd` that no operator follows ends the call
+  let last = '' // the operator before the words being read
+  let joiner = '' // the operator before this command
+  let maySkip = false // whether this command runs hangs on an answer (ASKS) before it in its chain
+  let ran = '' // the command read last; '' after a keyword (`if test ...`: its `then` is the shell's matter)
+  let listDir = dir // where its list of commands began: `list &` runs in a shell of its own
 
-  const finish = () => {
+  const finish = (after = '') => {
     const ws = words
     const subs = [...ws.flatMap(w => w.subs), ...targetSubs]
     const stdin = pipedIn || redirectedIn
@@ -487,23 +520,67 @@ const build = (
     target = null
     for (const body of subs) out.push(...run(body, shell, dir, home, false, st))
     const env: string[] = []
+    if (orElse && ws[0]?.v === '{') orElse.braces = true
+    if (ws[0]?.v === '{') {
+      listDir = dir
+      maySkip = false // the group is skipped or run whole
+    }
+    ran = ''
+    if (['}', 'fi', 'else', 'elif'].includes(ws[0]?.v)) orElse = null
     const argv = normalize(
       ws.map(w => w.v),
       shell,
       env,
     )
-    if (argv.length === 0) return
+    if (argv.length === 0) {
+      const loop = shell === 'bash' ? ws.findIndex(w => w.v === 'for' || w.v === 'select') : -1
+      if (loop >= 0 && ws[loop + 2]?.v === 'in') st.lists.push({ words: ws.slice(loop + 3).map(w => w.v), dir: dir.path })
+      return
+    }
     const at = { dir: dir.path, dirHoldsClaude: dir.claude, dirFileHint: dir.fileHint }
-    out.push(env.length > 0 ? { argv, stdin, ...at, shell, env } : { argv, stdin, ...at, shell })
+    const command: Command = env.length > 0 ? { argv, stdin, ...at, shell, env } : { argv, stdin, ...at, shell }
+    out.push(command)
     const name = cmdName(argv[0])
-    if (CD[shell].has(name)) dir = changeDir(name, argv, shell, dir, home, pushed)
+    if (orElse && (name === 'exit' || name === 'return')) dir = orElse.dir
+    if (!orElse?.braces || name === 'exit' || name === 'return') orElse = null
+    if (CD[shell].has(name)) {
+      const next = changeDir(name, argv, shell, dir, home, pushed)
+      const inPipe = st.skips === true && shell === 'bash' && ws[0].v !== '{' && (after === '|' || joiner === '|')
+      const isSkipped = st.skips === true && maySkip
+      if (next.path === null || next.path === dir.path || !(inPipe || isSkipped || st.fails?.(next.path, st.before))) dir = next
+      else if (inPipe) {
+        if (name === 'pushd') pushed.pop()
+      } else if (isSkipped && !st.fails?.(next.path, st.before)) {
+        stays ??= dir
+        dir = next
+      } else {
+        if (name === 'pushd' || name === 'push-location') pushed.pop()
+        const turned = shell === 'bash' && ws.slice(0, 2).some(w => w.v === '!') // `! cd gone` succeeds
+        const tested = turned || ws[0].v === 'if' || ws[0].v === 'while' || ws[0].v === 'until'
+        if (after === '||' && !turned) orElse = { dir: next, braces: false }
+        else if (turned && ws[0].v === 'if' && after === ';') orElse = { dir: next, braces: true }
+        else if (errexit && !tested && (after === ';' || after === ')' || after === '')) dir = next
+        else if (after === '&&' && !turned) {
+          stays ??= dir
+          dir = next
+        }
+      }
+    }
     // A prefix's assignments reach what the command starts (`X=1 bash -c "..."`).
     else for (const child of nested(name, argv, shell, dir, home, stdin, st))
       out.push(env.length > 0 ? { ...child, env: [...env, ...(child.env ?? [])] } : child)
+    if (name === 'set' && shell === 'bash')
+      for (const [k, word] of argv.entries())
+        if (word === 'errexit') errexit = argv[k - 1][0] === '-'
+        else if (/^[-+][a-zA-Z]*e/.test(word)) errexit = word[0] === '-'
+    st.before.push(command)
+    if (ws[0].v !== 'if' && ws[0].v !== 'elif' && ws[0].v !== 'while' && ws[0].v !== 'until')
+      ran = ws.at(-1)?.v === ']]' ? '[[' : name
   }
 
   for (const tok of toks) {
     if (tok.t === 'w') {
+      last = ''
       if (target === null) words.push(tok.w)
       else {
         if (target === '<' || target === '<<' || target === '<<<') redirectedIn = true
@@ -516,10 +593,25 @@ const build = (
       target = tok.v
       continue
     }
-    finish()
+    if (tok.v === ';' && words.length === 0 && target === null && GOES_ON.has(last)) continue
+    finish(tok.v)
+    if (tok.v === '&&') maySkip ||= ASKS.has(ran)
+    else if (tok.v !== '|') maySkip = false
+    last = joiner = tok.v
+    if (stays && CHAIN_ENDS.has(tok.v)) {
+      if (tok.v === '||') orElse = { dir, braces: false }
+      dir = stays
+      stays = null
+    }
+    if (tok.v === '&' && shell === 'bash' && st.skips) dir = listDir
+    const outer = listDir
+    if (tok.v !== '&&' && tok.v !== '||' && tok.v !== '|') listDir = dir
     pipedIn = tok.v === '|'
-    if (tok.v === '(' && shell === 'bash') scopes.push(dir)
-    else if (tok.v === ')' && shell === 'bash' && scopes.length > 0) dir = scopes.pop() ?? UNKNOWN
+    if (shell !== 'bash') continue
+    if (tok.v === '(') {
+      scopes.push({ dir, stays, errexit, listDir: outer })
+      stays = null
+    } else if (tok.v === ')' && scopes.length > 0) ({ dir, stays, errexit, listDir } = scopes.pop() ?? { dir: UNKNOWN, stays: null, errexit, listDir })
   }
   finish()
   return out

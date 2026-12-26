@@ -208,18 +208,22 @@ def label_message(root: Path, rows: Callable[[store.Connection], tuple[int, int 
                   target_name: str, sender_name: str, origin: Literal['queued', 'handover'], title: str, text: str,
                   labels: Mapping[str, bool | int | None], waiting: bool, stamp: str, linked: bool = False,
                   replaces: Sequence[int] = (),
-                  coordinator: bool = False, name_of: Callable[[str], str] | None = None) -> Filing:
+                  coordinator: bool = False, name_of: Callable[[str], str] | None = None,
+                  guard: Callable[[store.Connection, Label], None] | None = None) -> Filing:
     """file_labelled in the command's write transaction, its refusals as the command's (exit 2). `rows`: the
     target's and sender's rows. The pure checks first (ledger M-T5-1): their refusal resolves no row. The unlabelled
-    refusal leaves that block first, so its refused row is kept on every path (a direct call's own transaction too)."""
+    refusal leaves that block first, so its refused row is kept on every path (a direct call's own transaction too).
+    `guard`: a caller's own refusal, by the label; asked for a labelled message only, before the first write."""
     work, note, into = bool(labels.get('work')), bool(labels.get('note')), labels.get('into')
     assert into is None or isinstance(into, int)
     try:
-        checked_label(target_name=target_name, origin=origin, title=title, work=work, note=note, into=into,
-                      outside=is_outside(target_id), waiting=waiting, linked=linked, replaces=bool(replaces))
+        chosen = checked_label(target_name=target_name, origin=origin, title=title, work=work, note=note, into=into,
+                               outside=is_outside(target_id), waiting=waiting, linked=linked, replaces=bool(replaces))
     except LabelRefused as refused:
         raise Refusal(str(refused)) from None
     with _writing(root) as conn:
+        if guard is not None and chosen is not None:
+            guard(conn, chosen)
         target, sender = rows(conn)
         try:
             labelled = file_labelled(conn, target=target, target_name=target_name, sender=sender,

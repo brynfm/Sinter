@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sessions_accounts import Account, accounts_path, active, in_use, load as load_accounts, Registry
 from sessions_base import _parse_moment, FORWARD_MIN_HOURS, PACE_EXTRA_MAX
-from sessions_coordination import _budget, Coordinator, Day
+from sessions_coordination import _budget, CoordinatorRecord, Day
 from sessions_files import project_usage
 
 WEEK = timedelta(days=7)
@@ -136,7 +136,7 @@ def paced(base: int, forward: ForwardPace | None) -> int:
     return max(1, min(base + PACE_EXTRA_MAX, _round(base * forward.rho)))
 
 
-def places_now(day: Day, coordinator: Coordinator, project: Path, now: datetime,
+def places_now(day: Day, coordinator: CoordinatorRecord, project: Path, now: datetime,
                env: Mapping[str, str] | None = None) -> tuple[int, str | None]:
     """The day's places at once now, and why when the pace moved it: `day.at_once` while the pace is off."""
     if not day.pace:

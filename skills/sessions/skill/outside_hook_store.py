@@ -54,6 +54,7 @@ class FloorRecord(NamedTuple):
 
 def _git(argv: list[str]) -> str:
     """`git <argv>` output; raises on failure. No GIT_* variable passes: none may point git at another repository."""
+    os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # Windows: a git.exe in the project never runs
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith('GIT_')}
     return subprocess.run(['git', *argv], stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8',
                           errors='replace', env=env, timeout=GIT_TIMEOUT_SECONDS, check=True).stdout

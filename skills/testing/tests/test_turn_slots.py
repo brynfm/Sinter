@@ -185,6 +185,9 @@ def test_a_shared_unit_in_the_same_record_folder_waits(tmp_path, two_slots):
     assert second.descriptors == []
     assert other.try_take(where, 'p', need=Need(1, 0, 'g', ('testing',))) is None
     first.release(), other.release()
+    assert first.try_take(where, 'p', need=Need(1, 0, 'f', ('full',))) is None  # one command: it runs every target
+    assert second.try_take(where, 'p', need=Need(1, 0, 'f', ('testing',))) is not None
+    first.release()
 
 
 def test_the_memory_gate_applies_only_on_overlap(tmp_path, two_slots, monkeypatch):
@@ -419,12 +422,16 @@ def test_a_second_worktree_queues_for_a_shared_unit(project, tmp_path, two_slots
     assert keys == [testing_turn.worktree_key(project.repo.path)]  # the reservation kept
 
 
-def test_a_full_run_waits_for_every_slot(project, tmp_path, two_slots, monkeypatch):
+def test_a_full_run_starts_on_the_one_free_slot(project, tmp_path, two_slots, monkeypatch):
     heavy(project, monkeypatch)
+    project.data['full']['side_by_side'] = True
+    project.set_map()
+    monkeypatch.setenv(testing_turn.HARD_CALL_LIMIT_ENV, '0')  # a caller cut at the call limit asks for the whole need
     held = hold_raw(tmp_path / 'queue', 1, holder_info([1]))
     result = project.run('--full')
     let_go(held)
-    assert result.code == 75, result.out
+    assert result.code == 0 and 'fewer test slots than asked' in result.out, result.out
+    assert all(line['slots'] == [0] and line['settled'] for line in runs(project)) and runs(project), result.out
 
 
 def test_a_dash_n_8_target_needs_two_slots_and_a_dash_n_4_one(project, two_slots, monkeypatch):
@@ -441,7 +448,8 @@ def test_a_dash_n_8_target_needs_two_slots_and_a_dash_n_4_one(project, two_slots
 
     monkeypatch.setattr(testing_turn, 'take_for', take_for)
     assert project.run('--target', 'a').code == 75 and project.run('--target', 'b').code == 75
-    assert [(need.slots, need.units) for need in needs] == [(2, ('a',)), (1, ('b',))], needs
+    assert [(need.slots, need.units[0]) for need in needs] == [(2, 'a'), (1, 'b')], needs
+    assert all(len(need.units) == 2 and need.units[1].startswith('content ') for need in needs), needs
 
 
 def test_a_memory_gated_wait_records_reason_memory(project, tmp_path, two_slots, monkeypatch):
@@ -577,13 +585,13 @@ def test_a_busy_pause_before_the_first_heavy_unit_keeps_the_place(project, tmp_p
     queue = Queue(tmp_path / 'queue')
     own = testing_turn.worktree_key(project.repo.path)
     [kept] = queue.listing()
-    assert kept.key == own and kept.slots == 1 and kept.units == ('a', 'b'), kept
+    assert kept.key == own and kept.slots == 1 and kept.units[:2] == ('a', 'b'), kept
     newcomer = queue.join('newcomer', 0.0)
     assert queue.order(newcomer)[1:] == (2, 2)
     joined = []
     real_join = Queue.join
 
-    def join(self, key, expected_s, need=None, urgent=False):
+    def join(self, key, expected_s, need=None, urgent=False, project=''):
         ticket = real_join(self, key, expected_s, need)
         joined.append((key, ticket.path.name))
         return ticket

@@ -22,6 +22,7 @@ ROUTES = ('vscode', 'console')
 _GROUP = ('opened_state', 'opened_at')
 ID_START = 8  # a conversation id named by its start: at least this many characters (sessions_resolve's rule)
 OPENED_DIR = 'opened'  # in FILES_DIR: each opened session's brief, <uuid>.md
+OFFER_ENV = 'SINTER_OFFER'  # in a pressed outside chat's environment: its offer's uuid (sessions_offer_outside)
 
 
 class NameTaken(Exception):
@@ -83,6 +84,19 @@ def record_opening(conn: store.Connection, conversation_id: str, name: str, pare
     return int(cursor.lastrowid or 0)
 
 
+def renew_opening(conn: store.Connection, key: int, parent: int | None, route: str, stamp: str,
+                  live: Collection[str], *, unsure: bool = False) -> None:
+    """The row of a start that never registered, started again: 'opening' at `stamp`, under the coordinator of now.
+    NameTaken as record_opening's."""
+    with store.classified(conn.path):
+        name = conn.execute('SELECT name FROM sessions WHERE id = ?', (key,)).fetchone()['name'] or ''
+        moment = datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=timezone.utc)
+        if _holder(conn, name, _cutoff(moment), lambda conversation: unsure or conversation in live, besides=key):
+            raise NameTaken(name)
+        conn.execute("UPDATE sessions SET opened_state = 'opening', opened_at = ?, opened_route = ?, parent = ? "
+                     'WHERE id = ?', (stamp, route, parent, key))
+
+
 def held_elsewhere(conn: store.Connection, key: int, now: datetime, is_live: Callable[[str], bool]) -> bool:
     """Row `key` is a stale 'opening' row (OPEN_START_MINUTES past at `now`) and another opened row holds its name
     (_holder; `is_live`: true unless its conversation is surely closed): its first run would give two sessions one
@@ -100,6 +114,13 @@ def set_route(conn: store.Connection, key: int, route: str) -> None:
         raise ValueError(f'set_route: route {route!r} not one of {ROUTES}')
     with store.classified(conn.path):
         conn.execute('UPDATE sessions SET opened_route = ? WHERE id = ?', (route, key))
+
+
+def set_parent(conn: store.Connection, key: int, parent: int | None) -> None:
+    """The session row `key` lists under, when it has none yet; never itself."""
+    if parent is not None and parent != key:
+        with store.classified(conn.path):
+            conn.execute('UPDATE sessions SET parent = COALESCE(parent, ?) WHERE id = ?', (parent, key))
 
 
 def mark_running(conn: sqlite3.Connection, key: int) -> None:

@@ -20,21 +20,31 @@ WARN_SHARE = 0.4
 FILE_FLOOR_LINES = 40     # non-blank lines at the tip; shorter files skip `added` and `file`
 ADDED_FLOOR_LINES = 20    # added lines (one file, or the whole job) before an added share is judged
 FUNCTION_WARN_LINES = 60
+NEW_TESTS_PER_MODULE = 5   # net new tests a job brings per new code file (at least once): above = WARN, land refuses
 HISTORY_PATTERNS = (r'\bj\d{2,5}\b', r'\b20\d\d-\d\d-\d\d\b')   # job id, date
 FAILING_SUFFIXES = frozenset({'.py', '.pyw'})   # others: WARN at most (scanner accuracy unmeasured)
 JOB_LOOKBACK_COMMITS = 3000
-MEASURES = ('added', 'file', 'function', 'history', 'duplicate')
+MEASURES = ('added', 'file', 'function', 'history', 'duplicate', 'tests')
 DUPLICATE_WINDOW_LINES = 6   # non-blank lines in a window
 DUPLICATE_MIN_CHARS = 120    # a shorter window (closing brackets, imports) is never a duplicate
 C_LIKE_SUFFIXES = frozenset({'.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.c', '.cc', '.cpp',
                              '.cxx', '.h', '.hpp', '.go', '.java', '.cs', '.kt', '.swift'})
-SHAPE_KEYS = frozenset({'failShare', 'warnShare', 'fileFloor', 'addedFloor', 'functionWarn', 'history', 'exempt'})
+SHAPE_KEYS = frozenset({'failShare', 'warnShare', 'fileFloor', 'addedFloor', 'functionWarn', 'newTests', 'history',
+                        'exempt'})
 EXEMPT_KEYS = frozenset({'glob', 'measure', 'reason'})
 WAY_OUT = ("trim, move history to the commit message, or add a codeShape.exempt entry with a reason "
            "(the map owner's OK)")
 STATUS_ORDER = {'FAIL': 0, 'WARN': 1, 'STANDING': 2}
 TEXT_SHOWN = 120          # characters of a history line kept in its flag
 RUST_CHAR = re.compile(r"'(?:\\.[^']{0,8}|[^'\\])'")  # a char literal; any other ' in Rust is a lifetime
+
+
+# test file name -> what one test looks like in it; `.each(table)('name'` and `.each`table`('name'` are one test
+TEST_FILES = ((re.compile(r'^(test_.*|.*_test)\.pyw?$'),
+               re.compile(r'^[ \t]*(?:async +)?def +(?P<name>test\w*)', re.M)),
+              (re.compile(r'\.(?:test|spec)\.[cm]?[jt]sx?$'),
+               re.compile(r'''^[ \t]*(?:test|it)(?:\.\w+)*(?:(?<=\.each)(?:`[^`]*`|\((?:[^()]|\([^()]*\))*\)))?'''
+                          r'''\(\s*(?P<name>(?P<quote>['"`])(?:\\.|(?!(?P=quote)).)*(?P=quote))''', re.M)))
 
 
 def _testing() -> Any:
@@ -57,6 +67,7 @@ class CodeShape:
     file_floor: int = FILE_FLOOR_LINES
     added_floor: int = ADDED_FLOOR_LINES
     function_warn: int = FUNCTION_WARN_LINES
+    new_tests: int = NEW_TESTS_PER_MODULE
     history: tuple[str, ...] = HISTORY_PATTERNS
     exempt: tuple[Exempt, ...] = ()
 
@@ -121,7 +132,8 @@ def parse_shape(data: dict[str, Any]) -> CodeShape:
             raise testing._fail('codeShape.history', f'{pattern!r}: {err}') from None
     return CodeShape(fail, warn, _whole_value(raw, 'fileFloor', FILE_FLOOR_LINES),
                      _whole_value(raw, 'addedFloor', ADDED_FLOOR_LINES),
-                     _whole_value(raw, 'functionWarn', FUNCTION_WARN_LINES), history, _exempt(raw.get('exempt', [])))
+                     _whole_value(raw, 'functionWarn', FUNCTION_WARN_LINES),
+                     _whole_value(raw, 'newTests', NEW_TESTS_PER_MODULE), history, _exempt(raw.get('exempt', [])))
 
 
 # --- per-line counting ----------------------------------------------------------------------------------------------
@@ -333,8 +345,7 @@ def worktree_changes(root: Path, base: str, paths: Sequence[str]) -> list[Change
         return []
     files, removed = _parse_diff(out)
     wanted = {p for p in paths if testing_sizes.is_code(p)}
-    untracked = testing._git(root, '--literal-pathspecs', 'ls-files', '-z', '--others', '--exclude-standard', '--',
-                             *pathspec)
+    untracked = testing._git(root, 'ls-files', '-z', '--others', '--exclude-standard')  # `wanted` narrows it
     for path in testing._nul_split(untracked or ''):
         if path in wanted and path not in files:
             files[path] = _Diffed(new=True)
@@ -600,6 +611,43 @@ def measure(changes: Sequence[Change], shape: CodeShape, checked: Sequence[str])
                 and PurePosixPath(flag['path']).suffix.lower() not in FAILING_SUFFIXES:
             flag['status'] = 'WARN'
     return sort_flags(flags), measured
+
+
+def _tests(path: str, text: str | None) -> list[tuple[str, int]]:
+    """(name, line) of the tests a test file defines: a table of cases is one. []: no test file, or a language not read
+    here."""
+    kind = next((pattern for name, pattern in TEST_FILES if name.search(PurePosixPath(path).name)), None)
+    if kind is None or not text:
+        return []
+    text = _normal(text)
+    return [(match['name'], text.count('\n', 0, match.start('name')) + 1) for match in kind.finditer(text)]
+
+
+def new_test_flags(changes: Sequence[Change], shape: CodeShape, checked: Sequence[str]) -> list[dict[str, Any]]:
+    """One WARN when the job brings more new tests than its new code files allow. New = its line is the job's own (a
+    moved line is not) and its name was not in the file before; a name another changed file lost is moved; a file that
+    lost as many gained none."""
+    modules, files, gained = 0, [], set()
+    for change in changes:
+        if 'tests' in _skipped(change.path, shape):
+            continue
+        modules += change.base_text is None and change.path in checked and bool(change.text.strip())
+        before = {name for name, _ in _tests(change.path, change.base_text)}
+        found = _tests(change.path, change.text)
+        own = [name for name, line in found if line in change.added and name not in before]
+        names = {name for name, _ in found}
+        files.append((own, before - names))
+        gained |= names - before
+    lost, new = Counter(name for _, gone in files for name in gone), 0
+    for own, gone in files:
+        fresh = 0
+        for name in own:
+            fresh += lost[name] == 0
+            lost[name] -= lost[name] > 0  # one lost test moves to one place
+        new += max(fresh - len(gone - gained), 0)
+    limit = shape.new_tests * max(modules, 1)
+    return [{'path': '*', 'measure': 'tests', 'status': 'WARN', 'tests': new, 'modules': modules, 'limit': limit}] \
+        if new > limit else []
 
 
 def flags(changes: Sequence[Change], shape: CodeShape, checked: Sequence[str]) -> list[dict[str, Any]]:

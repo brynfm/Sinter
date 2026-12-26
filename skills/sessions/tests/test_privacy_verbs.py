@@ -14,6 +14,7 @@ import sessions_claude_md as section
 import sessions_privacy
 import sessions_privacy_report as sessions_report
 import sessions_store as store
+from helpers import link_folder
 from outside_hook_privacy import CONFIG, read_config
 from privacy_commits import IDENTITY_KIND, MACHINE_ONLY
 from privacy_config import new_config, write_config
@@ -263,6 +264,22 @@ def test_history_read_only_counts(repo, tmp_path, capsys):
     assert code == 1 and 'notes.md:1: private name U1' in (repo / 'temp' / 'history.txt').read_text(encoding='utf-8')
     code, said = privacy(capsys, 'history', '--out', 'history.txt')
     assert code == 2 and 'temp/' in said and not (repo / 'history.txt').exists()
+
+
+def test_history_writes_nothing_where_temp_leads_out_of_the_project(repo, tmp_path_factory, capsys):
+    away = tmp_path_factory.mktemp('away')
+    link_folder(repo / 'temp', away)
+    code, said = privacy(capsys, 'history', '--out', 'temp/history.txt')
+    assert code == 2 and 'temp/' in said and not list(away.iterdir())
+
+
+def test_scan_and_history_say_how_many_names_they_look_for(repo, tmp_path, capsys):
+    for verb in ('scan', 'history'):
+        assert '  Private names: 1 loaded from 1 list\n' in privacy(capsys, verb)[1]
+    user_list(tmp_path).unlink()
+    for verb in ('scan', 'history'):
+        code, said = privacy(capsys, verb)
+        assert code == 0 and '  WARNING: private names: 0 loaded' in said, said
 
 
 def test_share_creates_project_list_prints_publish_line(repo, tmp_path, capsys):

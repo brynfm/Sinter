@@ -66,6 +66,17 @@ def world(tmp_path):
     return config, env
 
 
+def test_knowledge_script_found_below_sinters_own_folder(hook, tmp_path):
+    """Sinter installed for another tool than Claude Code: no start line, or a `.claude` the machine does not have."""
+    own = tmp_path / 'home' / '.sinter'
+    script = own / 'skills' / 'knowledge' / 'knowledge.py'
+    for path in (script, own / 'sinter' / 'installed.json'):
+        path.parent.mkdir(parents=True)
+        path.write_text('{}', encoding='utf-8')
+    assert hook.budget_start.knowledge_script({}, tmp_path / 'home') == script
+    assert hook.budget_start.knowledge_script({'CLAUDE_CONFIG_DIR': 'relative'}, tmp_path / 'home') is None
+
+
 def answer(config: Path, line: str, key: str) -> None:
     (config / 'answer.json').write_bytes(json.dumps({'line': line, 'key': key}).encode('utf-8'))
 

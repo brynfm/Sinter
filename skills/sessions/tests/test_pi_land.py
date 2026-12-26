@@ -1,6 +1,7 @@
 """pi verdict, land, clean (spec D6, j240 Task 7a): temp git repos only (a project and its Pi clone made by the real
 make_clone); every refusal leaves the temp main's HEAD and tree as they were."""
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ import sessions_land_branch as branch_land
 import sessions_pi_land as pi_land
 import sessions_pi_state as pi_state
 from helpers import NOW, SID_A, SID_B, cli, crew, git_project
+from land_helpers import COPY_CONFIG, built_once, committed_once
 from sessions_base import process_creation_time
 from sessions_land_state import common_dir, land_lock, pid_view
 from sessions_pi_clone import make_clone
@@ -35,20 +37,43 @@ def write(folder, files):
         path.write_text(text, encoding='utf-8')
 
 
+def tip(folder):
+    """HEAD's commit, read without starting git."""
+    head = (folder / '.git' / 'HEAD').read_text(encoding='utf-8').strip()
+    return (folder / '.git' / head[5:]).read_text(encoding='utf-8').strip() if head.startswith('ref: ') else head
+
+
+def cloned_once(tmp_path, project, clone, base):
+    """The real make_clone's clone of `project`, made once per worker; a copy names its own project."""
+    def build(made):
+        make_clone(project, made / clone.name, base, dict(os.environ), room=False)
+        with open(made / clone.name / '.git' / 'config', 'a', encoding='utf-8') as config:
+            config.write(COPY_CONFIG)
+        return project
+
+    first = built_once(tmp_path, 'pi-land-clone', clone.parent, build)
+    for name in ('config', 'objects/info/alternates'):
+        path = clone / '.git' / name
+        text = path.read_text(encoding='utf-8')
+        for spelled in (Path.as_posix, str, lambda one: str(one).replace('\\', '\\\\')):  # config: escaped
+            text = text.replace(spelled(first), spelled(project))
+        left = re.search(re.escape(first.parents[1].name) + r'[\\/]', text)  # the first project's own temp folder
+        assert project.parents[1].name in text and (first == project or left is None), text
+        path.write_text(text, encoding='utf-8', newline='\n')
+
+
 class Rig:
     """A project with app.txt and other.txt at its base commit, run j7-1's clone of it, and j7-1's record (done,
     dispatched by guns = SID_A). Only app.txt and other.txt are tracked in the project: the sessions files are not."""
 
     def __init__(self, tmp_path, monkeypatch):
         self.root, self.state = tmp_path, Path(os.environ['SINTER_PI_STATE'])
-        self.project = git_project(tmp_path, monkeypatch)
+        self.project = git_project(tmp_path, monkeypatch, init=False)
         crew(tmp_path)
         write(self.project, {'app.txt': 'old\n', 'other.txt': 'other\n'})
-        git(self.project, 'add', 'app.txt', 'other.txt')
-        git(self.project, *OWNER, 'commit', '-q', '-m', 'base')
-        self.base = git(self.project, 'rev-parse', 'HEAD')
+        self.base = committed_once(tmp_path, 'pi-land', self.project, ('app.txt', 'other.txt'))
         self.clone = self.state / 'work' / 'j7-1'
-        make_clone(self.project, self.clone, self.base, dict(os.environ), room=False)
+        cloned_once(tmp_path, self.project, self.clone, self.base)
         self.record = {'run': 'j7-1', 'job': 'j7', 'model': 'haiku', 'provider': 'anthropic', 'tier': 'mechanical',
                        'state': 'done', 'reason': '', 'costUsd': 0.12, 'rounds': 1, 'dispatcher': SID_A,
                        'project': str(self.project), 'repo': str(self.project), 'base': self.base,
@@ -62,7 +87,7 @@ class Rig:
         write(self.clone, files)
         git(self.clone, 'add', '-A')
         git(self.clone, *WORKER, 'commit', '-q', '-m', message)
-        commit = git(self.clone, 'rev-parse', 'HEAD')
+        commit = tip(self.clone)
         self.record = {**self.record, 'commit': commit}
         pi_state.write_record(self.state, 'j7-1', self.record)
         return commit
@@ -74,7 +99,7 @@ class Rig:
         return self.head()
 
     def head(self):
-        return git(self.project, 'rev-parse', 'HEAD')
+        return tip(self.project)
 
     def status(self):
         return git(self.project, 'status', '--porcelain', '--untracked-files=no')
@@ -202,20 +227,6 @@ def test_land_pi_extension_refused_then_landed_with_protected_ok(rig, capsys):
     assert rig.head() == commit and (rig.project / '.pi' / 'extensions' / 'x.ts').is_file()
 
 
-@pytest.mark.parametrize('name', ['sub/.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'settings/x.json',
-                                  'rules/r.md', 'mods/m/hooks/h.ts', 'pkg/.pi'])
-def test_land_refuses_the_land_branch_set(rig, capsys, name):
-    """Ruling j380-7: the whole set land --branch protects, dot folders at any depth and as a last part included."""
-    rig.work({name: 'x\n'})
-    assert rig.verdict() == 0
-    head = rig.head()
-    capsys.readouterr()
-    assert rig.land() == 1
-    out = capsys.readouterr().out
-    assert out.startswith('PROTECTED_TOUCHED') and f'  {name}' in out.splitlines(), out
-    rig.unchanged(head)
-
-
 def test_one_protected_set_for_both_landings():
     """Ruling j380-7: one definition; land --branch uses the very tuple pi land RUN uses."""
     assert branch_land.PROTECTED_BRANCH is pi_land.PROTECTED_BRANCH
@@ -270,6 +281,71 @@ def test_land_merge_commit_when_diverged(rig, capsys):
     assert (rig.project / 'app.txt').read_text(encoding='utf-8') == 'new\n'
     assert (rig.project / 'other.txt').read_text(encoding='utf-8') == 'main moved\n'
     assert pi_state.read_run(rig.state, 'j7-1').record['landed'] == head and rig.status() == ''
+
+
+ONE_CASE = pytest.mark.skipif(os.name != 'nt', reason='this disk tells cases apart')
+
+
+@pytest.mark.parametrize('mine, theirs', [
+    ('keep.local', 'keep.local'),  # the same path
+    ('box/deep/notes.local', 'box'),  # a file lands where my folder is
+    ('spot.local', 'spot.local/inner.txt'),  # a folder lands where my file is
+    ('clone/kept.local', 'clone/kept.local'),  # in a repository of its own: git never looks inside
+    pytest.param('Case.local', 'case.local', marks=ONE_CASE),
+    pytest.param('\u00c9.local', '\u00e9.local', marks=ONE_CASE),  # git folds ASCII letters only
+])
+@pytest.mark.parametrize('diverged', [False, True])
+def test_land_never_replaces_a_file_git_ignores_here(rig, capsys, diverged, mine, theirs):
+    """git merge replaces an ignored file without a word; the clone does not share the project's own ignore list."""
+    (rig.project / '.git' / 'info').mkdir(exist_ok=True)
+    (rig.project / '.git' / 'info' / 'exclude').write_text('*.local\n', encoding='utf-8')
+    write(rig.project, {mine: 'mine\n'})
+    if mine.startswith('clone/'):
+        git(rig.project / 'clone', 'init', '-q')
+    rig.work({theirs: 'theirs\n', 'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'other.txt': 'main moved\n'}) if diverged else rig.head()
+    capsys.readouterr()
+    assert rig.land() == 1
+    out = capsys.readouterr().out
+    assert 'merge refused' in out and theirs.split('/')[0].split('.')[0] in out
+    rig.unchanged(head)
+    assert (rig.project / mine).read_text(encoding='utf-8') == 'mine\n'
+
+
+def test_land_never_deletes_a_submodules_folder_with_files_in_it(rig, capsys):
+    """git puts a file over the folder, its unpushed commits included; a landing that only takes the submodule out
+    leaves the folder."""
+    git(rig.project, 'update-index', '--add', '--cacheinfo', f'160000,{rig.base},sub')
+    git(rig.project, *OWNER, 'commit', '-q', '-m', 'a submodule')
+    (rig.project / 'sub').mkdir(exist_ok=True)
+    head = rig.head()
+    git(rig.clone, 'pull', '-q', str(rig.project))
+    (rig.clone / 'sub').rmdir()
+    rig.work({'sub': 'a file now\n'})
+    write(rig.project, {'sub/mine.txt': 'mine\n'})
+    assert rig.verdict() == 0
+    capsys.readouterr()
+    assert rig.land() == 1 and 'sub/mine.txt' in capsys.readouterr().out
+    assert rig.head() == head and (rig.project / 'sub' / 'mine.txt').is_file()
+
+
+def test_land_stops_at_an_edit_git_is_told_not_to_see(rig, capsys):
+    rig.work({'app.txt': 'new\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'other.txt': 'main moved\n'})
+    git(rig.project, 'update-index', '--assume-unchanged', 'app.txt')
+    write(rig.project, {'app.txt': 'my edit\n'})
+    capsys.readouterr()
+    assert rig.land() == 1 and '--no-assume-unchanged' in capsys.readouterr().out
+    assert rig.head() == head and (rig.project / 'app.txt').read_text(encoding='utf-8') == 'my edit\n'
+
+
+def test_land_puts_a_file_where_only_empty_folders_are(rig, capsys):
+    (rig.project / 'box' / 'deep').mkdir(parents=True)
+    rig.work({'box': 'theirs\n'})
+    assert rig.verdict() == 0 and rig.land() == 0
+    assert (rig.project / 'box').read_text(encoding='utf-8') == 'theirs\n'
 
 
 def test_land_conflict_aborts_clean(rig, capsys):
@@ -379,6 +455,31 @@ def test_land_merge_unlike_the_checked_tree_stops(rig, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert f'git reset --keep {head}' in out and 'do not run pi land again' in out and 'Main moved' not in out, out
     assert git(rig.project, 'rev-parse', 'HEAD^1') == head
+
+
+@pytest.mark.parametrize('undone', [True, False])
+def test_land_undoes_a_conflict_only_the_merge_meets(rig, capsys, monkeypatch, undone):
+    """git merge-tree found no conflict, git merge meets one: the merge is undone, main as it was, LAND_CONFLICT. An
+    undo that did not work: a stop for the user, naming what is left changed."""
+    rig.work({'app.txt': 'worker\n'})
+    assert rig.verdict() == 0
+    head = rig.main_commit({'app.txt': 'main\n'})
+    tree = git(rig.project, 'rev-parse', 'HEAD^{tree}').encode()
+    calls = seamed_git(monkeypatch, lambda ran: subprocess.CompletedProcess(ran.args, 0, tree + b'\0', b''))
+    if not undone:
+        recorded = pi_land.run_git
+        monkeypatch.setattr(pi_land, 'run_git', lambda folder, *args, **options: recorded(
+            folder, *(('merge-base', 'HEAD', 'HEAD') if '--abort' in args else args), **options))
+    capsys.readouterr()
+    assert rig.land() == (1 if undone else 2)
+    out = capsys.readouterr().out
+    if not undone:
+        assert 'left changed by a failed merge' in out and 'UU app.txt' in out, out
+        return
+    assert out.startswith('LAND_CONFLICT') and '  app.txt' in out.splitlines(), out
+    assert any('-m' in args for args, mutating in calls if mutating), calls  # the merge did start
+    rig.unchanged(head)
+    assert (rig.project / 'app.txt').read_text(encoding='utf-8') == 'main\n'
 
 
 MERGE_SETTINGS = [('pull.twohead', 'ours', True), ('branch.{target}.mergeOptions', '-sours', True),

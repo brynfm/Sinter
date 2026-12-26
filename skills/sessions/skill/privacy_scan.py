@@ -14,7 +14,7 @@ import functools
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -56,6 +56,7 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 SCP_REMOTE = re.compile(r':\S')  # after an EMAIL match: `user@host:path` is an scp-form clone URL (`addr: text` is not)
 SEPARATORS = r'[ \t_.\-]*'  # between the words of a spaced entry: any run of them, or none
 MASK = '***'
+NO_NAMES = 'WARNING: private names: 0 loaded, no list found or all empty: nothing here is checked for private names'
 TOKEN, SUBSTRING, EXACT = 'token', 'substring', 'exact'
 
 
@@ -88,6 +89,7 @@ class Lists:
     project: list[Entry]
     compat: list[Entry]
     allowed_phrases: list[str]
+    has_file: bool = False  # a list file is there, names in it or none
 
 
 @dataclass(frozen=True)
@@ -197,7 +199,8 @@ def load_lists(root: Path, env: Mapping[str, str], config: dict[str, Any] | None
             raise ListsUnreadable(root / CONFIG, 'privacy.json unreadable: fix the file') from error
     folder = LISTS_DIR_OF(env)
     user_path = folder / USER_LIST
-    user, allowed = parse_list(read_list(user_path) or '', 'U')
+    texts = [read_list(user_path)]
+    user, allowed = parse_list(texts[0] or '', 'U')
     if required and not user:
         raise ListsMissing(user_path, 'user names list missing or empty: create it, one name a line (your own '
                                       'names, family, employer, accounts, machine names)')
@@ -212,14 +215,29 @@ def load_lists(root: Path, env: Mapping[str, str], config: dict[str, Any] | None
         text = read_list(project_path)
         if text is None and required:
             raise ListsMissing(project_path, 'project names list missing: create it (it may be empty)')
+        texts.append(text)
         project, more = parse_list(text or '', 'P')
         allowed += more
     compat: list[Entry] = []
     for path in dict.fromkeys(base / COMPAT_LIST for base in _compat_roots(root)):
-        entries, more = parse_list(read_list(path) or '', 'C')
+        texts.append(read_list(path))
+        entries, more = parse_list(texts[-1] or '', 'C')
         compat += entries
         allowed += more
-    return Lists(user, project, compat, list(dict.fromkeys(allowed)))
+    return Lists(user, project, compat, list(dict.fromkeys(allowed)), any(text is not None for text in texts))
+
+
+def loaded_line(*lists: Collection[str]) -> str:
+    """How many names a scan looks for, never one of them: a scan without names passes everything, and must say so.
+    An allowed phrase (`-phrase`) is no name."""
+    found = [names for each in lists if (names := {name for name in each if name[:1] != '-'})]
+    if not found:
+        return NO_NAMES
+    return f'Private names: {len(set().union(*found))} loaded from {len(found)} list{"" if len(found) == 1 else "s"}'
+
+
+def lists_line(lists: Lists) -> str:
+    return loaded_line(*([entry.text for entry in part] for part in (lists.user, lists.project, lists.compat)))
 
 
 def _compat_roots(root: Path) -> list[Path]:

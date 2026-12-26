@@ -9,9 +9,9 @@ list entry, run-time term, identity value or key (D20): masked path, line, kind,
 from __future__ import annotations
 
 import os
-import subprocess
 from pathlib import Path
 
+import git_start
 from outside_hook_privacy import CONFIG  # the guard's module: already loaded by sessions (sessions_claude_md)
 
 SCAN_FAILED = 'privacy scan could not run: '  # starts the detail of a scan that failed (no content refusal)
@@ -57,9 +57,4 @@ def _unmasked(error: Exception) -> str:
 
 def _top(main: Path) -> Path:
     """The repo's top level (scan_commits reads paths and privacy.json there); `main` itself when git cannot say."""
-    try:
-        ran = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=main, capture_output=True)
-    except OSError:
-        return Path(main)
-    answer = ran.stdout.decode('utf-8', 'replace').strip()
-    return Path(answer) if ran.returncode == 0 and answer else Path(main)
+    return Path(git_start.text(main, 'rev-parse', '--show-toplevel', seconds=None, env=os.environ) or main)

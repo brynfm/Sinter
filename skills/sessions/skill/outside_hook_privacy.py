@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ StoreReason = Literal['absent', 'untrusted', 'unjudged']  # P1; `untrusted`: j32
 CONFIG = '.claude/privacy.json'
 WHOLE_ROOT = '**'  # pattern of the one `restricted` mark an unreadable config stands for (P8)
 FOLDERID_PROGRAM_DATA = '{62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}'
+JUNCTION = 0xA0000003  # stat.IO_REPARSE_TAG_MOUNT_POINT, which only Windows has
 SKIPPED_FOLDER = '.git'  # the folder walk never enters it (nested projects only)
 # j750 (j688 design G4 B): Codex and interactive Pi chats have no read check yet; the start line warns. A count and
 # the config pointer only: a mark's pattern may itself hold a name.
@@ -127,19 +129,30 @@ def check_pattern(pattern: str) -> None:
     if not pattern.strip('/') or '\\' in pattern or any(name in ('', '.', '..') for name in names):
         raise ConfigUnreadable(f'mark pattern {pattern!r}: empty, a backslash, an empty name or a `.`/`..` name')
     try:
-        for form in (pattern, pattern.casefold()):
+        for form in (one_form(pattern, False), one_form(pattern, True)):
             _pattern_regex(form)
     except re.error as error:
         raise ConfigUnreadable(f'mark pattern {pattern!r} does not compile') from error
+
+
+def one_form(text: str, fold: bool) -> str:
+    """A name or pattern as compared: an accented letter is one character, however it was written (macOS opens the
+    same file by both); `fold` = case too."""
+    if text.isascii():
+        return text.casefold() if fold else text
+    apart = unicodedata.normalize('NFD', text)
+    return unicodedata.normalize('NFC', apart.casefold() if fold else apart)
 
 
 def matches(pattern: str, relative: str, windows: bool) -> bool:
     """P10: does the root-relative gitignore `pattern` cover `relative` (`/`-separated)? A match on a folder covers
     everything below it, as gitignore does (review M2 ruling); `windows` = fold case (win32 and darwin volumes).
     Whole names only: `temp/` never covers `templates/` (j277 T5 review I1: fullmatch, the regex ends `(?:/.*)?`)."""
-    if windows:
-        pattern, relative = pattern.casefold(), relative.casefold()
-    return bool(relative) and _pattern_regex(pattern).fullmatch(relative.strip('/')) is not None
+    as_written = (pattern.casefold(), relative.casefold()) if windows else (pattern, relative)
+    in_one_form = one_form(pattern, windows), one_form(relative, windows)
+    # As written too: `caf??` counts an accent that stands apart, as git does.
+    return bool(relative) and any(_pattern_regex(pattern).fullmatch(name.strip('/')) is not None
+                                  for pattern, name in dict.fromkeys((in_one_form, as_written)))
 
 
 def _pattern_regex(pattern: str) -> re.Pattern[str]:
@@ -205,7 +218,7 @@ def advisory_line(root: Path, platform: str = sys.platform) -> str | None:
         patterns = [mark.pattern for mark in marks_at(root) if level_rank(mark.level) >= level_rank('personal')]
     except (ConfigUnreadable, RecursionError):  # RecursionError: JSON nested past the parser's depth
         return ADVISORY_UNREADABLE
-    marked = {pattern.casefold() if platform in ('win32', 'darwin') else pattern for pattern in patterns}
+    marked = {one_form(pattern, platform in ('win32', 'darwin')) for pattern in patterns}
     if not marked:
         return None
     return ADVISORY_LINE.format(count=len(marked), s='' if len(marked) == 1 else 's')
@@ -412,15 +425,14 @@ def _root_marks(root: Path, walk: _Walk) -> tuple[list[Mark], bool]:
     project = present or floor is not None
     if floor is None:
         return [mark._replace(level='restricted') for mark in written], project
-    folded: Callable[[str], str] = str.casefold if walk.fold else str
-    pinned = {folded(pattern): level_value(level) for pattern, level in floor.marks.items()}
+    pinned = {one_form(pattern, walk.fold): level_value(level) for pattern, level in floor.marks.items()}
     marks = []
     for mark in written:
-        held = pinned.get(folded(mark.pattern))
+        held = pinned.get(one_form(mark.pattern, walk.fold))
         marks.append(mark._replace(level=_top(mark.level, held) if held is not None else 'restricted'))
-    written_patterns = {folded(mark.pattern) for mark in written}
+    written_patterns = {one_form(mark.pattern, walk.fold) for mark in written}
     marks += [Mark(root, pattern, level_value(level)) for pattern, level in floor.marks.items()
-              if folded(pattern) not in written_patterns]
+              if one_form(pattern, walk.fold) not in written_patterns]
     return marks, project
 
 
@@ -487,8 +499,10 @@ def _linked_level(entry: os.DirEntry[str], owned: bool, walk: _Walk) -> Level | 
 
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
-    junction = getattr(entry, 'is_junction', None)
-    return entry.is_symlink() or bool(junction is not None and junction())
+    if entry.is_symlink():
+        return True
+    # Not is_junction: Python 3.12. Windows holds the tag from the listing, so this asks the disk nothing.
+    return os.name == 'nt' and getattr(entry.stat(follow_symlinks=False), 'st_reparse_tag', 0) == JUNCTION
 
 
 # --- where a model call goes ------------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
 import { claudeText } from '../hooks/claudefiles.ts'
-import { withNames } from '../hooks/names.ts'
+import { byNames, SIZE_TEXT, TIME_TEXT, withNames } from '../hooks/names.ts'
 import spellings from './windows_names.ts'
 
 // G10 reads a path by every name Windows may open. Text only: the fake disk answers nothing.
@@ -99,9 +99,49 @@ describe('G10 reads a path by every name Windows may open', () => {
     const targets = Array.from({ length: 120 }, (_, i) => `<.claudex/${i}`).join(' ')
     const line = `cat ${targets}; ` + 'cd a; '.repeat(1500)
     const started = performance.now()
-    expect(await judged(line, 'bash', `${HOME}/proj`)).toBeNull()
+    expect([null, TIME_TEXT]).toContain(await judged(line, 'bash', `${HOME}/proj`)) // too slow to read: refused
     expect(performance.now() - started).toBeLessThan(4000)
     expect((await judged(`${line}cat ~/.claude/.credentials.json`, 'bash')) ?? '').toContain('guard G10')
+  })
+
+  // The clock cannot be replaced here, and a line slow enough takes the test 3 s: a time already up.
+  test('a line whose names were not all read in time is refused', async () => {
+    const hidden = `${HOME}/.claude./.credentials.json:`
+    const hides = (): string | null => {
+      try {
+        return claudeText(`cat '${hidden}'`, HOME)
+      } catch {
+        return null // as one of G11's judgements: an error costs that one alone
+      }
+    }
+    expect(withNames(9000, hides) ?? '').toContain('guard G10')
+    expect(withNames(-1, hides)).toBe(TIME_TEXT)
+    expect(withNames(9000, () => null)).toBeNull()
+    const late = () => withNames(-1, hides) // one rule's time up: refused, and another rule's own text comes first
+    expect(byNames(late, () => null)).toBe(TIME_TEXT)
+    expect(byNames(late, () => 'guard G11')).toBe('guard G11')
+  })
+
+  test('a line past what is read is refused, a long one is read', async () => {
+    const [{ folder, name }] = FILES
+    const long = (steps: number, end: string): string => `cat 'C:/${'a/../'.repeat(steps)}Users/Robin${end}'`
+    const many = (asks: number, end: string): string => `${'echo $(date); '.repeat(asks)}${end}`
+    // as written: another file
+    expect(await judged(long(20000, `${folder}/${name}::$DATA`))).toContain('guard G10')
+    expect(await judged(long(20000, '/a.txt'))).toBe(null)
+    expect(await judged(long(30000, '/a.txt'))).toBe(SIZE_TEXT)
+    expect(await judged(many(100, `cat $(pwd)/${name}`), 'bash', `${HOME}${folder}`)).toContain('guard G10')
+    for (const end of ['cat $(pwd)/a.txt', 'type"C:/a.txt"', 'type"a.txt"']) {
+      expect(await judged(many(300, end), 'bash')).toBe(SIZE_TEXT)
+    }
+    for (const end of ['cat a.txt', `echo '{"type": "a/b", "copy":"c/d"}'`]) expect(await judged(many(300, end), 'bash')).toBe(null)
+    expect(await judged(many(300, `cat $(pwd)/a.txt; ${long(1, `${folder}./${name}`)}`), 'bash')).toContain('guard G10')
+  })
+
+  test('a run of blanks as long as a word may be is read in time', async () => {
+    const start = performance.now()
+    for (const lead of ['x=@', 'x@']) expect(await judged(`cat '${lead}${' '.repeat(130000)}*'`)).toBe(null)
+    expect(performance.now() - start).toBeLessThan(5000) // each blank given back by itself: 20 s
   })
 
   test('another file stays readable', async () => {

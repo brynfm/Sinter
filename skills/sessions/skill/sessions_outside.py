@@ -31,7 +31,8 @@ import sessions_store as store
 import sessions_wake_file as wake_file
 from sessions_base import AG_PREFIX, AGREEMENT, config_root, LINE_MAX, NOT_SET_UP, process_state, Refusal, \
     _stamp, State, STUCK_ON_WORDS, TEXT_MAX, _unstuck
-from sessions_coordination import Coordinator, Grant, grant_for, _pause_text, project_coordinator
+from sessions_coordination import Coordinator, Grant, grant_for, _pause_text
+from sessions_seat import project_seat
 from sessions_day import past_share
 from sessions_external import (BLANK, file_sent, frame_outbox, _holds_private, NAME_FULL, NO_COORDINATOR, _one_line,
                                OPEN_PER_DB, OPEN_PER_NAME, PRIVATE, PROJECT_FULL, _shown_outside, TOO_LONG,
@@ -118,7 +119,8 @@ AG = Harness(
     key=outside_rows.AG, row_prefix=AG_PREFIX, name_prefix='antigravity:', verb='ag',
     env_id='ANTIGRAVITY_CONVERSATION_ID',
     prefix_file=Path(__file__).with_name('ag-command.json'),  # the Claude install copies the plugin's
-    protected=('.claude/', 'CLAUDE.md', '.agents/', '.git/', '.gemini/'),
+    protected=('.claude/', 'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', '.agents/', '.codex/',
+               '.git/', '.gemini/', '.pi/'),  # every instruction file name
     texts=Texts(
         only=('`ag` verbs are for an Antigravity chat; this runs under Claude Code (CLAUDE_CODE_SESSION_ID is set, or '
               'Claude Code runs above this process). A Claude session uses the other sessions.py verbs.'),
@@ -167,13 +169,13 @@ PI_TREE = 'pi-{role}'  # a joined Pi row's worktree folder, under .claude/worktr
 PI_BRANCH = 'pi/{role}'  # its branch
 # The extension never ran for this session (no extensionSeenAt); PI_NO_EXTENSION (sessions_pi_caller) = it is not in this Pi process.
 NO_EXTENSION = ("Sinter's Pi extension has not run in this Pi session (no extensionSeenAt in its state): install it "
-                "(the user runs sinter.py install), start Pi again, then join.")
+                "(the user runs sinter.py install, with --harness pi where Pi has its own Sinter), start Pi again, then join.")
 
 PI = Harness(
     key=outside_rows.PI, row_prefix=core.PI_PREFIX, name_prefix=outside_rows.PI_HARNESS, verb='pi session',
     env_id=PI_SESSION_ENV,
     prefix_file=Path(__file__).with_name('pi-command.json'),  # sinter.py install writes it (plan R6), never a verb
-    protected=AG.protected + ('.pi/', 'AGENTS.md'),
+    protected=AG.protected,
     locate=pi_project, own_tree=True, branch=PI_BRANCH,
     texts=Texts(
         only=('`pi session` verbs are for a Pi session; this runs under Claude Code (CLAUDE_CODE_SESSION_ID is set, or '
@@ -276,7 +278,7 @@ def outside_caller(env: Mapping[str, str], harness: Harness, markers: Callable[[
         if not (project / AGREEMENT).is_file():
             raise Refusal(NOT_SET_UP)
         _claim(project)  # before the first read
-        if project_coordinator(project) is None:
+        if project_seat(project) is None:
             raise Refusal(NO_COORDINATOR)
     row = row_id(conversation, harness)
     with _reading(project) as conn:

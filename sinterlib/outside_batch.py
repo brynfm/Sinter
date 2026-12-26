@@ -279,8 +279,8 @@ def _too_much(before: Tree, after: Tree, caps: Caps) -> str:
 
 
 def _take_turns(found: list[_Examined], caps: Caps, large: str) -> None:
-    """One large source a batch, first the one whose last turn is longest ago, whatever came of it; of the others as many as the batch cap holds, the longest
-    held first, then the smallest."""
+    """One large source a batch, first the one last read longest ago, whatever came of it; of the others as many as the batch cap
+    holds, the longest held first, then the smallest."""
     waiting = sorted((one for one in found if one.state == 'large'),
                      key=lambda one: (one.row.name != large, one.row.last_turn, one.row.held_since or '9'))
     for one in waiting[1:]:
@@ -365,8 +365,6 @@ def _learned(path: Path, found: list[_Examined], root: Path, now: datetime) -> N
             fields['seen'] = one.seen
         if one.state != 'held':
             fields.update(held_since='', held_count=0)
-        if one.state == 'large':
-            fields['last_turn'] = today
         if one.state == 'held' and not is_waiting(one.reason) and not row.held_for:
             fields.update(held_since=row.held_since or today, held_count=_held_count(one, today))
         changes[row.name] = fields

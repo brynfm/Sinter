@@ -14,6 +14,7 @@ export type Reach = {
   context: number | null
   why: string
   handBack: boolean
+  standby?: string // its role moved on: the line the queue refuses its work with (absent from an older script)
 }
 
 const JOB_LINE_MAX = 200 // sessions.py LINE_MAX: a job is one line of at most this many characters
@@ -42,7 +43,8 @@ export const parseReach = (exitCode: number, stdout: string): Reach | null => {
   if (typeof r.allow !== 'boolean' || typeof r.cold !== 'boolean' || typeof r.why !== 'string' || typeof handBack !== 'boolean') return null
   if (id === undefined || name === undefined || idleMinutes === undefined || context === undefined) return null
   if (!r.allow && id === null) return null
-  return { allow: r.allow, id, name, cold: r.cold, idleMinutes, context, why: r.why, handBack }
+  return { allow: r.allow, id, name, cold: r.cold, idleMinutes, context, why: r.why, handBack,
+    ...(typeof r.standby === 'string' && r.standby !== '' ? { standby: r.standby } : {}) }
 }
 
 // The queued job's line: the message's first line that has anything on it, whitespace as one space, cut by whole
@@ -58,6 +60,12 @@ export const jobLine = (text: string, followUp = false): string | null => {
   const letters = [...line]
   return letters.length <= JOB_LINE_MAX ? line : `${letters.slice(0, JOB_LINE_MAX - 3).join('').trimEnd()}...`
 }
+
+// The refusal for a message the queue did not file for a chat on standby: sent live it would start the work there.
+// A question to the chat itself (the skill's form for a cold chat) or an answer to work it gave: null, it goes live.
+export const standbyRefusal = (reach: Reach, job: string): string | null =>
+  reach.standby !== undefined && !reach.handBack && /^(?:work(?!: *question\b)|note|into j[0-9]+):/i.test(job)
+    ? `Not sent, not filed: ${reach.standby} A question to that chat itself: resend starting with Work: Question from <you>.` : null
 
 type Filing = { kind: 'job' | 'note'; id: number } | { kind: 'refused'; id: null }
 const NO_LABEL = 'Not filed: no label. Resend starting with Work:, Note: or Into j<N>: (or pass --work, --note, --into j<N>).'

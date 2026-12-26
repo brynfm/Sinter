@@ -54,7 +54,7 @@ def test_the_record_keeps_the_projects_folder_the_install_used(tmp_path):
 def test_machine_is_required_until_the_first_apply_and_cannot_change_silently(tmp_path):
     world = World(tmp_path)
     code, out = world.run('install')
-    assert code == 1 and 'install --machine NAME' in out
+    assert code == 1 and '--machine NAME' in out and '--machine-file' not in out
     world.run('install', '--machine', 'home', '--apply', now=NOW)
     world.machine({'root': 'C:/Dev', 'rules': ['one']}, name='work')
     code, out = world.run('install', '--machine', 'work')
@@ -347,7 +347,7 @@ def test_a_home_with_a_space_installs_and_reads_clean(tmp_path):
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     command = world.settings()['hooks']['SessionStart'][0]['hooks'][0]['command']
     assert command == f'python "{config.posix(world.claude)}/hooks/h.py"' and world.live_bytes('hooks/h.py') == b'H'
-    assert world.run('status')[1].strip() == 'This machine matches Sinter.'
+    assert world.run('status')[1].splitlines() == ['This machine matches Sinter.', 'Main tool: Claude Code.']
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX file modes; Windows keeps only a read-only flag')

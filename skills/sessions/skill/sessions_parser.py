@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 import sessions_fold
 import sessions_labels
@@ -15,12 +16,35 @@ from sessions_role import add_role_parser
 from sessions_harness_verb import add_harnesses_parser
 from sessions_harness import add_resume_parser
 from sessions_base import CORE_ROLES, DEFAULT_AT_ONCE, GRANT_MAX, RUN_MAX, STOP, SUBAGENT_DAYS, SURVEY_DAYS
-from sessions_setup import STYLE_FLAGS
+from sessions_agreement import STYLE_FLAGS  # not from sessions_setup: 20 more parts
+
+
+class _Unbuilt:
+    """Another verb's parser while one is asked: every call on it, and on what it returns, does nothing."""
+
+    def __getattr__(self, name: str) -> Any:
+        return self
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self
+
+
+class _OneVerb:
+    """What build_parser adds its verbs to when one is asked: that one is built, the others are only named (some
+    500 options a start, for one verb's)."""
+
+    def __init__(self, commands: Any, verb: str) -> None:
+        self.commands, self.verb = commands, verb
+        self.choices: dict[str, Any] = {}
+
+    def add_parser(self, name: str, **options: Any) -> Any:
+        self.choices[name] = self.commands.add_parser(name, **options) if name == self.verb else _Unbuilt()
+        return self.choices[name]
 
 
 def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     """sessions.py's commands and flags; `main` parses with it, tests check skill text against it. `verb`: the command
-    line's first word; a verb whose flags need heavy parts is then left out unless it is the one asked (`wanted`);
+    line's first word; that verb alone is then built, and the parts another verb's flags need stay unloaded (`wanted`);
     any other word (`--help` too) gets the whole parser."""
     def wanted(*verbs: str) -> bool:
         return verb is None or verb in verbs
@@ -28,7 +52,8 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     parser: argparse.ArgumentParser = Parser(
         prog='sessions.py',
         description='The Claude sessions on this project, by name, with the address to message each at today.')
-    commands = parser.add_subparsers(dest='command')
+    subparsers = parser.add_subparsers(dest='command')
+    commands: Any = subparsers if verb is None else _OneVerb(subparsers, verb)
     add_role_parser(commands)
     if wanted('msg'):
         from sessions_msg import add_msg_parser
@@ -62,7 +87,10 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                             'link .claude/session-roles there, for a Bash sandbox that mounts .claude read-only; run '
                             "it from your own terminal with this project's sessions closed")
     register = commands.add_parser('register', help="set this session's note")
-    register.add_argument('--note', required=True, help='a line or two on what this session handles')
+    what = register.add_mutually_exclusive_group(required=True)
+    what.add_argument('--note', help='a line or two on what this session handles')
+    what.add_argument('--offer', metavar='UUID', help="the offer this chat was started from: its note, role and place "
+                                                      '(your first prompt names it)')
     register.add_argument('--coordinator', action='store_true',
                           help="take this project's coordinator role (when the user asks)")
     register.add_argument('--role', choices=CORE_ROLES,
@@ -244,9 +272,17 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                   'its line; one JSON line, each part its own answer')
     ticking.add_argument('--json', action='store_true', required=True)
     ticking.add_argument('--pane', action='store_true', help="also here --json's data, for the open pane")
+    beating = commands.add_parser('beat', help='while a chat outside Claude coordinates: the day, the page and the notices kept '
+                                               'up; the open Claude chats and a VS Code window start it by themselves')
+    beating.add_argument('--json', action='store_true')
+    beating.add_argument('--window', action='store_true', help='from a VS Code window, which can open a closed chat with planned work')
     advancing = commands.add_parser('advance', help='the coordinator, after a Done: finished grants back, the next '
                                                     'pending items granted; what to send and what needs you')
     advancing.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
+    waking = commands.add_parser('wake', help="the coordinator mod's look: what a coordinator outside Claude gave this chat; "
+                                             'one JSON line. Never run it yourself: it counts as told')
+    waking.add_argument('--json', action='store_true', required=True)
+    waking.add_argument('--kept', action='store_true', help='judge its last claim again, for a prompt it could not give yet')
     go = commands.add_parser('go', help=f'may this session start this task now? exit 0 and "Go" when it may, '
                                         f'{STOP} when it may not')
     work = go.add_mutually_exclusive_group(required=True)
@@ -260,7 +296,10 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     moding.add_argument('--share', type=int, metavar='PERCENT',
                         help="with autonomous: this project's share of the account's week, 1 to 100")
     moding.add_argument('--start', metavar='HH:MM', help='with autonomous: when the day starts (default 08:00)')
-    moding.add_argument('--rewrite', action='store_true', help='with autonomous: replace an edited CLAUDE.md section')
+    moding.add_argument('--rewrite', action='store_true', help='with autonomous: replace an edited autonomous section')
+    moding.add_argument('--while-away', choices=('yes', 'no'),
+                        help='while the user is away the coordinator may decide ordinary questions here (terminal only)')
+    moding.add_argument('--words', help="with --while-away no, the coordinator: the user's words, word for word, one line")
     deciding = commands.add_parser('decided', help='log a decision you took for the user, before acting on it; '
                                                   "with no text: the last 7 days' decisions")
     deciding.add_argument('text', nargs='?', help='what was decided, one line')
@@ -279,7 +318,7 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     digesting = commands.add_parser('digest', help='what was done and decided for the user and what waits on them; '
                                                    'printed and saved under .claude/session-roles/digest')
     digesting.add_argument('--since', metavar='DATE|last',
-                           help='a local date (2026-11-03), or last: since the newest digest (the default)')
+                           help='a local date (2026-11-03), or last: since the coordinator\'s last digest (the default)')
     if wanted('asked-most'):
         from sessions_digest import ASKED_MOST_DAYS
         asking_most = commands.add_parser('asked-most', help='the questions put to the user most in the last days, from '
@@ -295,7 +334,8 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     rest.add_argument('--text', help='the rest (the handover text), as an argument; or --text-file')
     rest.add_argument('--text-file', help='a scratch file holding the rest (the handover text), or - for '
                                           'standard input; deleted after reading (any file outside the temp '
-                                          'folder and .claude/session-roles is kept)')
+                                          'folder and .claude/session-roles is kept, and every file a '
+                                          'Codex chat names)')
     queue.add_argument('--drop', help="the coordinator withdraws a queued job, by its handle (j7)")
     queue.add_argument('--project', help='with --job: link the queued job to a project (p<id>)')
     queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
@@ -413,6 +453,12 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     if wanted('land'):
         import sessions_land
         sessions_land.add_land_parser(commands)
+    own_push = commands.add_parser('push', help='the user, in a terminal of their own: test and push the branch '
+                                                'checked out here, never by force')
+    own_push.add_argument('--dry-run', action='store_true', dest='dry_run', help='show the plan; test and push nothing')
+    back = commands.add_parser('main-back', help='the coordinator: put the main folder back on main, only when a look '
+                                                 'shows nothing is lost')
+    back.add_argument('--dry-run', action='store_true', dest='dry_run', help='look and report, switch nothing')
     pushing = commands.add_parser('push-main', help="the coordinator: push main to origin, a fast-forward only; "
                                                     "protected paths need its recorded OK")
     pushing.add_argument('--protected-ok', dest='protected_ok', metavar='d<N>',
@@ -484,6 +530,13 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                         'mockup, a hands-on test), never the phone list; with --for and an ask id: the coordinator marks it')
     asking.add_argument('--answer', metavar='ID', help="alone: the answer to your ask the coordinator relayed, read "
                         "once (the ask is then done); with --for and --text: the coordinator records the user's words")
+    asking.add_argument('--decide', metavar='ID', help="with --for, --option and --why (the reason): the coordinator "
+                        "decides that ask for the user, by one of the options its session gave")
+    asking.add_argument('--option', type=int, metavar='K', help="with --decide: the option's number, counted over the "
+                        'lines of its --detail')
+    asking.add_argument('--taste', action='store_true', help='with --decide: a choice of taste the user would want to see')
+    asking.add_argument('--decision', metavar='ID', help='alone: what the coordinator decided for the user on your ask, '
+                        'read once (the ask is then done)')
     asking.add_argument('--job', metavar='J<ID>', help='with --why or --run: the job it holds; in autonomous mode '
                         "only that job's plan items wait")
     asking.add_argument('--text', help="with --for and --answer: the user's answer, word for word")
@@ -493,10 +546,10 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                             "the coordinator mod's status line above the chat box; writes nothing")
     here.add_argument('--json', action='store_true', help="with this session's part of the board, for the mod's "
                                                            'pane beside the chat')
-    asked = commands.add_parser('asked', help="the coordinator mod: a turn's closing question to the user becomes "
-                                              'the stuck line (--on user) unless one is set; never run it yourself')
+    asked = commands.add_parser('asked', help="the coordinator mod: a turn's closing question to the user is filed as "
+                                              "an ask, which the user's next prompt answers; never run it yourself")
     asked.add_argument('question', help='the question, as the turn put it')
-    asked.add_argument('--answered', action='store_true', help='the user wrote again: clear it if still the stuck line')
+    asked.add_argument('--answered', action='store_true', help='the user wrote again: it is answered')
     asked.add_argument('--dialog', action='store_true', help="a question tool's dialog is open: marked, only the PC "
                        'answers it')
     speaking = commands.add_parser('spoke', help='the coordinator mod: the user just prompted this session, which '
@@ -536,9 +589,17 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                                                          'claude-opus|sonnet|haiku id; never Fable')
         open_command.add_argument('--harness', choices=HARNESSES, default=HARNESSES[0], help='claude, the only one')
         open_command.add_argument('--dry-run', action='store_true', help='print route, argv and row; write and start nothing')
+    if wanted('offer'):
+        from sessions_offer import add_offer_parser
+        add_offer_parser(commands)
     launch_command = commands.add_parser('launch', help="an opened session's terminal runs this: starts or resumes "
                                                         'it; never run it yourself')
-    launch_command.add_argument('session', help='its id, as open printed it')
+    launch_command.add_argument('--offer', dest='pressed', action='store_true', help='the user starts an offered session')
+    launch_command.add_argument('--lets-in', action='store_true', help="before --offer: the offered Codex chat joins this "
+                                                                       "project's messages without a code")
+    launch_command.add_argument('--pressed', dest='proved', action='store_true', help="before --offer: Sinter's VS Code extension "
+                                "proved the press a moment ago (offer --pressed)")
+    launch_command.add_argument('session', help='its id, as open or offer printed it')
     reaching = commands.add_parser('reach', help="may a model's message to this session go? allow, or deny when it is "
                                                  'cold; writes nothing (the coordinator mod asks before every send)')
     reaching.add_argument('--to', required=True, help='the recipient as the message names it: an address, '
@@ -558,6 +619,8 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     merge_step.add_argument('--suggest', action='store_true', help='merge candidates for the coordinator: pairs '
                                                                    'trading handovers, idle sessions; reads only')
     merging.add_argument('--plan', help='the plan id the dry run printed')
+    merging.add_argument('--undo', type=int, metavar='N', help="bring merge N's chats back with their jobs, notes, "
+                         'questions and messages; work done since stays: a dry run, then --apply --plan')
     adopting = commands.add_parser('adopt', help="take over a closed session's role in this conversation (only on the "
                                                  "user's word)")
     adopting.add_argument('session', help='the closed session: its name, or the start of its id')
@@ -598,7 +661,7 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     commands.add_parser('check', help='does this work on this machine?')
     busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs, '
                                             'memory is at its limit or a disk is low')
-    busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons, '
+    busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, reasons, '
                                                          'disks')
     busy.add_argument('--ignore-disk', action='store_true', help='low disk never holds it: a step that writes little')
     busy.add_argument('--own', action='store_true',
@@ -622,6 +685,8 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                                 'instructions')
     raised.add_argument('--post', metavar='FILE', help="the user's own terminal: make this file a GitHub issue, then "
                                                        'delete it')
+    raised.add_argument('--done', metavar='FILE', help='close a report, by its file name: moved to issues/done')
+    raised.add_argument('--why', metavar='LINE', help='with --done: the job made of it, or why it is closed')
     raised.add_argument('--refresh', action='store_true', help="the board's hourly read of GitHub, into its cache")
     tidy = commands.add_parser('tidy', help="delete old subagent transcripts; set Claude Code's conversation retention")
     tidy.add_argument('--subagent-days', type=int, default=SUBAGENT_DAYS,
@@ -629,9 +694,9 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                            f'(default {SUBAGENT_DAYS})')
     tidy.add_argument('--conversation-days', type=int,
                       help="set Claude Code's cleanupPeriodDays to this; left as it is when not given")
+    tidy.add_argument('--empty', action='store_true', help='only this: remove old scratch and test folders that hold no '
+                                                          'file (switched off until the user agrees: use --dry-run)')
     tidy.add_argument('--dry-run', action='store_true', help='say what would change and change nothing')
-    migrate = commands.add_parser('migrate', help="move this project's JSON records into its database now")
-    migrate.add_argument('--dry-run', action='store_true', help='say what it would import and write nothing')
     commands.add_parser('backup', help="copy this project's database to session-roles/backup/ (the mod, daily)")
     catch_up = commands.add_parser('catch-up', help="a job's evidence and a lean for the catch-up skill; read-only "
                                                     'unless --drop (j703)')
@@ -650,6 +715,8 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                                               'the main branch, tree clean, and named, idle a day, or '
                                                               'an hour with 1 GB or more of build output; '
                                                               'report the rest')
+    worktrees.add_argument('--remove', metavar='PATH', help='remove this one worktree, whoever made it: links in it go '
+                                                            'first, a tree with changes stays, its branch too')
     worktrees.add_argument('--brief', action='store_true', help='one line when any need attention, else nothing')
     worktrees.add_argument('--into', help="the branch agents' work goes to (default: the main tree's)")
     fanout = commands.add_parser('fanout', help='a large reading job over many cheap agents; when and how: fan-out.md '
@@ -668,6 +735,13 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     rename.add_argument('--apply', action='store_true', help='do the steps, not only print them')
     rename.add_argument('--history', action='store_true', help="also move Claude Code's history folder; close every Claude session of the old folder first")
     sessions_rename_names.add_parser(commands)
+    guide = commands.add_parser('instructions', help="which file is this project's guide, CLAUDE.md or AGENTS.md, and what "
+                                                     'moving it to AGENTS.md would do')
+    guide_change = guide.add_mutually_exclusive_group()
+    guide_change.add_argument('--link', action='store_true', help='write the one-line CLAUDE.md that loads an AGENTS.md '
+                                                                  'Claude Code skips')
+    guide_change.add_argument('--to-agents', action='store_true', dest='to_agents',
+                              help="move CLAUDE.md to AGENTS.md in one commit, on the typed yes of the project's owner")
     tokens = commands.add_parser('tokens', help='where input tokens go: the store of every transcript on this machine '
                                                 '(j743)')
     tokens.add_argument('--update', action='store_true', help='read what the transcripts gained since the last scan')

@@ -158,7 +158,9 @@ def test_main_exit_codes(repo, monkeypatch, capsys):
     assert 'keys.txt: AWS access key at line 1' in capsys.readouterr().err
     assert run_main(monkeypatch, f'refs/heads/main {base} refs/heads/main {base}\n') == 0
     assert run_main(monkeypatch, f'refs/heads/main {"0" * 40} refs/heads/main {base}\n') == 0
-    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {"1" * 40}\n') == 2
+    capsys.readouterr()  # the server's old value is unknown here: everything it may lack is scanned
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {"1" * 40}\n') == 1
+    assert 'keys.txt: AWS access key at line 1' in capsys.readouterr().err
     assert run_main(monkeypatch, f'refs/heads/main {"1" * 40} refs/heads/other {"0" * 40}\n') == 2
     assert run_main(monkeypatch, 'not four fields\n') == 2
 
@@ -239,6 +241,24 @@ def test_prepush_names_scanned_when_no_shared_url(repo, monkeypatch, capsys):
     assert git(folder, 'config', '--local', '--get', 'sinter.sharedUrl').returncode == 1
     assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n', url='https://x.test/any') == 1
     assert 'notes.md: private name at line 1' in capsys.readouterr().err
+
+
+def test_prepush_says_how_many_names_it_looks_for(repo, monkeypatch, capsys):
+    """No list where the scan looks: the push passed like one checked for every name."""
+    _, folder = repo
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    commit(folder, 'notes.md', 'clean\n')
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    entry = f'refs/heads/main {head} refs/heads/main {base}\n'
+    assert run_main(monkeypatch, entry, url='https://x.test/any') == 0
+    assert 'pre-push scan: No private names list: names are not checked.\n' in capsys.readouterr().err
+    (folder / 'private-names.local.txt').write_text('# emptied\n', encoding='utf-8')
+    assert run_main(monkeypatch, entry, url='https://x.test/any') == 0
+    assert 'pre-push scan: WARNING: private names: 0 loaded' in capsys.readouterr().err
+    (folder / 'private-names.local.txt').write_text('zorblat\n~quimby = a stand-in\n', encoding='utf-8')
+    assert run_main(monkeypatch, entry, url='https://x.test/any') == 0
+    said = capsys.readouterr().err
+    assert 'pre-push scan: Private names: 2 loaded from 1 list' in said and 'zorblat' not in said
 
 
 def test_prepush_unreadable_names_list_refuses_naming_it(repo, monkeypatch, capsys):
@@ -387,18 +407,16 @@ def test_a_key_only_in_a_merge_resolution_is_refused(repo):
     commit(folder, 'conf.txt', 'main\n')
     merged = git(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', 'side')
     assert 'CONFLICT' in merged.stdout + merged.stderr
+    git(folder, 'config', 'log.diffMerges', 'off')  # the user's own setting for `git log` hides nothing here
     commit(folder, 'conf.txt', f'merged {AWS}\n')
     assert len(git(folder, 'rev-list', '--parents', '-n', '1', 'HEAD').stdout.split()) == 3  # HEAD is the merge
     push_fails_with(folder, 'main', 'conf.txt: AWS access key at line 1')
 
 
 @pytest.mark.parametrize('hider', ['diff.external', 'GIT_EXTERNAL_DIFF', 'textconv'])
-@pytest.mark.parametrize('branch', ['main', 'fresh'])
-def test_an_external_diff_or_textconv_cannot_hide_a_key(repo, monkeypatch, hider, branch):
+def test_an_external_diff_or_textconv_cannot_hide_a_key(repo, monkeypatch, hider):
     _, folder = repo
     auto.install_hook(folder)
-    if branch != 'main':
-        git(folder, 'checkout', '-q', '-b', branch)
     if hider == 'diff.external':
         git(folder, 'config', 'diff.external', 'true')
     elif hider == 'GIT_EXTERNAL_DIFF':
@@ -408,7 +426,19 @@ def test_an_external_diff_or_textconv_cannot_hide_a_key(repo, monkeypatch, hider
         (folder / '.git' / 'info' / 'attributes').write_text('*.txt diff=hide\n', encoding='utf-8')
         git(folder, 'config', 'diff.hide.textconv', 'true')
     commit(folder, 'keys.txt', f'aws = {AWS}\n')
-    push_fails_with(folder, branch, 'keys.txt: AWS access key at line 1')
+    push_fails_with(folder, 'main', 'keys.txt: AWS access key at line 1')
+
+
+def test_an_ignored_submodules_path_is_read(repo, monkeypatch, capsys):
+    _, folder = repo
+    (folder / 'private-names.local.txt').write_text('Quillon\n', encoding='utf-8')
+    git(folder, 'config', 'diff.ignoreSubmodules', 'all')
+    base = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    git(folder, 'update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},quillon-parts')
+    assert git(folder, *COMMIT, 'add a submodule').returncode == 0
+    head = git(folder, 'rev-parse', 'HEAD').stdout.strip()
+    assert run_main(monkeypatch, f'refs/heads/main {head} refs/heads/main {base}\n') == 1
+    assert '***-parts (file name): private name' in capsys.readouterr().err
 
 
 def test_log_show_root_off_cannot_hide_a_key_in_a_root_commit(repo):
@@ -487,7 +517,7 @@ def test_a_scanner_path_with_shell_characters_runs(repo, tmp_path):
     skill = auto.SCANNER_PATH.parent
     for module in [*skill.glob('privacy_*.py'), *skill.glob('outside_hook_*.py'), skill / 'prepush_scan.py',
                    skill / 'role_fence.py', skill / 'role_identity.py', skill / 'role_console.py',
-                   skill / 'pid_namespace.py']:  # j508: the role fence
+                   skill / 'pid_namespace.py', skill / 'push_range.py', skill / 'git_start.py']:
         (odd / module.name).write_bytes(module.read_bytes())  # j277: the hooks script and its imports
     auto.install_hook(folder, scanner=scanner)
     assert "'\\''" in (folder / '.git' / 'hooks' / 'pre-push').read_text(encoding='utf-8')

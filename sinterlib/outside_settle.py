@@ -1,7 +1,8 @@
 """`sinter.py packs --settle FOLDER [--record]`: what the readers and security said of a batch, as one verdict per source.
 
 A reader's answer closes no flag; security's ruling closes only the ones it names by their whole id. Whatever is not
-answered, or does not fit the batch exactly, holds. `--record` is the only writer of a verdict in sources.json.
+answered, or does not fit the batch exactly, holds. `--record` is the only writer of a verdict in sources.json;
+a large source a reader answered for has had its turn, recorded or not.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from sinterlib.packs import SOURCES
 
 READER_VERDICTS = ('pass', 'limits', 'security', 'stop')
 HELD = 'held'
-MOVES = False  # False: packages are read, settled and recorded, and none is moved
+MOVES = True  # False: packages are read, settled and recorded, and none is moved
 MOVES_OFF = 'moves are off: report only'
 
 
@@ -161,6 +162,12 @@ def learned(row: Row, source: Source, settled: Settled, day: str) -> dict:
     return {'verdict': settled.verdict, 'verdict_version': source.result.new, 'verdict_date': day, 'files_seen': dict(sorted(kept.items())), 'places': places}
 
 
+def _turns(batch: Folder, rows: dict[str, Row]) -> dict[str, dict]:
+    """Any answer counts, a refused one too: a source nobody can settle must not keep the turn for ever."""
+    return {name: {'last_turn': batch.day} for name, entry in batch.entries.items()
+            if entry['state'] == 'large' and name in rows and rows[name].last_turn < batch.day and batch.has_reply(name)}
+
+
 def _refuse_outdated(row: Row, source: Source, settled: Settled, collected: str, root: Path) -> None:
     """An older folder's verdict would take the place of a newer one; a stop of the very version recorded may always."""
     if shown(pin(row, root)) != source.result.old:
@@ -178,6 +185,8 @@ def run(sinter_dir: Path, folder: str, only: str | None, record: bool) -> int:
     if only and only not in batch.entries:
         raise Refusal(f'--only {only}: nothing to settle of that name in this batch')
     rows = {row.name: row for row in load(sinter_dir / SOURCES)[1]}
+    if turns := _turns(batch, rows):
+        save(sinter_dir / SOURCES, turns)
     done, verdicts = {}, []
     for name in [only] if only else batch.entries:
         try:

@@ -2,8 +2,8 @@
 the launcher (codex_hook.py), which calls hook_output; run directly, this file does the same for one payload.
 stdin = Codex hook payload (JSON). Deny -> reason on stderr, exit 2 (Codex blocks the call); allow -> no output, exit 0.
 Broken guard runs commands (owner word O2): a guard file missing, broken, exiting or lacking a name, or an error while
-judging -> the never-read lists (LONE_JUDGES, each file loaded by itself) still refuse a command naming Claude's or
-Codex's login, history or chat records; any other -> exit 0 with OFF_TEXT, printed as off_answer(): only that JSON on
+judging -> the never-read lists (LONE_JUDGES, each file loaded by itself) still refuse a command naming a tool's
+login, history or chat records; any other -> exit 0 with OFF_TEXT, printed as off_answer(): only that JSON on
 stdout reaches the model from a hook that exits 0. Not a command (non-JSON
 stdin naming no tool, no command field, unknown shape) -> exit 0, as the guard allows on doubt; stdin not decodable for
 certain (F-2: no BOM yet NUL bytes, bad UTF-8/16/32), non-JSON naming tool_name/tool_input, or an Unreadable shell
@@ -37,19 +37,21 @@ PROOF_FILE = 'guard-proven.json'
 LAUNCHER = 'codex_hook.py'  # what hooks.json runs (sinterlib/codex.py LAUNCHER): the proof needs it named there
 # install writes these beside each other (this order); the proof hashes them
 GUARD_FILES = ('guard.py', 'guard_windows.py', 'guard_requests.py', 'guard_names.py', 'guard_claudefiles.py',
-               'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py',
+               'guard_toolfiles.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py',
                'guard_git.py', 'guard_codex_never.py', 'guard_codex_forms.py', 'guard_codex_probe.py',
                'guard_codex_fable.py', 'guard_codex.py', 'codex_hook.py', 'codex_guard.py')
-MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_names', 'guard_claudefiles', 'guard_lexer',
-                'guard_reader', 'guard_shell', 'guard_git_tree', 'guard_git_refs', 'guard_git', 'guard_codex_never',
+MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_names', 'guard_claudefiles', 'guard_toolfiles',
+                'guard_lexer', 'guard_reader', 'guard_shell', 'guard_git_tree', 'guard_git_refs', 'guard_git', 'guard_codex_never',
                 'guard_codex_forms', 'guard_codex_probe', 'guard_codex_fable', 'guard_codex')
 CODEX_PARTS = MODULE_NAMES[MODULE_NAMES.index('guard_codex_never'):]  # loaded in this order, after guard.py
 # (file, function, its arguments after command and home): the never-read lists that import no other guard file, so each
-# still judges alone while the guard is broken: G10 (Claude's login, history, account), C10's never-list (Codex's own)
-LONE_JUDGES = (('guard_claudefiles', 'claude_text_refusal', ()), ('guard_codex_never', 'never_text_refusal', ('cwd',)))
+# still judges alone while the guard is broken: G10 (Claude's login, history, account), C10's never-list (Codex's own),
+# G11 (the other tools' logins and chat records)
+LONE_JUDGES = (('guard_claudefiles', 'claude_text_refusal', ()), ('guard_codex_never', 'never_text_refusal', ('cwd',)),
+               ('guard_toolfiles', 'tool_text_refusal', ('cwd',)))
 LONE_NAMES_SECONDS = 3.0  # each, for the names a path may open (guard_names.py), after its first verdict
-GUARD_PARTS = ('guard_windows', 'guard_names', 'guard_claudefiles', 'guard_requests', 'guard_lexer', 'guard_reader',
-               'guard_shell', 'guard_git_tree', 'guard_git_refs', 'guard_git')  # git half: shared with AG
+GUARD_PARTS = ('guard_windows', 'guard_names', 'guard_claudefiles', 'guard_toolfiles', 'guard_requests', 'guard_lexer',
+               'guard_reader', 'guard_shell', 'guard_git_tree', 'guard_git_refs', 'guard_git')  # git half: shared with AG
 PROOF_RULE = 'PROBE'  # guard_codex.probe_refusal: $sinter-check's guard probe, refused on purpose
 PROOF_PREFIX = 'guard PROBE:'
 UNKNOWN_SURFACE = 'unknown'  # codex_hook.UNKNOWN_SURFACE: no surface reader passed
@@ -150,7 +152,7 @@ def lone_judge(folder, name, function):
 
 def guard_off(shaped, home, folder, reason):
     """(exit code, text) when the guard cannot judge (reason): LONE_JUDGES still refuse a command naming a never-read
-    file; else the commands run with OFF_TEXT. One of them unloadable or failing -> the other alone."""
+    file; else the commands run with OFF_TEXT. One of them unloadable or failing -> the others alone."""
     if not shaped:
         return 0, ''
     for name, function, more in LONE_JUDGES:

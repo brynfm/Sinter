@@ -7,6 +7,7 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 
 def _names_part():
@@ -31,7 +32,8 @@ opened, names_on, line_named, then_names = _names_part()  # then_names: codex_gu
 # (its header holds the rule): same matching, same texts (a test holds the texts to the mod's). Blind, as the mod:
 # recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 # `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), home globs reading the account file (`Get-Content ~\*.json`,
-# `cat ~/.c*`), bash's brace form (`{.credentials.json,x}`), a config folder
+# `cat ~/.c*`), bash's brace form (`{.credentials.json,x}`), the accounts folder by its 8.3 name or a wildcard in its
+# own name (`~/CLAUDE~2/a/*.json`, `~/.claude-acc*/a/x`), a config folder
 # and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half cuts a quoted
 # home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
 CLAUDE_FILE_TEXTS = {
@@ -51,6 +53,7 @@ _SEGMENT = r'[^/\\]+'
 _END = r'(?![^/\\])'  # the name ends its segment
 _LAST = r'(?![^/\\]*[/\\])'  # no folder follows: a file
 _FOLDER = r'(?:\.claude[\w.\-]*|claude~\d+)'  # a config folder's name; its 8.3 short name
+_ACCOUNT_FOLDER = rf'\.claude-accounts{_SEP}{_SEGMENT}'  # `~/.claude-accounts/<name>`, a whole config folder
 _CONFIG_VARIABLE = r'(?:\$\{?(?:env:)?CLAUDE_CONFIG_DIR\}?|%CLAUDE_CONFIG_DIR%)'
 # R4: `/srv/home/x` is no home. S2: a drive or share may come first (`/mnt/c`, `/cygdrive/c`, `/var`, `\\wsl$\x`).
 # T3, M1: macOS `/Volumes/<disk>`, `/System/Volumes/Data`, `/private/var`; Docker Desktop's `/host_mnt/c`, `/host_mnt`,
@@ -100,22 +103,42 @@ _HOME_WORD = re.compile(r'(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERP
 _WILDCARD = re.compile(r'[*?\[]')
 _SEPARATOR = re.compile(r'[/\\]')
 _LEADING_SEPARATORS = re.compile(r'^[/\\]+')
+_FIRST_FOLDER = re.compile(r'^[^/\\]+[/\\]+')
+_ACCOUNTS = re.compile(r'\.claude-accounts', re.I)
+_BARE_ACCOUNTS = re.compile(rf'^\.claude-accounts(?:{_SEP}{_SEGMENT})?[/\\]*\Z', re.I)
+_BESIDE_VARIABLE = re.compile(rf'{_CONFIG_VARIABLE}{_SEP}\.\.(?![^/\\])', re.I)
 _BARE_WORD = re.compile(r'^[\w-]+\Z')  # no dot or slash: a verb or a filter (`git log -- history`), no path (M6)
-_HOMES = {}  # by home: (account, history, root, backups); a long command tests many pieces
+_HOMES = {}  # by home: its _HomePatterns; a long command tests many pieces
+
+
+class _HomePatterns(NamedTuple):
+    account: re.Pattern  # the account file directly in a home
+    accounts: re.Pattern  # a piece that is `.claude-accounts` or a folder in it
+    backups: re.Pattern
+    history: re.Pattern  # directly in the home config folder
+    holds_account: re.Pattern  # a config folder the account file lies in
+    main_root: re.Pattern  # a home config folder outside `.claude-accounts`
+    root: re.Pattern  # any home config folder: an account's folder counts as one
 
 
 def _home_patterns(home):
-    """(account, history, root, backups) for a home, the session's own too: the account file directly in a home,
-    history directly in the home config folder, a piece that is that folder, its `backups` folder."""
+    """_HomePatterns for a home, the session's own too."""
     key = home or ''
     known = _HOMES.get(key)
     if known:
         return known
     parts = [part for part in re.split(r'[/\\]+', key) if part]
     own = (r'|(?<![^/\\:])' + _SEP.join(re.escape(part) for part in parts)) if parts else ''
-    home_config = rf'(?:(?:{_HOME}{own}){_SEP}{_FOLDER}|{_CONFIG_VARIABLE})'
-    made = (re.compile(rf'(?:{_HOME}{own}){_SEP}{_ACCOUNT}', re.I), re.compile(rf'{home_config}{_SEP}{_HISTORY}', re.I),
-            re.compile(rf'{home_config}[/\\]*\Z', re.I), re.compile(rf'{home_config}{_SEP}backups[/\\]*\Z', re.I))
+    in_home = rf'(?:{_HOME}{own}){_SEP}'
+    home_config = rf'(?:{in_home}(?:{_ACCOUNT_FOLDER}|{_FOLDER})|{_CONFIG_VARIABLE})'
+    made = _HomePatterns(
+        account=re.compile(rf'{in_home}{_ACCOUNT}', re.I),
+        accounts=re.compile(rf'{in_home}\.claude-accounts(?:{_SEP}{_SEGMENT})?[/\\]*\Z', re.I),
+        backups=re.compile(rf'{home_config}{_SEP}backups[/\\]*\Z', re.I),
+        history=re.compile(rf'{home_config}{_SEP}{_HISTORY}', re.I),
+        holds_account=re.compile(rf'(?:{in_home}{_ACCOUNT_FOLDER}|{_CONFIG_VARIABLE})[/\\]*\Z', re.I),
+        main_root=re.compile(rf'(?:{in_home}{_FOLDER}|{_CONFIG_VARIABLE})[/\\]*\Z', re.I),
+        root=re.compile(rf'{home_config}[/\\]*\Z', re.I))
     _HOMES[key] = made
     return made
 
@@ -141,8 +164,11 @@ def _folded(path):
 
 
 def _read_as(path):
-    """Every reading of path (guard_names.py), folded."""
-    return dict.fromkeys(_folded(reading) for reading in opened(path))
+    """Every reading of path (guard_names.py), folded; `<variable>/..`, which folding would drop, as the accounts
+    folder too."""
+    readings = [name for reading in opened(path)
+                for name in (reading, _BESIDE_VARIABLE.sub('~/.claude-accounts', reading, count=1))]
+    return dict.fromkeys(_folded(reading) for reading in dict.fromkeys(readings))
 
 
 def _under_config(name, text):
@@ -306,16 +332,19 @@ def _glob_matches_any(glob, names):
     return any(_tokens_match(tokens, name) for name in names)
 
 
-def _globbed(text, root):
-    """M2: a wildcard segment directly in the home config folder matching the login or history file whole."""
+def _globbed(text, patterns):
+    """M2: a wildcard segment directly in the home config folder matching the login or history file whole; the account
+    file too where it lies in that folder (`~/.claude`'s lies in the home itself)."""
     cut = max(text.rfind('/'), text.rfind('\\'))
-    segment = text[cut + 1:]
-    if cut < 0 or not _WILDCARD.search(segment) or not root.search(text[:cut + 1]):
+    segment, folder = text[cut + 1:], text[:cut + 1]
+    if cut < 0 or not _WILDCARD.search(segment) or not patterns.root.search(folder):
         return None
     tokens = _tokens_of(segment)
     if _tokens_match(tokens, '.credentials.json'):
         return 'login'
-    return 'history' if _tokens_match(tokens, 'history.jsonl') else None
+    if _tokens_match(tokens, 'history.jsonl'):
+        return 'history'
+    return 'account' if _tokens_match(tokens, '.claude.json') and patterns.holds_account.search(folder) else None
 
 
 def _backed_up(text, backups):
@@ -336,14 +365,14 @@ def claude_file(path, home=None):
 
 
 def _named_file(text, home):
-    account, history, root, backups = _home_patterns(home)
+    patterns = _home_patterns(home)
     if _under_config(_LOGIN_NAME, text):
         return 'login'
-    if history.search(text) or _under_config(_HISTORY_NAME, text):
+    if patterns.history.search(text) or _under_config(_HISTORY_NAME, text):
         return 'history'
-    if account.search(text) or _under_config(_ACCOUNT_NAME, text) or _backed_up(text, backups):
+    if patterns.account.search(text) or _under_config(_ACCOUNT_NAME, text) or _backed_up(text, patterns.backups):
         return 'account'
-    return _globbed(text, root)
+    return _globbed(text, patterns)
 
 
 def claude_file_refusal(shown, kind):
@@ -514,25 +543,41 @@ def _text_refusal(command, home):
             return claude_file_refusal(piece, kind)
     plain = [text for piece in pieces for text in _read_as(piece)]
     home_named = bool(_HOME_WORD.search(visible))
-    root = _home_patterns(home)[2]
+    patterns = _home_patterns(home)
     names = [_LEADING_SEPARATORS.sub('', piece) for piece in plain]  # R2: `'~/.claude' + '/.credentials.json'`
-    config_named = any(root.search(piece) or (home_named and _BARE_FOLDER.search(name))
-                       for piece, name in zip(plain, names))
-    for piece, name in zip(plain, names):
+    accounts_named = any(patterns.accounts.search(piece) or (home_named and _BARE_ACCOUNTS.search(name))
+                         for piece, name in zip(plain, names))
+    config_named = accounts_named or any(patterns.root.search(piece) or (home_named and _BARE_FOLDER.search(name))
+                                         for piece, name in zip(plain, names))
+    for piece, written in zip(plain, names):
+        # `Join-Path ~/.claude-accounts a/<name>`: the account's folder may come with the name
+        name = _FIRST_FOLDER.sub('', written) if accounts_named else written
         if _SEPARATOR.search(name):
             continue
         if config_named and _BARE_LOGIN.search(name):
             return claude_file_refusal(piece, 'login')
         if config_named and _BARE_HISTORY.search(name):
             return claude_file_refusal(piece, 'history')
-        if home_named and _BARE_ACCOUNT.search(name):
+        if (home_named or accounts_named) and _BARE_ACCOUNT.search(name):
             return claude_file_refusal(piece, 'account')
     return None
 
 
+_JOINED_MOST = 512  # the folder's length: a line's every word is joined to it
+
+
+def _joined_in_accounts(cwd, word):
+    """A wildcard folder is no one path; at or in the accounts folder a relative word is joined as written, so that
+    `cd ~/.claude-accounts; cat */x` reads as `cat ~/.claude-accounts/*/x` does; else None."""
+    if not cwd or len(cwd) > _JOINED_MOST or re.match(r'[/~]|[a-z]:', word, re.I):
+        return None
+    joined = f'{cwd}/{word}'
+    return joined if _ACCOUNTS.search(joined) else None
+
+
 def _resolved(word, cwd, home):
     """word as an absolute path (slashes), a wildcard in its last segment kept (`*.json` in the folder it runs in);
-    None when unknown (a variable, a wildcard folder)."""
+    None when unknown (a variable, a wildcard folder outside the accounts folder)."""
     from guard_windows import _rooted, _slashed  # words half only, after guard.py loaded it; never the raw half (M4)
     if re.search(r'[$`%]', word):
         return None
@@ -540,10 +585,10 @@ def _resolved(word, cwd, home):
     cut = text.rfind('/')
     last = text[cut + 1:]
     if not _WILDCARD.search(last):
-        return None if _WILDCARD.search(text) else _rooted(text, cwd, home)
+        return _joined_in_accounts(cwd, text) if _WILDCARD.search(text) else _rooted(text, cwd, home)
     head = text[:cut + 1]
     if _WILDCARD.search(head):
-        return None
+        return _joined_in_accounts(cwd, text)
     folder = _rooted(head or '.', cwd, home)
     return None if folder is None else folder.rstrip('/') + '/' + last
 
@@ -561,22 +606,105 @@ def _program(word):
     return re.sub(r'\.exe\Z', '', re.sub(r'^.*[\\/]', '', word).lower())
 
 
+# What an option takes as its next word, per program. Short options: the first letter that takes a value has the rest of
+# the word as its value (`-eTrue`), else the next word; ag's and ack's `-C` may go without, so a count is digits.
+_COUNTED = 'ABCMjm'
+_RG_LETTERS = re.compile(r'^-\w*?([ABCEMTdefgjmrt])(.*)\Z', re.S)
+_GREP_LETTERS = re.compile(r'^-\w*?([ABCDdefm])(.*)\Z', re.S)
+_ACK_LETTERS = re.compile(r'^-\w*?([ABCm])(.*)\Z', re.S)  # ag, ack
+_COUNT_NEXT = re.compile(r'^--(?:(?:after-|before-)?context|max-(?:count|depth|columns)|threads)\Z')
+_GREP_NEXT = re.compile(r'^--(?:regexp|file|include|exclude|exclude-dir)\Z')
+_RG_NEXT = re.compile(r'^--(?:regexp|file|i?glob|type|type-(?:not|add|clear)|replace|encoding|sort|sortr|colors?|engine|'
+                      r'max-filesize|ignore-file|pre|pre-glob)\Z')
+_SELECT_NEXT = re.compile(r'^-(?:pattern|include|exclude|context|encoding)\Z', re.I)
+_PATTERN_OPTION = re.compile(r'^(?:--(?:regexp|files?)(?:=.*)?|[/-][cg]:.*)\Z', re.S)
+_SELECT_PATTERN = re.compile(r'^-pattern(?::|\Z)', re.I)
+_PATH_OPTION = re.compile(r'^-(?:literal)?path(?=:|\Z)', re.I)
+_OPTION = re.compile(r'^(?:-|/[a-z]\Z)', re.I)
+_SELECT = ('select-string', 'sls')
+
+
+def _letter_of(program, option):
+    if program == 'findstr':  # its values are attached
+        return None, None
+    letters = _RG_LETTERS if program == 'rg' else _GREP_LETTERS if program.endswith('grep') else _ACK_LETTERS
+    found = letters.search(option)
+    return found.groups() if found else (None, None)
+
+
+def _gives_pattern(program, option):
+    if program in _SELECT:
+        return bool(_SELECT_PATTERN.search(option))
+    return bool(_PATTERN_OPTION.search(option)) or _letter_of(program, option)[0] in ('e', 'f')
+
+
+def _takes_next(program, option, following):
+    if program in _SELECT:
+        return bool(_SELECT_NEXT.search(option))
+    letter, attached = _letter_of(program, option)
+    number = bool(re.match(r'[0-9]+\Z', following))
+    if letter:
+        return attached == '' and (letter not in _COUNTED or number)
+    return bool((_RG_NEXT if program == 'rg' else _GREP_NEXT).search(option)) or (
+        number and bool(_COUNT_NEXT.search(option)))
+
+
+def _not_folders(program, words):
+    """Where a search's words hold options, their values and its pattern, which are no folders: run in the accounts
+    folder, `rg -t md token a/skills` would read `md` and `token` as accounts. A first word with no folder after it is
+    judged as one: the search reads the folder it runs in."""
+    found = set()
+    end = words.index('--') if '--' in words else -1
+    options = len(words) if end < 0 else end
+    pattern_due = not any(_gives_pattern(program, word) for word in words[:options])
+    pattern, folder_named, at = -1, False, 0
+    while at < len(words):
+        word = words[at]
+        if at == end:
+            pass
+        elif at < options and _OPTION.search(word):
+            if not _PATH_OPTION.search(word):
+                found.add(at)
+            else:
+                folder_named = True
+                at += ':' not in word  # past the folder
+            if at + 1 < options and _takes_next(program, word, words[at + 1]):
+                at += 1
+                found.add(at)
+        elif pattern_due:
+            pattern, pattern_due = at, False
+        else:
+            folder_named = True
+        at += 1
+    if folder_named and pattern >= 0:
+        found.add(pattern)
+    return found
+
+
 def _searched_root(argv, cwd, home, may_name):
-    """M2: the word naming the home config folder in a recursive search (grep -r, rg, findstr /s...), or None.
-    may_name(word): False = word, its folder and home cannot form `root` (claude_words_refusal)."""
+    """M2: (word, kind) of the word naming the home config folder (login) or its `backups` (account) in a recursive
+    search (grep -r, rg, findstr /s...), or None. may_name(word): False = word, its folder and home cannot form
+    either (claude_words_refusal)."""
     program = _program(argv[0])
     if program not in _RECURSIVE_SEARCHES:
         return None
     flag = _RECURSIVE_SEARCHES[program]
     if flag and not any(flag.search(word) for word in argv[1:]):
         return None
-    root = _home_patterns(home)[2]
-    for word in argv[1:]:
+    patterns = _home_patterns(home)
+    skipped = _not_folders(program, argv[1:])
+    # a folder added at the end: a pattern alone is no `backups` folder (`cd ~/.claude && ls | rg backups`)
+    no_folder = _not_folders(program, [*argv[1:], '.'])
+    for index, word in enumerate(argv[1:]):
         if not may_name(word):
             continue
+        root = patterns.main_root if index in skipped and not _ACCOUNTS.search(word) else patterns.root
         paths = [word, *(_resolved(reading, cwd, home) for reading in opened(word))]
-        if any(root.search(text) for path in paths if path is not None for text in _read_as(path)):
-            return word
+        texts = [text for path in paths if path is not None for text in _read_as(path)]
+        if any(root.search(text) for text in texts):
+            return word, 'login'
+        if index not in no_folder and any(patterns.backups.search(text) for text in texts):
+            return word, 'account'
     return None
 
 
@@ -657,7 +785,7 @@ def claude_words_refusal(argv, cwd, home, folder_named=None, folder_hint=None):
 
     searched = _searched_root(argv, cwd, home, may_name)
     if searched is not None:
-        return claude_file_refusal(searched, 'login')
+        return claude_file_refusal(*searched)
     for word in argv[1:]:
         if _BARE_WORD.search(word) or not may_name(word):
             continue

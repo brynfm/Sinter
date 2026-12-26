@@ -10,7 +10,7 @@ third-party/blender: skills from https://github.com/EL4CTEO/blender-skills. MIT,
 third-party/claude-code-setup: skill from the claude-code-setup plugin of Anthropic's claude-plugins-official marketplace. Apache-2.0, unmodified.
 third-party/cloudflare: security-audit skill from https://github.com/cloudflare/security-audit-skill. MIT, Copyright (c) 2025-2026 Cloudflare, Inc. Modified (see SOURCE.md).
 third-party/frontend-design: skill from the frontend-design plugin of Anthropic's claude-plugins-official marketplace. Apache-2.0, unmodified.
-third-party/humanizer: skill from https://github.com/blader/humanizer. MIT, Copyright (c) 2025 Siqi Chen. Modified (see SOURCE.md).
+third-party/humanizer: skill from https://github.com/blader/humanizer. MIT, Copyright (c) 2025 Siqi Chen; part G of more-patterns.md adapted from https://github.com/FeedHive/ai-slop-detector, MIT, Copyright (c) 2026 FeedHive. Modified (see SOURCE.md).
 third-party/mattpocock: skills from https://github.com/mattpocock/skills. MIT, Copyright (c) 2026 Matt Pocock. Modified (see SOURCE.md).
 third-party/superpowers: skills from the superpowers plugin of Anthropic's claude-plugins-official marketplace. MIT, Copyright (c) 2025 Jesse Vincent. Modified (see SOURCE.md).
 third-party/sheetjs: SheetJS Community Edition xlsx.mini.min.js, https://git.sheetjs.com/sheetjs/sheetjs. Apache-2.0, Copyright (C) 2012-present SheetJS LLC. Unmodified; inlined into skills/private-data/skill/stand-in-maker.html. Upstream has no NOTICE file.

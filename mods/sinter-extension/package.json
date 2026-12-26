@@ -3,7 +3,7 @@
   "displayName": "Sinter",
   "description": "Choose Sinter in the Activity Bar to open your workspace, chats, jobs and project themes. Includes the session board and seven VS Code colour themes.",
   "publisher": "sinter",
-  "version": "1.13.2",
+  "version": "1.15.28",
   "private": true,
   "license": "Apache-2.0",
   "icon": "resources/necks.png",
@@ -74,6 +74,8 @@
       },
       { "command": "claudeBoard.openInEditor", "title": "Open Board in Editor Tab", "category": "Sinter", "icon": "$(open-preview)" },
       { "command": "claudeBoard.updateSinter", "title": "Update Sinter", "category": "Sinter", "icon": "$(cloud-download)" },
+      { "command": "sinter.seat.move", "title": "Move the Coordinator's Seat…", "category": "Sinter" },
+      { "command": "sinter.seat.backup", "title": "Pick the Backup Coordinator…", "category": "Sinter" },
       { "command": "sinter.board.move", "title": "Move Board…", "category": "Sinter" },
       { "command": "sinter.sessions.move", "title": "Move Chats and Roles…", "category": "Sinter" },
       { "command": "sinter.views.reset", "title": "Reset Sinter View Places", "category": "Sinter" }
@@ -100,7 +102,9 @@
         { "command": "claudeBoard.openInEditor", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openInBrowser", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" },
-        { "command": "claudeBoard.openGuide", "when": "view == claudeBoard.view", "group": "navigation" }
+        { "command": "claudeBoard.openGuide", "when": "view == claudeBoard.view", "group": "navigation" },
+        { "command": "sinter.seat.move", "when": "view == claudeBoard.view" },
+        { "command": "sinter.seat.backup", "when": "view == claudeBoard.view" }
       ],
       "commandPalette": [
         { "command": "sinter.workspace.open", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
@@ -122,6 +126,8 @@
         { "command": "claudeBoard.openRoadmap", "when": "!sinter.boardElsewhere" },
         { "command": "claudeBoard.openGuide" },
         { "command": "claudeBoard.openInEditor", "when": "!sinter.boardElsewhere" },
+        { "command": "sinter.seat.move", "when": "!sinter.boardElsewhere" },
+        { "command": "sinter.seat.backup", "when": "!sinter.boardElsewhere" },
         { "command": "sinter.board.move", "when": "!sinter.boardElsewhere" },
         { "command": "sinter.sessions.move", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
         { "command": "sinter.views.reset" }
@@ -139,7 +145,7 @@
           "type": "string",
           "enum": ["remote", "always", "never"],
           "default": "remote",
-          "description": "Raise the coordinator mod's notifications in VS Code: remote = only in a remote window (there the system's own notifications show on the remote machine), always, or never."
+          "description": "Raise the coordinator mod's notifications in VS Code: remote = only in a remote window (there the system's own notifications show on the remote machine), always, or never. Never also stops the notes about who the coordinator is now, except one: a coordinator let in by the folder's trust switch is always named."
         }
       }
     }

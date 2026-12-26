@@ -32,7 +32,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import stat
 import sys
 import tempfile
@@ -67,7 +66,13 @@ CLEAR_RECORDS = '.handoff-on-clear'  # <config root>/<this>/<CLAUDE_PID>: the id
 SESSION_ID = re.compile(r'[0-9A-Za-z-]+')
 HANDOFFS = ('sinter', 'handoffs')  # <config root>/<these>/<session id>/handoff.md: the user's own folder, outside git;
 # settings/shared.json allows Edit on it (a test pins both). The state folder part resolves through state_dir.
-PATH_LINE = 'Sinter handoff file for this session: '  # rules/compacting.md quotes it
+PATH_LINE = 'Sinter handoff file for this session: '  # rules/on-demand/compacting.md quotes it
+# The one place that says how the note is written: the rules point here.
+RECIPE = ('How to write it: self-contained: next tasks in order, the numbers and paths they depend on, the skill to '
+          'start with, lists the work needs; decisions as their note paths, never their content. Short, whole file with '
+          'Write, never append; at most the last five finished items.')
+CLEARED = ('`/clear` is not recommended: each leaves a conversation the user must archive by hand; a compaction keeps '
+           'one.')
 KEEP_USED = 5  # used notes a session folder keeps: recent notes to look back on; every compaction adds one
 IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes go
 IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folder cannot stall a compaction
@@ -108,7 +113,7 @@ def role_line(cwd: str, session: str, env) -> str:
 
 
 def role_lines(cwd: str, session: str, env) -> str:
-    """This conversation's role lines for the project at `cwd` ('' = none). Loads role_identity (+ role_console, pid_namespace) and role_note_text
+    """This conversation's role lines for the project at `cwd` ('' = none). Loads role_identity (+ role_console, pid_namespace, git_start) and role_note_text
     (stdlib only) from the installed sessions skill; db read-only, never made. Any failure -> '' (fail open: no repo,
     no db, no skill, git error, corrupt db): a start never breaks on roles."""
     try:
@@ -122,7 +127,11 @@ def role_lines(cwd: str, session: str, env) -> str:
         database = role_identity.project_db(Path(cwd), timeout_s=ROLE_DEADLINE_SECONDS * 0.8)  # under the deadline: git is killed here
         if database is None or not database.is_file():
             return ''
-        conn = sqlite3.connect(role_identity.db_uri(database.resolve()), uri=True, timeout=ROLE_DEADLINE_SECONDS)
+        # A stopped write, undone here for a chat whose commands run in a sandbox; only where Sinter is set up.
+        if os.path.lexists(f'{database}-journal') and (database.parents[1] / 'rules' / 'sessions.md').is_file():
+            import sessions_store_undo
+            sessions_store_undo.undo_stopped_write(database)
+        conn = role_identity.open_read_only(database.resolve(), ROLE_DEADLINE_SECONDS)
         try:
             return '\n'.join(role_note_text.session_role_lines(conn, session))
         finally:
@@ -438,6 +447,7 @@ def main() -> int:
         subagent_path = bool(re.search(r'[\\/]subagents[\\/]', transcript))
         subagent = has_agent or subagent_path
         named = PATH_LINE + str(handoff_file(session, os.environ))  # after a clear: the new conversation's own file
+        named += f'\n{RECIPE}' + (f'\n{CLEARED}' if cleared else '')
         cwd = str(payload.get('cwd') or '')
         if source not in ('compact', 'clear'):  # startup, resume: every start pays this, so the lines alone
             if not subagent:  # a subagent would take its parent's file for its own

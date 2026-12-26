@@ -1,6 +1,6 @@
 """Codex guard profile, never-read part (C10): how a word names Codex's own folder (`.codex`, CODEX~n, $CODEX_HOME)
 and its login, history and chat records. Stdlib only, Python 3.10+; needs no other guard file (guard_names.py makes
-it read more), so the adapter can load it by itself while the rest of the guard is broken (never_text_refusal,
+it read more, guard_toolfiles.py holds Codex's whole list), so the adapter can load it by itself while the rest of the guard is broken (never_text_refusal,
 beside G10's raw half). Loaded by path before guard_codex_forms; guard_codex judges C10 whole with these names.
 Security area: in doubt, refuse."""
 import fnmatch
@@ -26,6 +26,24 @@ def _names_part():
         return lambda path: [path], lambda: False, lambda command: command, lambda _, written, named: written()
 
 
+def _listed_part():
+    """guard_toolfiles' test for the names directly in Codex's folder, from the part loaded or beside this file; missing
+    or damaged: none of them, NEVER stands."""
+    part = sys.modules.get('guard_toolfiles')
+    try:
+        if part is None:
+            beside = Path(__file__).with_name('guard_toolfiles.py')
+            spec = importlib.util.spec_from_file_location('guard_toolfiles_alone', beside)
+            part = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(part)
+        listed = part.names_in('Codex')
+        listed('config.toml')
+        return listed
+    except (Exception, SystemExit):  # noqa: BLE001
+        return lambda segment: False
+
+
+_listed = _listed_part()
 opened, names_on, line_named, then_names = _names_part()  # then_names: codex_guard.py's, when this file judges alone
 
 
@@ -36,6 +54,7 @@ SHOWN_MAX = 200
 WORD_SPLIT = re.compile(r'[\s;|&<>(),=\'"`]+')
 FLAG_VALUE = re.compile(r'^-[A-Za-z][\w-]*:(?=.)')  # PowerShell -Path:value
 
+# What stays refused without guard_toolfiles.py, whose Codex row is the whole list
 NEVER = ('auth.json', 'history.jsonl', 'sessions', 'archived_sessions')
 NEVER_TEXT = ('guard C10: `{shown}` names {never} in Codex\'s own folder (~/.codex): its login, history and chat '
               'records are never read, written or searched from Codex.')
@@ -78,8 +97,9 @@ def alternatives(segment):
 
 
 def spells(segment, name):
+    """A `[` that no `]` closes is itself, which no name holds: not asked, as fnmatch reads the rest once per `[`."""
     return segment == name or (bool(GLOB.search(segment)) and any(
-        fnmatch.fnmatchcase(name, item) for item in alternatives(segment)))
+        fnmatch.fnmatchcase(name, item) for item in alternatives(segment) if item.rfind('[') <= item.rfind(']')))
 
 
 def _is_codex(segment, after_home):
@@ -89,7 +109,7 @@ def _is_codex(segment, after_home):
 
 
 def _never(segment):
-    return bool(_NEVER_SHORT.match(segment)) or any(spells(segment, name) for name in NEVER)
+    return bool(_NEVER_SHORT.match(segment)) or any(spells(segment, name) for name in NEVER) or _listed(segment)
 
 
 def _kept(rest):
@@ -128,7 +148,7 @@ def codex_hits(segments, home_text, home_at_start):
         if rest is None:
             continue
         if rest and _never(rest[0]):
-            hits.append(('never', rest[0] if rest[0] in NEVER else segments[at + 1]))
+            hits.append(('never', rest[0] if rest[0] in NEVER else segments[at + 1] or rest[0]))
         else:
             hits.append(('guarded' if rest else 'folder', '/'.join(segments)))
     return hits

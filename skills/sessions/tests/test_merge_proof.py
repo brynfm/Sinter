@@ -3,10 +3,15 @@ seeded and named by its line; a clean merge passes; a record whose target has no
 temp folder, one write transaction, rolled back."""
 import pytest
 
+import sessions
 import sessions_merge_proof as proof
+import sessions_role_work as role_work
 import sessions_store as store
+from helpers import project, with_spaces
 from sessions_agreement import _assemble, render_spaces, Space
 from sessions_merge import _counts as planner_counts
+from test_merge_apply import apply, FROM, in_role, run
+from test_merge_plan import board
 
 STAMP = '2026-11-30T10:00:00Z'
 TARGET_ID = 'aaaaaaaa-0000-4000-8000-000000000001'
@@ -354,3 +359,29 @@ def test_merge_helpers_take_no_name_another_part_holds():
         holders = [part.__name__ for part in sessions._PARTS if name in vars(part)]
         assert len(holders) == 1, (name, holders)
     assert sessions._orphans is sessions_worktrees._orphans
+
+
+def test_a_merged_name_that_is_a_roles_too_is_not_left_over(tmp_path, monkeypatch, capsys):
+    """The role's entry in Spaces, its rule line and its shelf's jobs are no leftovers: reported, a person would clear
+    them, and a shelf job would roll the merge back."""
+    folder = board(tmp_path, monkeypatch)
+    with_spaces(tmp_path, Space('Game', 'the play.', ('effects',)), Space('Audio', 'sound.', ('SFX', 'VFX')),
+                Space('Street', 'steps.', ('foley',)))
+    (folder / 'CLAUDE.md').write_bytes(b'- Mixing -> SFX\n')
+    with sessions._writing(folder) as conn:
+        in_role(conn, 'sfx')
+        in_role(conn, 'foley')
+        job(conn, role_work.make_shelf(conn, 'sfx'), 'Role work', owner_name='sfx')
+    code, shown = run(tmp_path, capsys, *FROM)
+    assert code == 0 and [line for line in shown if "it is a role's name" in line] == [
+        "  SFX stays, it is a role's name: CLAUDE.md:1, space Audio, not a former name of space Game"], shown
+    code, shown = run(tmp_path, capsys, *FROM, '--name', 'foley')  # a role's name no party has: its entry stays too
+    assert code == 0 and {"  foley stays, it is a role's name: space Street",
+                          '     - sessions: foley'} <= set(shown), shown  # the diff's unchanged line
+    code, lines = apply(tmp_path, capsys, *FROM)
+    assert code == 0, lines
+    code, lines = run(tmp_path, capsys, '--check')
+    assert code == 0 and lines[-1] == 'check: clean', lines
+    assert not any('mention' in line or 'SFX:' in line and 'plain-word' in line for line in lines), lines
+    with sessions._reading(project(tmp_path)) as conn:
+        assert proof.merge_orphan_count(conn) == 0

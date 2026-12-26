@@ -225,7 +225,7 @@ def test_a_keep_request_carries_no_value_and_nothing_beside_it(claude, capsys, b
     track(FIRST, 'pro')
     folder = sessions.find_caller(claude, me(claude)).root / '.claude' / 'session-roles' / 'dashboard' / 'requests'
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / '1.json').write_text(json.dumps({'at': NOW_MS, **body}), encoding='utf-8')
+    (folder / f'{NOW_MS}-a1b2.json').write_text(json.dumps({'at': NOW_MS, **body}), encoding='utf-8')
     capsys.readouterr()
     assert sessions.run_requests(claude, me(claude, sid=SID_C, pid=102), NOW, state_of=alive) == 0
     assert json.loads(capsys.readouterr().out)['ok'] is False

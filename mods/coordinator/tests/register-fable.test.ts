@@ -490,6 +490,58 @@ test('a verdict from an older sessions.py, with no main loop, never puts the mai
   expect(fableLines(await $.tool.call(BASH))).toEqual([])
 })
 
+test('j964: once a verdict said no key main loop goes on Fable, later turns ask none; a Fable step, a spawn still do', async ($, on) => {
+  const spawned: (string | undefined)[] = []
+  const { w, models } = await keySession($, on, { ...KEY_DROPPED, key: true, keyMainLoop: false }, spawned)
+  await $.turn.start(MAIN_TURN)
+  await stepOn($, 'opus')
+  expect(w.fableAsks()).toEqual([ASK_UNATTENDED])
+  await w.clock.advance(61_000)
+  await $.turn.start({ text: 'next', turnId: 't2' })
+  await stepOn($, 'opus')
+  expect(w.fableAsks().length).toBe(1)
+  w.world.fable = { ...KEY_SHARE, keyMainLoop: false }
+  await stepOn($, 'fable')
+  expect(w.fableAsks().length).toBe(2)
+  expect(models).toEqual(['opus', 'opus', 'opus'])
+  expect(fableLines(await $.tool.call(BASH))).toEqual([`${FABLE_TOLD} [share]`])
+  await w.clock.advance(61_000)
+  await $.agent.spawn({ ...DESK_SPAWN, model: 'fable' })
+  expect(w.fableAsks().length).toBe(3)
+  expect(spawned).toEqual(['opus'])
+})
+
+test('a verdict with no key main loop on Fable stands 30 minutes; then a main turn asks again', async ($, on) => {
+  const w = engine(on, { ...AT_TERMINAL, board: () => ({ ...board([], false), ...projectMode('autonomous') }), hereLine: '',
+    fable: { ...KEY_DROPPED, keyMainLoop: false } } as never)
+  modelsStepper(on)
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  const turn = async (turnId: string) => {
+    await $.turn.start({ text: 'go', turnId })
+    await stepOn($, 'opus')
+    return w.fableAsks().length
+  }
+  expect(await turn('t1')).toBe(1)
+  await w.clock.advance(29 * MIN)
+  expect(await turn('t2')).toBe(1)
+  await w.clock.advance(2 * MIN)
+  expect(await turn('t3')).toBe(2)
+})
+
+test('j964: a key session kept on its own model is told at a later turn while key main loops may go on Fable', async ($, on) => {
+  const { w } = await keySession($, on, { ...KEY_DROPPED, keyMainLoop: true })
+  await $.turn.start(MAIN_TURN)
+  await stepOn($, 'opus')
+  expect(fableLines(await $.tool.call(BASH))).toEqual([])
+  w.world.fable = { ...KEY_SHARE, keyMainLoop: true }
+  await w.clock.advance(61_000)
+  await $.turn.start({ text: 'next', turnId: 't2' })
+  await stepOn($, 'opus')
+  expect(w.fableAsks().length).toBe(2)
+  expect(fableLines(await $.tool.call(BASH))).toEqual([`${FABLE_TOLD} [share]`])
+})
+
 test("in a held turn a nested agent's inherit spawn is left alone; a Fable parent's child follows j116 D4 (I-1)", async ($, on) => {
   const spawned: (string | undefined)[] = []
   const { w } = await keySession($, on, KEY_FABLE, spawned)

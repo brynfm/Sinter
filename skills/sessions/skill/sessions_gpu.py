@@ -586,6 +586,8 @@ def job_state(root: str, job: str) -> str:
         return 'unknown'
     try:
         from outside_hook_core import read_only_uri  # a share's empty authority (j570)
+        from sqlite_journal import places_of, refuse_linked
+        refuse_linked(places_of(path))
         conn = sqlite3.connect(read_only_uri(path.resolve()), uri=True, timeout=JOB_READ_SECONDS)
     except (sqlite3.Error, OSError, ValueError):
         return 'unknown'

@@ -4,7 +4,7 @@ and small file reads only (never git: the session-start child runs no subprocess
 Reads outside the project: `<top>/.git` (file form), the git dir's `commondir` and `HEAD`, the HEAD ref file,
 `packed-refs`; each a regular file of at most READ_BYTES_CAP bytes, UTF-8. `locate` reads `.git` and `commondir`
 once for both key and HEAD (one cache operation, one `.git` state); `project_key` and `tree_head` read them once each.
-Any read failing or text malformed -> None (no key, no HEAD: no cache entry matches). Part of knowledge.py.
+A path that leads to another host is never opened. Any read failing or text malformed -> None (no key, no HEAD: no cache entry matches). Part of knowledge.py.
 
 Copies (a script runs alone, without the testing skill or the hooks): testing's `record_key`, `state_dir` and its
 names, `antigravity_data_dir`; sinterlib/roots.py's block (`config_root`); sinter-notice's `markers()`, its marker names
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Mapping
 
 import knowledge_budget as budget
+from knowledge_links import leads_to_network
 
 HEX_ID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object id
 # Text a cached or read value may never hold (it can reach Claude's context in the session-start line): C0 and C1
@@ -160,6 +161,11 @@ def read_small(path: Path, cap: int | None = None, *, partial: bool = False) -> 
     return text.removeprefix('\ufeff').replace('\r\n', '\n')
 
 
+def _read_near(path: Path, opened: Path, *, partial: bool = False) -> str | None:
+    """read_small, None for a path that leads to another host than `opened`, a folder already in use."""
+    return None if leads_to_network(path, opened) else read_small(path, partial=partial)
+
+
 def has_control(text: str) -> bool:
     """True when `text` holds a character UNSAFE names: the one check for every cached or read value."""
     return UNSAFE.search(text) is not None
@@ -181,6 +187,8 @@ def _against(base: Path, value: str) -> Path:
 def _git_dirs(top: Path) -> tuple[Path, Path, bool] | None:
     """(git dir, common dir, `.git` is a folder), both real paths and folders; None on any failure."""
     dot_git = top / '.git'
+    if leads_to_network(dot_git, top):
+        return None
     try:
         mode = os.stat(dot_git).st_mode
     except (OSError, ValueError):
@@ -195,9 +203,9 @@ def _git_dirs(top: Path) -> tuple[Path, Path, bool] | None:
     else:
         return None
     try:
-        if not git_dir.is_dir():
-            return None
         commondir = git_dir / 'commondir'
+        if leads_to_network(commondir, top) or not git_dir.is_dir():
+            return None
         if os.path.lexists(commondir):
             value = _one_line(read_small(commondir))
             if value is None:
@@ -205,6 +213,8 @@ def _git_dirs(top: Path) -> tuple[Path, Path, bool] | None:
             common = _against(git_dir, value)
         else:
             common = git_dir
+        if leads_to_network(common, top):
+            return None
         common = Path(os.path.realpath(common))
         if not common.is_dir():
             return None
@@ -261,7 +271,7 @@ def locate(top: Path) -> Location:
 
 def _head(dirs: tuple[Path, Path, bool]) -> str | None:
     git_dir, common, _folder = dirs
-    head = _one_line(read_small(git_dir / 'HEAD'))
+    head = _one_line(_read_near(git_dir / 'HEAD', git_dir))
     if head is None:
         return None
     if HEX_ID.fullmatch(head):
@@ -273,6 +283,8 @@ def _head(dirs: tuple[Path, Path, bool]) -> str | None:
         return None
     for folder in (git_dir, common):
         ref = folder.joinpath(*name.split('/'))
+        if leads_to_network(ref, folder):
+            return None
         try:
             os.stat(ref)
         except (FileNotFoundError, NotADirectoryError):
@@ -281,7 +293,7 @@ def _head(dirs: tuple[Path, Path, bool]) -> str | None:
             return None
         value = _one_line(read_small(ref))
         return value if value is not None and HEX_ID.fullmatch(value) else None
-    packed = read_small(common / 'packed-refs', partial=True)
+    packed = _read_near(common / 'packed-refs', common, partial=True)
     if packed is None:
         return None
     for line in packed.split('\n'):
@@ -303,8 +315,9 @@ def find_top(cwd: Path, home: Path) -> Path | None:
         for level, folder in enumerate((start, *start.parents)):
             if level > WALK_LEVELS or os.path.normcase(str(folder)) == real_home:
                 return None
-            if (folder / '.git').exists():
-                return folder if any((folder / marker).exists() for marker in markers()) else None
+            if os.path.lexists(folder / '.git'):
+                return folder if any(not leads_to_network(folder / marker, start) and (folder / marker).exists()
+                                     for marker in markers()) else None
     except (OSError, ValueError):
         return None
     return None

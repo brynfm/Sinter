@@ -41,9 +41,10 @@ BOARD_STAGES = tuple(reversed(store.STAGES[1:-1]))  # the Jobs block's order: fu
 
 
 def board_jobs_lines(root: Path, project: Path, directory: Directory, files: Mapping[str, SessionFile],
-                     now: datetime, rows: Sequence, _reading: _BoardReader) -> list[str]:
+                     now: datetime, rows: Sequence, _reading: _BoardReader, user: str = 'you') -> list[str]:
     """The text board's Jobs block (stage 3): open jobs past intake, furthest stage first, one line each; intake and
-    done today as counts. The coordinator reads this board each wake: 40 intake lines would cost every read."""
+    done today as counts. The coordinator reads this board each wake: 40 intake lines would cost every read.
+    `user`: _job_waiting's."""
     today = _stamp(_today_start(now))
     tomorrow = _stamp(_tomorrow(now))
     with _reading(project) as conn:
@@ -80,7 +81,7 @@ def board_jobs_lines(root: Path, project: Path, directory: Directory, files: Map
     intake = Counter(name(row) for row in open_rows if row['stage'] == 'intake')
     lines += ['', f'Jobs: {len(past)} past intake, {sum(intake.values())} at intake, {done} done today.']
     lines += ['  ' + _job_line(row, now, files, name(row), links=_link_tags(row, *facts),
-                               lead=fact_tags(seen.get(row['id'], {}))) for row in past]
+                               lead=fact_tags(seen.get(row['id'], {})), user=user) for row in past]
     if intake:
         lines.append(f'  intake: {sum(intake.values())} ('
                      + ', '.join(f'{who} {count}' for who, count in sorted(intake.items(), key=lambda item:
@@ -108,7 +109,7 @@ def board_jobs_data(root: Path, project: Path, directory: Directory, files: Mapp
     tomorrow = _stamp(_tomorrow(now))
     with _reading(project) as conn:
         if conn is None:
-            return None, []  # legacy session files have their own lists and no database job keys
+            return None, []
         rows, histories = store.board_jobs(conn, today, BOARD_CLOSED_MAX)
         rows = [row for row in rows if _publishable_job(row)]
         seen = store.job_facts(conn, [row['id'] for row in rows])

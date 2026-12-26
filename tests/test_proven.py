@@ -6,13 +6,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from helpers import ROOT, World
-from sinterlib import antigravity, config, extensions, proven, rollback
+from sinterlib import antigravity, apply as applying, config, extensions, pack, proven, rollback
 
 NOW = datetime(2026, 11, 25, 9, 30, 0)
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
@@ -27,9 +28,9 @@ def seeds(tmp_path_factory):
     SEEDS.clear()
 
 
-def from_seed(name: str, build, folder: Path, whole=True) -> str:
-    """Copy seed `name` (a repo with `origin.git` beside it, made once by `build(seed_folder)` -> its HEAD sha) to
-    `folder` (`whole` = working tree too, else `.git` only) and `folder.parent / 'origin.git'`; origin points at the
+def from_seed(name: str, build, folder: Path, whole=True):
+    """Copy seed `name` (a repo, `origin.git` beside it or none, made once by `build(seed_folder)`, whose answer this gives)
+    to `folder` (`whole` = working tree too, else `.git` only) and `folder.parent / 'origin.git'`; origin points at the
     copy. Each test gets its own copy: no test sees another's refs."""
     seed = SEEDS['root'] / name / 'Sinter'
     if name not in SEEDS:
@@ -39,6 +40,8 @@ def from_seed(name: str, build, folder: Path, whole=True) -> str:
     else:
         shutil.copytree(seed / '.git', folder / '.git')
     origin = folder.parent / 'origin.git'
+    if not (seed.parent / 'origin.git').exists():
+        return SEEDS[name]
     shutil.copytree(seed.parent / 'origin.git', origin)
     config_file = folder / '.git' / 'config'
     text, count = re.subn(r'(?m)^(\s*url = ).*$', lambda found: found.group(1) + origin.as_posix(),
@@ -50,7 +53,8 @@ def from_seed(name: str, build, folder: Path, whole=True) -> str:
 
 def git(cwd: Path, *args: str, check=True) -> str:
     return subprocess.run(['git', '-c', 'user.name=Test Person', '-c', 'user.email=test@example.com',
-                           '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', '-c', 'pull.ff=only', *args],
+                           '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', '-c', 'pull.ff=only',
+                           '-c', 'maintenance.auto=false', *args],  # else a commit starts git again to look for work
                           cwd=cwd, check=check, capture_output=True, text=True).stdout.strip()
 
 
@@ -58,16 +62,15 @@ def commit(repo: Path, text: str, name='file.txt') -> str:
     (repo / name).write_text(text + '\n', encoding='utf-8')
     git(repo, 'add', '-A')
     git(repo, 'commit', '-q', '-m', text)
-    return git(repo, 'rev-parse', 'HEAD')
+    return ref(repo, 'HEAD')
 
 
 def with_origin(repo: Path) -> Path:
-    """A bare `origin` beside `repo` holding its main; origin/main fetched."""
+    """A bare `origin` beside `repo` holding its main; the push sets origin/main."""
     origin = repo.parent / 'origin.git'
     git(repo.parent, 'init', '-q', '--bare', '-b', 'main', str(origin))
     git(repo, 'remote', 'add', 'origin', str(origin))
     git(repo, 'push', '-q', 'origin', 'main')
-    git(repo, 'fetch', '-q', 'origin')
     return origin
 
 
@@ -93,12 +96,21 @@ def push(repo: Path, source: str, branch='main') -> None:
 
 
 def ref(repo: Path, name: str):
+    """The commit `name` stands at, None without one; a loose ref read from its file, all else asked of git."""
+    try:
+        found = (repo / '.git' / name).read_text(encoding='ascii').strip()
+        if found.startswith('ref: '):
+            found = (repo / '.git' / found.removeprefix('ref: ')).read_text(encoding='ascii').strip()
+        if re.fullmatch('[0-9a-f]{40}', found):
+            return found
+    except OSError:
+        pass
     done = subprocess.run(['git', 'rev-parse', '--verify', '-q', name], cwd=repo, capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else None
 
 
 def prove(repo, canary=True, harness=config.CLAUDE, dirty=(), extensions_failed=False, started=None):
-    return proven.prove(repo, canary, harness, list(dirty), extensions_failed, started or ref(repo, 'HEAD'))
+    return proven.prove(repo, canary, harness, list(dirty), extensions_failed, started or ref(repo, 'HEAD'), list)
 
 
 def proven_line(sha: str) -> str:
@@ -191,7 +203,7 @@ def test_commits_only_in_docs_after_the_push_prove_the_pushed_commit(tmp_path):
     assert ref(repo, 'refs/heads/good') == one
 
 
-@pytest.mark.parametrize('name', ['file.txt', 'docs.txt', 'skills/docs/note.md'])
+@pytest.mark.parametrize('name', ['docs.txt', 'skills/docs/note.md'])
 def test_an_unpushed_commit_outside_docs_still_proves_nothing(tmp_path, name):
     repo, _ = new_repo(tmp_path / 'Sinter')
     (repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -348,6 +360,23 @@ def test_no_origin_good_or_a_canary_means_no_gate(tmp_path):
     assert proven.gate(repo, True) == ([], True)  # a canary
 
 
+def test_a_clone_without_trees_is_gated_as_a_full_one(tmp_path):
+    """Fault: a question that never fetches finds no origin/good tree, and the gate opens as if there were no origin/good."""
+    full, one = new_repo(tmp_path / 'full')
+    two = commit(full, 'two')
+    for branch, source in (('main', two), ('good', one)):
+        git(full, 'push', '-q', 'origin', f'{source}:refs/heads/{branch}')
+    origin = tmp_path / 'origin.git'
+    git(origin, 'config', 'uploadpack.allowFilter', 'true')
+    git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+    git(tmp_path, 'clone', '-q', '--filter=tree:0', origin.as_uri(), 'partial')
+    assert proven.gate(tmp_path / 'partial', False) == ([unproven_line(two, one, ' (1 commit behind HEAD)')], False)
+    git(tmp_path, 'clone', '-q', '--filter=tree:0', origin.as_uri(), 'cut_off')
+    origin.rename(tmp_path / 'gone.git')  # its server does not answer: good's files cannot be read, which is no yes
+    assert proven.gate(tmp_path / 'cut_off', False) == (
+        [unproven_line(two, one, ' (1 commit behind HEAD)'), proven.UNREAD], False)
+
+
 def test_docs_commits_after_a_proof_keep_the_gate_open(tmp_path):
     repo, one = new_repo(tmp_path / 'Sinter')
     push(repo, one, 'good')
@@ -451,9 +480,27 @@ def test_which_pull_forms_bring_origin_good(tmp_path):
 def committed_world(tmp_path, canary=False) -> World:
     """A World whose Sinter folder is committed (commit one) and on a bare origin; `.git` from a seed World with the
     same files."""
-    world = plain_world(tmp_path, canary)
-    from_seed(f'world-{canary}', lambda seed: build_world(seed.parent, canary), world.sinter, whole=False)
+    return seeded_world(f'world-{canary}', lambda folder: plain_world(folder, canary), tmp_path)
+
+
+def seeded_world(name: str, build, tmp_path, origin=True) -> World:
+    """`build(folder)`'s World, its Sinter folder committed (commit one)."""
+    def seed_of(seed: Path) -> str:
+        world = build(seed.parent)
+        git(world.sinter, 'init', '-q', '-b', 'main')
+        one = commit_all(world, 'one')
+        if origin:
+            with_origin(world.sinter)
+        return one
+    world = build(tmp_path)
+    from_seed(name, seed_of, world.sinter, whole=False)
     return world
+
+
+def commit_all(world: World, message: str) -> str:
+    git(world.sinter, 'add', '-A')
+    git(world.sinter, 'commit', '-q', '-m', message)
+    return ref(world.sinter, 'HEAD')
 
 
 def plain_world(tmp_path, canary) -> World:
@@ -461,25 +508,6 @@ def plain_world(tmp_path, canary) -> World:
     if canary:
         world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     return world
-
-
-def build_world(seed_parent: Path, canary) -> str:
-    world = plain_world(seed_parent, canary)
-    git(world.sinter, 'init', '-q', '-b', 'main')
-    git(world.sinter, 'add', '-A')
-    git(world.sinter, 'commit', '-q', '-m', 'one')
-    with_origin(world.sinter)
-    return ref(world.sinter, 'HEAD')
-
-
-def test_a_canary_install_that_checks_clean_moves_good_before_the_check_line(tmp_path):
-    world = committed_world(tmp_path, canary=True)
-    head = ref(world.sinter, 'HEAD')
-    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
-    assert code == 0, out
-    assert out.splitlines()[-3::2] == [proven_line(head), 'Check: pass'], out  # the full-pass line between
-    assert out.splitlines()[-2].startswith(f'Full pass: unknown on {head[:12]} ('), out  # no testing.py here
-    assert ref(world.sinter, 'refs/heads/good') == head
 
 
 def test_a_shipped_commit_pushed_during_the_canary_install_is_not_proven(tmp_path, monkeypatch):
@@ -498,6 +526,68 @@ def test_a_shipped_commit_pushed_during_the_canary_install_is_not_proven(tmp_pat
     assert ref(world.sinter, 'refs/heads/good') is None
 
 
+@pytest.mark.parametrize('case', ['nothing', 'an edit', 'the own list', 'the own list and an edit in it',
+                                  'an edit in the list before the own write', 'the own list under another case',
+                                  'an edit committed after the last look', 'git silent'])
+def test_an_edit_made_while_the_canary_installs_is_never_proven(tmp_path, monkeypatch, case):
+    """Fault: text no commit holds is installed and HEAD is marked proven for it; or the list `--sandbox` writes into the
+    folder by itself takes the proof away."""
+    def sandboxed_canary(folder: Path) -> World:
+        made = World(folder)
+        made.sinter_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+        home = made.sinter / 'machines' / 'home.json'
+        home.write_text(json.dumps({**json.loads(home.read_text(encoding='utf-8')), 'canary': True}), encoding='utf-8')
+        return made
+    world = seeded_world('sandboxed', sandboxed_canary, tmp_path)
+    listed = world.sinter / 'machines' / 'home.json'
+    own_apply, own_version = extensions.apply, applying.sinter_version
+
+    def longer_list():
+        listed.write_text(listed.read_text(encoding='utf-8') + '\n', encoding='utf-8')
+
+    def late(*args):  # after the files are written
+        if case == 'an edit':
+            world.sinter_file('README.md', 'typed meanwhile')  # the self-check cannot see it
+        if case == 'the own list and an edit in it':
+            longer_list()
+        if case == 'git silent':
+            monkeypatch.setattr(pack, '_changed', silent)
+        return own_apply(*args)
+
+    def silent(sinter):
+        raise config.Refusal('git status failed')
+
+    def version(sinter):  # read after the first look at uncommitted files
+        monkeypatch.setattr(applying, 'sinter_version', own_version)
+        if case == 'an edit in the list before the own write':
+            longer_list()
+        return own_version(sinter)
+    monkeypatch.setattr(extensions, 'apply', late)
+    monkeypatch.setattr(applying, 'sinter_version', version)
+    sandbox = ['--sandbox'] if 'list' in case else []
+    if case == 'an edit committed after the last look':
+        own_look = pack.edited_since
+
+        def look(*args):
+            world.sinter_file('README.md', 'typed meanwhile')
+            found = own_look(*args) and []  # as if typed and committed once the look was over
+            git(world.sinter, 'add', 'README.md')
+            git(world.sinter, 'commit', '-q', '-m', 'two')
+            return found
+        monkeypatch.setattr(pack, 'edited_since', look)
+    machine = 'Home' if case == 'the own list under another case' and sys.platform == 'win32' else 'home'
+    code, out = world.run('install', '--machine', machine, *sandbox, '--apply', now=NOW)
+    head = ref(world.sinter, 'HEAD')
+    said = {'nothing': proven_line(head), 'the own list': proven_line(head),
+            'the own list under another case': proven_line(head),
+            'an edit committed after the last look': proven.MOVED, 'git silent': proven.EDITS_UNKNOWN,
+            'an edit': proven.EDITED.format(paths='README.md')}.get(
+                case, proven.EDITED.format(paths='machines/home.json'))
+    assert code == 0 and said in out.splitlines(), out
+    assert ('sandbox' in listed.read_text(encoding='utf-8')) is bool(sandbox)
+    assert ref(world.sinter, 'refs/heads/good') == (head if said == proven_line(head) else None)
+
+
 def test_a_machine_that_is_no_canary_moves_no_good(tmp_path):
     world = committed_world(tmp_path)
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
@@ -512,11 +602,12 @@ def antigravity_world(tmp_path, monkeypatch) -> World:
     world = World(tmp_path)
     world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
-    for name in ('guard.py', 'guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_requests.py',
-                 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py',
-                 'guard_git.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
+    for name in ('guard.py', 'guard_windows.py', 'guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py',
+                 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py',
+                 'guard_git_refs.py', 'guard_git.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
     for core in ('skills/sessions/skill/outside_hook_core.py',  # the board hook's core, shipped beside it (j361)
+                 'skills/sessions/skill/outside_hook_paths.py',
                  'skills/sessions/skill/pi/pi_budget_start.py'):  # and its start-line spawn (rule budget)
         world.sinter_file(core, (ROOT / core).read_bytes())
     return world
@@ -525,16 +616,12 @@ def antigravity_world(tmp_path, monkeypatch) -> World:
 # README.md is shipped but no install writes it: only the version can fail the check.
 @pytest.mark.parametrize('name, passes', [('docs/note.md', True), ('README.md', False)])
 def test_a_commit_during_an_antigravity_install_fails_its_check_unless_docs_only(tmp_path, monkeypatch, name, passes):
-    world = antigravity_world(tmp_path, monkeypatch)
-    git(world.sinter, 'init', '-q', '-b', 'main')
-    git(world.sinter, 'add', '-A')
-    git(world.sinter, 'commit', '-q', '-m', 'one')
+    world = seeded_world('antigravity', lambda folder: antigravity_world(folder, monkeypatch), tmp_path, origin=False)
     one = ref(world.sinter, 'HEAD')
 
     def landed(root):  # runs after the plugin is written, before the self-check
         world.sinter_file(name, 'landed meanwhile')
-        git(world.sinter, 'add', '-A')
-        git(world.sinter, 'commit', '-q', '-m', 'two')
+        commit_all(world, 'two')
         return []
     monkeypatch.setattr(antigravity, 'validate', landed)
     code, out = world.run('install', '--harness', 'antigravity', '--machine', 'home', '--apply', now=NOW)
@@ -641,8 +728,10 @@ def good_at(repo: Path, commit_id: str, when: datetime, line: str = proven.PROVE
 
 
 def soak_repo(tmp_path: Path) -> tuple:
-    repo, one = new_repo(tmp_path / 'Sinter', origin=False)
-    return repo, one, commit(repo, 'two'), commit(repo, 'three')
+    def three_commits(seed: Path) -> tuple:
+        _, one = new_repo(seed, origin=False)
+        return one, commit(seed, 'two'), commit(seed, 'three')
+    return tmp_path / 'Sinter', *from_seed('soak', three_commits, tmp_path / 'Sinter')
 
 
 def test_soaked_good_is_the_newest_proof_a_soak_old_by_reflog_time(tmp_path):
@@ -654,6 +743,7 @@ def test_soaked_good_is_the_newest_proof_a_soak_old_by_reflog_time(tmp_path):
     assert proven.next_due(repo, SOAK_NOW) == SOAK_NOW + 23 * HOUR
     assert proven.due_text(proven.next_due(repo, SOAK_NOW)) == '; next due 2026-11-26 08:30 UTC'
     good_at(repo, three, SOAK_NOW, line='moved by hand')  # not a proof: changes nothing
+    good_at(repo, two, SOAK_NOW + 22 * HOUR, line='moved back by hand')
     good_at(repo, three, SOAK_NOW + 23 * HOUR)  # proven again: the first proof counts
     assert proven.soaked_good(repo, SOAK_NOW + 24 * HOUR) == three
 

@@ -161,6 +161,16 @@ def test_a_zero_width_character_hides_no_whole_word_name(tmp_path):
     assert external._holds_private(tmp_path, 'ask V' + chr(0x200b) + 'ex about it') is True
 
 
+@pytest.mark.parametrize('text', ['moor-' + LF + '      fell dale', 'Moor-' + chr(13) + LF + chr(9) + ' Fell' + LF + '  Dale',
+                                  'moor-' + chr(0) + ' ' + LF + chr(0x200b) + ' ' + chr(0x3164) + 'fell' + chr(1) + 'dale',
+                                  'moor-' + chr(0x2028) + '  fell dale'],
+                         ids=['indented', 'and-between-words', 'control-and-invisible-characters-beside', 'line-separator'])
+def test_a_name_broken_by_a_line_wrap_is_still_that_name(tmp_path, text):
+    (tmp_path / external.PRIVATE_NAMES).write_text('Moor-Fell Dale' + LF, encoding='utf-8')
+    assert external._holds_private(tmp_path, text) is True
+    assert external._holds_private(tmp_path, 'moor- fell dale' + LF + 'moor-fell' + LF + 'and dale') is False
+
+
 @pytest.mark.parametrize('text', ['a' + chr(0x200b) + 'vex', 'vex' + chr(0xad) + 'ing', 'a' + chr(0x301) + 'vex',
                                   'ask' + chr(0x3164) + 'vex', chr(0x2122) + 'vex'],
                          ids=['zero-width-space', 'soft-hyphen', 'combining-mark', 'hangul-filler', 'tm-sign'])

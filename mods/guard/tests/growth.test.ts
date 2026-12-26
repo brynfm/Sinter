@@ -36,7 +36,7 @@ describe('growth.ts (j441 final review I1): a second measurement keeps the faste
     const clock = fakeClock()
     const ratio = await growth(shape, clock.judge(linear, call => (call === 4 || call === 6 ? 1.57 : 1)), 4, clock.now)
     expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
-    expect(clock.lengths).toEqual([1000, 1000, 1000, 4000, 1000, 4000, 4000, 1000, 4000])
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 4000, 1000, 4000, 4000, 1000])
   })
   test('the second measurement reuses the size after the floor doubling', async () => {
     // scale 1 at BASE costs 6 ms, under the 20 ms floor: doubled twice to 24 ms; the first scaled runs under load
@@ -45,7 +45,7 @@ describe('growth.ts (j441 final review I1): a second measurement keeps the faste
     const ratio = await growth(shape, clock.judge(n => 0.006 * n, load), 4, clock.now)
     const runs = (n: number, count: number) => Array<number>(count).fill(n)
     expect(clock.lengths).toEqual([
-      ...runs(1000, 3), ...runs(2000, 3), ...runs(4000, 3), 16000, 4000, 16000, 16000, 4000, 16000,
+      ...runs(1000, 3), ...runs(2000, 3), ...runs(4000, 3), 16000, 4000, 16000, 16000, 4000,
     ])
     expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
   })
@@ -54,23 +54,23 @@ describe('growth.ts (j441 final review I1): a second measurement keeps the faste
     expect(growthBound(8)).toBe(2 * GROWTH_BOUND)
     const clock = fakeClock()
     expect(Math.abs((await growth(shape, clock.judge(linear, steady), 8, clock.now)) - 8)).toBeLessThan(1e-6)
-    expect(clock.lengths).toEqual([1000, 1000, 1000, 8000, 1000, 8000])
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 8000, 1000])
     // x9.2 at factor 4 -> about x32 at 8
     expect(await growth(shape, clock.judge(mixed, steady), 8, clock.now)).toBeGreaterThanOrEqual(growthBound(8))
   })
 })
 
-describe('growth.ts (j509 FR-M9): CPU load on two measurements of linear code', () => {
-  test('a third measurement keeps the fastest times; quadratic code still fails', async () => {
-    // scale 1 = 30 ms, over the floor; both scaled runs of the first two measurements slowed x1.6 (x6.4 each)
-    const slowScaled: Load = (call, n) => (call <= 9 && n === 4000 ? 1.6 : 1)
+describe('growth.ts (j509 FR-M9): CPU load on several measurements of linear code', () => {
+  test('measured again while there is time, the fastest kept; quadratic code still fails', async () => {
+    // scale 1 = 30 ms, over the floor; the scaled runs of the first five measurements slowed x1.6 (x6.4 each)
+    const slowScaled: Load = (call, n) => (call <= 18 && n === 4000 ? 1.6 : 1)
     const clock = fakeClock()
     expect(Math.abs((await growth(shape, clock.judge(n => 0.03 * n, slowScaled), 4, clock.now)) - 4)).toBeLessThan(1e-6)
-    expect(clock.lengths.length).toBe(12)
+    expect(clock.lengths.length).toBe(20)
     const again = fakeClock()
     expect(await growth(shape, again.judge(mixed, steady), 4, again.now)).toBeGreaterThanOrEqual(GROWTH_BOUND)
   })
-  test('no third measurement starts when its share of the time would pass the limit', async () => {
+  test('no measurement past the second starts when its share of the time would pass the limit', async () => {
     const clock = fakeClock()
     const heavy: Cost = n => 0.5 * n // scale 1 = 500 ms: the floor and one measurement (scaled runs x8) cost 10000 fake ms
     await growth(shape, clock.judge(heavy, (call, n) => (n === 4000 ? 2 : 1)), 4, clock.now)
@@ -83,7 +83,7 @@ describe('growth.ts: a length cap keeps every timed text under it', () => {
     // scale 1 at BASE costs 6 ms: doubled once to 2000 characters; the next one's scaled text (16000) reaches 12000
     const clock = fakeClock()
     const ratio = await growth(shape, clock.judge(n => 0.006 * n, steady), 4, clock.now, 12000)
-    expect(clock.lengths).toEqual([1000, 1000, 1000, 2000, 2000, 2000, 8000, 2000, 8000])
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 2000, 2000, 2000, 8000, 2000])
     expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
   })
   test('a scaled text at or over the cap is an error, never a timing', async () => {

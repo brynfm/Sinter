@@ -24,7 +24,7 @@ def test_a_question_becomes_a_turns_ask_and_leaves_the_status_line_alone(tmp_pat
     put_file(tmp_path, SID_A, 'Weapons.', status=STATUS)
     assert asked(tmp_path, '  Which of A, B or C\nshould the bots use? ') == 0
     assert asks(tmp_path) == [{'id': 1, 'run': '', 'why': 'Which of A, B or C should the bots use?', 'at': STAMP,
-                               'turn': True}]
+                               'turn': True, 'origin': 'own'}]
     assert read_file(tmp_path)['status']['stuck'] == ''
     assert capsys.readouterr().out == 'Asked the user, as a1: Which of A, B or C should the bots use?\n'
 
@@ -129,7 +129,22 @@ def test_a_closing_question_after_the_sessions_own_ask_files_nothing(tmp_path, c
     put_file(tmp_path, SID_A, 'Weapons.', spokenAt='2026-10-06T19:50:00Z', asks=[OWN_ASK])
     assert asked(tmp_path, 'Which map should the bots use, A or B?') == 0
     assert [item['id'] for item in asks(tmp_path)] == [1]
-    assert capsys.readouterr().out == 'Already on the board as a1: the closing question is not filed again.\n'
+    assert capsys.readouterr().out == ('Already on the board as a1 ("Map A or B for the bots?"): the closing question '
+                                       'is taken for that one and not filed again.\n')
+
+
+@pytest.mark.parametrize('own, closing', [
+    ('May I delete the old export folder?', 'Which of the two shop designs do you want?'),
+    ('Map A or B for the bots?', 'Which colour should the bots have?'),
+    ('Push version 4 to the public repository?', 'Push version 5 to the public repository?'),
+    ('Publish the page?', 'Shall I publish the page and announce it to everyone?'),  # the ask and one more
+    ('May I delete the old export folder?', 'May I keep the old export folder?'),
+])
+def test_a_closing_question_on_something_else_is_filed_beside_the_sessions_own_ask(tmp_path, own, closing):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', spokenAt='2026-10-06T19:50:00Z', asks=[{**OWN_ASK, 'why': own}])
+    asked(tmp_path, closing)
+    assert [item['why'] for item in asks(tmp_path)] == [own, closing]
 
 
 @pytest.mark.parametrize('own, spoken', [
@@ -149,7 +164,8 @@ def test_the_closing_question_is_filed_beside_an_own_ask_of_another_turn_or_a_co
 def test_a_dialog_question_is_a_turns_ask_marked_dialog(tmp_path, capsys):
     crew(tmp_path)
     assert sessions.run_asked(tmp_path, me(tmp_path), NOW, 'Which map?', dialog=True) == 0
-    assert asks(tmp_path) == [{'id': 1, 'run': '', 'why': 'Which map?', 'at': STAMP, 'turn': True, 'dialog': True}]
+    assert asks(tmp_path) == [{'id': 1, 'run': '', 'why': 'Which map?', 'at': STAMP, 'turn': True, 'dialog': True,
+                               'origin': 'own'}]
     assert capsys.readouterr().out == 'Asked the user, as a1: Which map?\n'
     assert load_session_files(project(tmp_path))[SID_A].asks[0].dialog is True
 

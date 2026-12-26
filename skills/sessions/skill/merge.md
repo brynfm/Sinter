@@ -22,16 +22,18 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 
 1. Target window has a record: else `sessions.py register --note "<part>"` first (dry run refuses `this session has
    no record yet`).
-2. For a verified shared pair, flag role references in AGENTS.md for owner review.
-   The merge scan skips that guide. Leave it untouched.
+2. The project's guide is AGENTS.md: flag role references in it for owner review.
+   The merge scan lists its mentions, never rewrites it. Leave it untouched.
    Dry run, target's window: `sessions.py merge --from SFX --from VFX --name effects --note "<covers both parts>"`.
    - `--name`: name after merge; needed when target has no title. `--note`: needed when a source has a note; merged
      note gains suffix `(was SFX, VFX)`; length cap = `NOTE_MAX` in `sessions_base.py`.
    - `--space NAME`: space that receives merged session; wins over target's own space. Needed when a space with
-     folders would be left with no session (refused otherwise).
+     folders would be left with no session (refused otherwise). A name that is a role's too stays in rule files and
+     Spaces; other `--space` than the role's: refused.
    - Reads only. Exit 1 when refused; each refusal names party and fix (source running, grant, parked, agents
-     running, asks over cap, stuck hold, open plan batch, name taken). Fix -> dry run again.
-   - Output order: `readiness:`, `tabs:`, `database:`, `role:`, `files:` (unified diffs, spaces emptied, mentions
+     running, asks over cap, stuck hold, open plan batch, name taken; place in a role another tool's chat holds: `role
+     leave <role>` in that chat). Fix -> dry run again.
+   - Output order: `readiness:`, `tabs:`, `database:`, `role:`, `same name in another tool:`, `files:` (unified diffs, spaces emptied, mentions
      left as is: session references per line, plain-word uses one count line per name; `<path>: not tracked, ...` for
      a file git does not track), `prompts:` (never acted on: coordinator notebook lines to update, each source's
      handoff note path), `first window:`, `snapshot:`, `plan <ID>`, last line: who may give the word to apply (Never, below). Refused:
@@ -44,7 +46,7 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
    - `pause reopen for SFX, VFX until the merge is applied` (every project reopens): advice only, nothing pauses;
      tell the user to leave them closed till applied.
    - After the closes: dry run again; apply only a plan whose readiness is `readiness: ready`.
-4. On the user's own word, typed in this window, for that plan -> same flags plus `--apply --plan <ID>`:
+4. On the user's own word for that plan (Never, below) -> same flags plus `--apply --plan <ID>`:
    `sessions.py merge --from SFX --from VFX --name effects --note "<same>" --apply --plan <ID>`.
    - `plan changed since the dry run: run the dry run again`: nothing written; new dry run, new word.
    - Order: snapshot -> one transaction (re-check, counts, fold, proof; any failure -> `merge rolled back, nothing
@@ -58,7 +60,8 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
    left, each source's stored note, wait, doing, stuck line, set-aside jobs; running merged conversations; spaces
    with no session. Exit 1 (orphan, running merged conversation) -> fix first. Board shows
    `orphans: <n> after merges: merge --check` while one exists.
-7. `/rename effects` when apply or `--check` prints it: user types it in target's tab.
+7. `/rename effects` when apply or `--check` prints it: the target calls `renameSession` with that name (isAskedFor true
+   only when the user said yes to the name in that chat); no such tool: user types it in target's tab.
 
 ## First window
 
@@ -83,14 +86,17 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 
 ## Undo
 
-Apply prints it under `undo, by hand:`; by hand only, user's word:
-1. Close every session of this project.
-2. Copy snapshot (`pre-merge-<target id>-<UTC stamp>.db`, path printed) over sessions.db: db writes after merge lost.
-3. Copy each file in `pre-merge-<target id>-<UTC stamp>/` back to its place; `manifest.json` lists path, pre hash,
-   post hash, planned hash. Only where file's sha256 still = manifest's post or planned; changed since = another
-   session's work: leave it, tell user. Entry `renames_kept`: image taken after first apply's write and another edit:
-   copying it back keeps that apply's renames.
-Snapshots never pruned. Commit restored files.
+`sessions.py merge --undo N` (N: apply's `undo:` line, `merge --check`). Who: target's chat or coordinator; another chat refused.
+- Dry run first. Goes back: chats, their jobs, notes, questions, messages, role places. Work since stays, each line
+  with its command. A role's open work and seat stay with the role.
+- Exit 1, no plan id: names what stands against it, more may follow once that is cleared: later merge into same target
+  (undo it first), copy missing or another merge's, grant on a returning job, running target's current job (run it there).
+- Show user, their own word for that plan -> `--apply --plan <ID>`. Whole merge, once.
+- After: `sessions.py resume <chat>`; closed-since jobs: `reopen` lines, in that chat. Files: printed in reverse, by hand
+  (`--undo N` again reprints; `--check` counts those left).
+By hand only for a missing or damaged record, user's word: close every session of this project; copy
+`pre-merge-<target id>-<UTC stamp>.db` over sessions.db (writes since are lost); copy files back from the folder of that
+name where sha256 = `manifest.json` post or planned; others: tell user. Snapshots never pruned. Commit restored files.
 
 ## Never
 

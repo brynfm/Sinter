@@ -14,12 +14,13 @@ from sessions_base import (
     REOPEN_REFUSED_FILE, REOPEN_WAIT_MINUTES)
 from sessions_transcript import find_transcript
 from sessions_directory import Directory
+from sessions_links import read_own
 
 
 def _dashboard_json(project: Path, name: str) -> Any:
     """A JSON file the coordinator mod writes in FILES_DIR/dashboard; None when missing or unreadable."""
     try:
-        return json.loads((project / FILES_DIR / 'dashboard' / name).read_text(encoding='utf-8'))
+        return json.loads(read_own(project / FILES_DIR / 'dashboard' / name).decode('utf-8'))
     except (OSError, ValueError):
         return None
 
@@ -47,12 +48,12 @@ def reopen_pending(directory: Directory, now: datetime) -> dict | None:
 def _reopen_ask(path: Path) -> tuple[str, datetime] | None:
     """A reopen file's (id, at): None when missing or holding no id; ('', mtime) when unreadable."""
     try:
-        text = path.read_text(encoding='utf-8')
+        text = read_own(path)
         mtime = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
     except OSError:
         return None
     try:
-        ask = json.loads(text)
+        ask = json.loads(text.decode('utf-8'))
     except ValueError:
         return '', mtime
     if not isinstance(ask, dict) or not isinstance(ask.get('id'), str) or not ask['id']:

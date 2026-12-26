@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
+import git_start
 from sessions_base import (
     AGREEMENT, BOARD_LINE_MAX, _cut, FALLBACK, NOT_SET_UP, _one_line, PLAN_DAYS, _plural, process_state, Refusal,
     RESERVED_SPACES, SPACE_MEMBER_MAX, SPACE_NAME_MAX, SPACE_PURPOSE_MAX, State, SURVEY_BUSY, SURVEY_DEPTH,
@@ -24,8 +25,10 @@ from sessions_files import write_atomic
 from sessions_hosting import repo_file_reader, signs, write_survey_cache
 from sessions_agreement import (
     _assemble, _in_order, parse_spaces, project_spaces, render_spaces, Space, space_of, Spaces, _spaces_part)
+from sessions_command_words import printed_word
 from sessions_coordination import agreement_lock
 from sessions_directory import build_directory, Caller, find_caller
+from sessions_role_standby import chat_roles, role_states
 from sessions_setup import _linked, _listing
 
 
@@ -179,10 +182,12 @@ def _list_spaces(root: Path, env: Mapping[str, str], now: datetime, caller: Call
     running = {row.name.casefold() for row in directory.running if row.name} if directory else set()
     closed = ({entry.name.casefold() for entry in (*directory.dormant, *directory.old) if entry.name}
               if directory else set())
+    listed = {member for space in parsed.spaces for member in space.sessions}
+    roles = role_states(caller.root, listed) if directory else {}
 
     def state(member: str) -> str:
         key = member.casefold()
-        return 'running' if key in running else 'not running' if key in closed else 'not started'
+        return 'running' if key in running else 'not running' if key in closed else roles.get(key, 'not started')
 
     for space in parsed.spaces:
         print(f'{space.name}: {space.purpose}')
@@ -194,8 +199,9 @@ def _list_spaces(root: Path, env: Mapping[str, str], now: datetime, caller: Call
     if directory is None:
         print(FALLBACK)
         return 0
+    roles_of = chat_roles(caller.root, directory.files)
     loose = [row.name or row.short_id for row in directory.running
-             if not row.coordinator and space_of(parsed, row.name) is None]
+             if not row.coordinator and space_of(parsed, row.name, roles_of(row.session_id)) is None]
     if loose:
         print('No space: ' + ', '.join(loose))
     return 0
@@ -316,15 +322,31 @@ def public_remote(url: str) -> str:
 LOOSE_OBJECTS_FLAG = 2000  # loose git objects past which a repository is named slow (git packs itself at 6700)
 
 
+# git_start asks whose folder it is for these. A repository found under the project may be anyone's, and has no record in
+# the project's main tree: no true answer, so they keep a start of their own. Neither runs what a config names.
+UNJUDGED = frozenset(('remote', 'count-objects'))
+
+
+def _survey_start(repo: Path, args: tuple[str, ...], timeout: int,
+                  stdin_text: str | None) -> subprocess.CompletedProcess[str]:
+    before = ('--no-pager', '-c', 'core.quotepath=off')
+    if args[0] in UNJUDGED:
+        return subprocess.run(['git', *before, '-C', str(repo), *args], input=stdin_text, capture_output=True, text=True,
+                              encoding='utf-8', errors='replace', timeout=timeout,
+                              env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'},
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    data = None if stdin_text is None else stdin_text.encode('utf-8')
+    done = git_start.git(repo, *before, *args, data=data, seconds=timeout)
+    return subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode('utf-8', 'replace'),
+                                       done.stderr.decode('utf-8', 'replace'))
+
+
 def _survey_git(repo: Path, *args: str, timeout: int = SURVEY_GIT_SECONDS,
                 stdin_text: str | None = None) -> tuple[str | None, str]:
     """A read-only git command in `repo` (`stdin_text` on its stdin): (its output, '') or (None, why): git's first
     complaint, or the time it took. Optional locks off, so a survey never blocks a session's own git; no window."""
     try:
-        done = subprocess.run(['git', '--no-pager', '-c', 'core.quotepath=off', '-C', str(repo), *args],
-                              input=stdin_text, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                              timeout=timeout, env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'},
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        done = _survey_start(repo, args, timeout, stdin_text)
     except subprocess.TimeoutExpired:
         return None, f'git did not answer in {timeout} s'
     except OSError as error:
@@ -474,7 +496,7 @@ def _repo_block(survey: RepoSurvey, display: str) -> list[str]:
         return [f'{display}: {survey.problem}']
     lines = [f'{display} ({survey.remote}, last commit {survey.last or "none"})']
     if survey.loose_objects is not None and survey.loose_objects > LOOSE_OBJECTS_FLAG:
-        place = f'"{survey.location}"' if ' ' in survey.location else survey.location  # pastes whole in any shell
+        place = printed_word(survey.location, '<the repository>')
         lines.append(f'  slow git: {survey.loose_objects} loose objects ({(survey.loose_kib or 0) / 1024:.1f} MB); '
                      f'pack them: git -C {place} gc --prune=never')
     elif survey.loose_problem:

@@ -40,7 +40,7 @@ def test_an_ask_is_kept_in_the_sessions_own_file_and_says_what_to_do_next(tmp_pa
     put_file(tmp_path, SID_A, 'Weapons.')
     assert ask(tmp_path, RUN, WHY) == 0
     data = read_file(tmp_path)
-    assert data['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z'}]
+    assert data['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z', 'origin': 'own'}]
     assert data['askLast'] == 1
     assert capsys.readouterr().out == (f'Asked the user to run it, as a1: {RUN}\n'
                                        'In Needs you. On first delivery, give the user the exact command for their '
@@ -192,7 +192,7 @@ def test_why_alone_is_a_question_for_the_user_kept_until_it_is_answered(tmp_path
     capsys.readouterr()
     assert ask(tmp_path, None, QUESTION) == 0
     assert read_file(tmp_path)['asks'] == [{'id': 1, 'run': '', 'why': QUESTION, 'at': '2026-10-06T20:00:00Z',
-                                            'job': 1}]
+                                            'job': 1, 'origin': 'own'}]
     assert capsys.readouterr().out == (f'Asked the user, as a1: {QUESTION}\n'
                                        'In Needs you. On first delivery, tell the user what they need to decide and '
                                        'the options in one factual line. For status updates, state what is pending '
@@ -505,7 +505,7 @@ def test_a_version_6_database_keeps_its_asks_through_the_upgrade(tmp_path):
     conn.close()
     ask(tmp_path, None, QUESTION)  # a write: the upgrade, then the question with its new fields
     assert read_file(tmp_path)['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z'},
-                                           {'id': 2, 'run': '', 'why': QUESTION, 'at': '2026-10-06T20:00:00Z'}]
+                                           {'id': 2, 'run': '', 'why': QUESTION, 'at': '2026-10-06T20:00:00Z', 'origin': 'own'}]
     conn = store.connect(project(tmp_path) / sessions.DATABASE)
     assert store.version(conn) == store.SCHEMA_VERSION
     conn.close()

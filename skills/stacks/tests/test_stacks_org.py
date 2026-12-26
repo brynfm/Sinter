@@ -625,7 +625,7 @@ def test_check_without_folder_uses_active_source(tmp_path, monkeypatch, config, 
     refused_folder = org(config / 'inside')
     monkeypatch.setenv(ENV, str(refused_folder))
     assert stacks.main(['check']) == 2  # the active source is refused: no check
-    assert 'inside the Claude config folder' in capsys.readouterr().err
+    assert 'inside the folder Sinter works from' in capsys.readouterr().err
 
 
 def test_check_explicit_folder_inside_checkout_not_refused(tmp_path, capsys):

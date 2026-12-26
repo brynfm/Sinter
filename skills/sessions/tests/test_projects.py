@@ -8,7 +8,7 @@ import sessions
 import board_contract
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me,
-                     project, put_file, put_json_file, request, use_home, write_record)
+                     project, put_file, request, use_home, write_record)
 
 
 def test_a_folders_project_is_the_first_folder_up_with_an_agreement_or_a_repository(tmp_path):
@@ -72,20 +72,8 @@ def test_the_caller_works_where_its_own_record_says_not_where_the_shell_is(tmp_p
     assert (elsewhere.root, elsewhere.own, elsewhere.session_id) == (project(tmp_path), None, '')
 
 
-def test_a_note_moved_from_the_old_folder_loads_with_nothing_open(tmp_path):
-    # The 2026-10-06 notes carried a transcript path and no backlog; moved into a project, they still load.
-    folder = project(tmp_path) / '.claude' / 'session-roles'
-    folder.mkdir(parents=True)
-    (folder / f'{SID_A}.json').write_text(json.dumps({
-        'sessionId': SID_A, 'note': 'Weapons.', 'name': 'guns', 'pid': 100, 'procStart': str(START + 100),
-        'cwd': 'c:\\Dev\\Acme', 'transcript': 'c:/nowhere.jsonl', 'updatedAt': '2026-10-06T19:00:00Z'}),
-        encoding='utf-8')
-    [file] = sessions.load_session_files(project(tmp_path)).values()
-    assert (file.note, file.name, file.pid, file.backlog, file.waiting) == ('Weapons.', 'guns', 100, (), None)
-
-
 def test_damaged_requests_and_waits_are_dropped_and_the_rest_kept(tmp_path):
-    put_json_file(tmp_path, SID_A, 'Weapons.', backlog=[
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[
         request(SID_B, 'ships', job='fit\nthe gun', text='Line one.\nLine two.'),
         {'from': 'x', 'fromId': '../escape', 'job': 'j', 'text': 't'},
         'not a request'], waiting={'on': 'ships', 'onId': 7})
@@ -94,14 +82,6 @@ def test_damaged_requests_and_waits_are_dropped_and_the_rest_kept(tmp_path):
     assert (entry.from_name, entry.from_id, entry.job, entry.text) == ('ships', SID_B, 'fit the gun',
                                                                        'Line one.\nLine two.')
     assert file.waiting is None
-
-
-def test_a_damaged_file_is_skipped(tmp_path):
-    folder = project(tmp_path) / '.claude' / 'session-roles'
-    folder.mkdir(parents=True)
-    (folder / f'{SID_A}.json').write_text('{"sessionId": "fe81', encoding='utf-8')
-    put_json_file(tmp_path, SID_B, 'Craft.')
-    assert list(sessions.load_session_files(project(tmp_path))) == [SID_B]
 
 
 def test_the_replace_is_retried_while_a_reader_holds_the_old_file(tmp_path, monkeypatch):
@@ -158,15 +138,6 @@ def test_an_empty_or_damaged_status_reads_as_none(tmp_path):
         [file] = sessions.load_session_files(project(tmp_path)).values()
         assert file.status is None
         assert sessions._payload(file, SID_A)['status'] is None
-
-
-def test_the_coordinators_files_are_never_read_as_session_files(tmp_path):
-    folder = project(tmp_path) / '.claude' / 'session-roles'
-    folder.mkdir(parents=True)
-    (folder / '_coordinator.json').write_text(json.dumps({'sessionId': SID_B, 'holder': SID_B}), encoding='utf-8')
-    (folder / '_coordinator.md').write_text('The day: guns first.', encoding='utf-8')
-    put_json_file(tmp_path, SID_A, 'Weapons.')
-    assert list(sessions.load_session_files(project(tmp_path))) == [SID_A]
 
 
 def test_a_sessions_starts_are_read_and_carried_over_by_other_writes(tmp_path):

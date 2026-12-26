@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sinterlib import contribute as contributing
-from sinterlib import levels
+from sinterlib import levels, on_demand
 from sinterlib.old_install import reading
 
 if TYPE_CHECKING:  # config re-exports the rule API, so import its runtime helpers only inside functions
@@ -16,13 +16,12 @@ HEADING_LINE = re.compile(r'#{1,2} ')
 OWN_RULES_FILE = 'own.md'  # <claude>/sinter/own.md: the machine's own part of CLAUDE.md (E-F2)
 OWN_PART = 'own'  # its name among rule_parts
 SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed (CIDE #21)
-# Review A-F9: rule `profile` = no rules/ file; rendered from the list's "profile" (who the user is, plan tier,
-# languages), so no per-person text is tracked. A missing field -> its generic line; a missing tier -> standard.
+# Review A-F9: rule `profile` = no rules/ file; rendered from the list's "profile" (who the user is, languages), so no per-person text is tracked. A missing field -> its generic line; a missing tier -> standard.
 PROFILE_RULE, PROFILE_HEADING = 'profile', '# Profile'
 PROFILE_READERS = ('agents', 'working-with-the-user', 'languages')  # rules pointing at it: a list naming one gets it
 TIERS = levels.LEVELS  # the values of the profile's "tier"
 AGENTS_RULE = 'agents'
-# rules/agents.md's row sets, in its order; a machine with a tier gets only its own (levels.BLOCK). Block = marker line
+# rules/on-demand/agents.md's row sets, in its order; a machine with a tier gets only its own (levels.BLOCK). Block = marker line
 # .. line before the next marker; standard, the last: .. first blank line after its table
 TIER_MARKERS = {'extended': b'`extended` tier', 'full': b'`full` tier', 'standard': b'`standard` tier'}
 TIER_CHOICES = ' or '.join(f'"{tier}"' for tier in TIERS)
@@ -31,13 +30,16 @@ REVIEWS_CODE_LINES = {
     False: ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran '
             'and read\n  (tests, build, gates); anything else is reported as unverified. Never ask the user to review '
             'code. A spec or plan:\n  after its independent review, ask the user to review it (plain-words summary, '
-            'file linked); in a project\n  switched to autonomous mode its lead approves instead.'),
+            'file linked); in a project\n  switched to autonomous mode its lead approves instead; where the user allowed it beforehand, while they are\n  '
+            'away, the coordinator (`ask --decision`).'),
     True: ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as unverified. "
            "At a\n  job's close, point them at the diff and the review file. A spec or plan: after its independent "
-           "review, ask them\n  to review it; in a project switched to autonomous mode its lead approves instead."),
-    None: ('Unknown whether the user reviews code: treat them as not reviewing it (Done = proven by checks Claude ran '
-           'and\n  read; anything else is reported as unverified; never ask them to review code; a spec or plan goes '
-           'to them\n  after its independent review, except in autonomous mode) until they say they do.'),
+           "review, ask them\n  to review it; in a project switched to autonomous mode its lead approves instead; where the user allowed\n  it "
+           "beforehand, while they are away, the coordinator (`ask --decision`)."),
+    None: ('Unknown whether the user reviews code: until they say so, assume not (Done = proven by checks Claude ran '
+           'and\n  read; anything else: unverified; never ask them to review code; a spec or plan goes to them after '
+           'its\n  independent review, except in autonomous mode or, allowed beforehand, while they are away '
+           '(`ask --decision`)).'),
 }
 GENERIC_LANGUAGES_LINE = 'Languages: those the project already uses; ask before a new one.'
 
@@ -81,7 +83,7 @@ def split_parts(text: str) -> list[tuple[str, str]]:
 def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
     """(rule name, its bytes with CRLF -> LF), in the list's order."""
     from sinterlib.config import Refusal, posix
-    parts, tier = [], machine_profile(ctx).get('tier')
+    parts = []
     for name in ctx.machine.get('rules', []):
         if name == PROFILE_RULE:
             parts.append((name, render_profile(ctx)))
@@ -91,14 +93,7 @@ def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
             data = path.read_bytes().replace(b'\r\n', b'\n')
         except OSError:
             raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
-        if name == AGENTS_RULE:
-            data = agents_for_tier(data, tier, path)
-        try:
-            data = levels.apply_pairs(name, data, tier)
-        except ValueError:
-            raise Refusal(f'Rule "{name}" no longer holds the text level "{tier}" replaces. Nothing was '
-                          'written.') from None
-        parts.append((name, data))
+        parts.append((name, on_demand.written_out(ctx, data)))
     own = own_rules(ctx)
     if own is not None:
         if parts and not parts[-1][1].endswith(b'\n'):  # its first heading starts a line
@@ -176,11 +171,9 @@ def check_profile(profile, label: str) -> dict:
 
 
 def render_profile(ctx: Context) -> bytes:
-    """The profile rule's text; its tier line only where the list has the agents rule it points at."""
+    """The profile rule's text. The plan tier stands with the row set it picks (on_demand.text)."""
     profile = machine_profile(ctx)
     lines = [PROFILE_HEADING, '', f'- {REVIEWS_CODE_LINES[profile.get("reviews_code")]}']
-    if 'agents' in ctx.machine.get('rules', []):
-        lines.append(f'- Plan tier: {profile.get("tier", "standard")}: use that row set in the agents rule.')
     languages = profile.get('languages')
     lines.append(f'- Languages the user knows: {", ".join(languages)}. No other language from thin air.' if languages
                  else f'- {GENERIC_LANGUAGES_LINE}')

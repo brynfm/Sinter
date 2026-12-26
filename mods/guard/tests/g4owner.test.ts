@@ -75,6 +75,14 @@ test('the owner typed the exact command at the PC: it runs once; again, it is re
   expect(seen).toEqual(['git checkout main'])
 })
 
+test('a worktree removal the owner typed runs once', async ($, on) => {
+  const { seen } = world(on)
+  await typed($, 'git worktree remove x')
+  await bash($, 'git worktree remove x')
+  expect((await bash($, 'git worktree remove x')).deny).toContain('guard G4')
+  expect(seen).toEqual(['git worktree remove x'])
+})
+
 test('a two-command line: each runs once', async ($, on) => {
   const { seen } = world(on)
   await typed($, 'git checkout main && git reset --hard origin/main')

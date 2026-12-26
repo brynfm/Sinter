@@ -358,11 +358,12 @@ def names_skill(folder: Path, skill: str) -> bool:
 def _write_file(path: Path, data: bytes) -> None:
     temporary = path.with_name(f'.{path.name}.tmp')
     try:
-        temporary.write_bytes(data)
+        temporary.unlink(missing_ok=True)
+        with open(temporary, 'xb') as handle:  # its name can be guessed: a link waiting there is not followed
+            handle.write(data)
         os.replace(temporary, path)
     finally:
-        if temporary.exists():
-            temporary.unlink()
+        temporary.unlink(missing_ok=True)
 
 
 def _write_folder(out: Path, skill: str, members: dict[str, bytes]) -> None:

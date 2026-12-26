@@ -12,7 +12,12 @@ import fails -> the adapter names the broken part. Security area: in doubt, refu
   file itself when the whole line is `python <home>/.codex/sinter/run.py <skill>/<file>.py ...`, the one way Codex
   runs Sinter's scripts (forms.run_file_words): the script is then judged as if named directly (G7-codex).
   Project `.codex` folders count too: their config.toml or hooks.json would loosen Codex for a trusted project.
-- G7-codex: sessions.py verbs that push or land.
+  A link is judged by where it leads. Not seen: a wildcard or a folder above that takes in a link, a link after a `cd`
+  in the same line, a ~/.codex (or a file of it) that is itself a link, a Windows path without its drive, a network
+  folder (asking it could hold every command).
+- G7-codex: sessions.py verbs that push or land; `push-main` alone passes, as a plain call with the words of PUSH_MAIN_WORDS.
+- C-SERVER: codex_server*.py as the script a command runs: only Codex starts Sinter's tool. A belt: that server and its
+  child refuse a chat's shell themselves, as far as its environment shows.
 - C-PUSH and G2-G4 via guard_git (context rule: payload cwd, earlier argvs).
 - G8 (headless claude needs an explicit non-Fable --model): guard_codex_fable.py, a context rule (earlier argvs).
 - C2 (AG parser splits an unquoted `$(`): word rules also run on every substitution, subexpression and block body.
@@ -28,6 +33,7 @@ import sys
 
 guard = sys.modules['guard']
 guard_git = sys.modules['guard_git']
+refs = sys.modules['guard_git_refs']
 requests = sys.modules['guard_requests']
 claudefiles = sys.modules['guard_claudefiles']
 dialect = sys.modules['guard_windows']
@@ -39,8 +45,10 @@ _readings, _GLOB, _shown = forms.readings, forms.GLOB, forms.shown
 _SPLIT, _FLAG_VALUE, _wrapped = forms.WORD_SPLIT, forms.FLAG_VALUE, forms.wrapped
 
 REINSTALL = 'reinstall Sinter for Codex (`python sinter.py install --harness codex --apply`)'
-SESSIONS_TEXT = ('guard G7: sessions.py `push-main`, `push-rights`, `land` and `pi land` never run from Codex: pushing '
-                 'and landing work belong to a Claude Code session or the user. Commit here and say it is ready.')
+SESSIONS_TEXT = ('guard G7: sessions.py `push`, `push-rights`, `land` and `pi land` never run from Codex. `push-main` runs '
+                 "for the chat that holds the coordinator's seat, as a plain command: with no word after it, `--dry-run`, "
+                 "`--no-good`, or both. Commit here. `push` is the user's: give them the line for their own terminal. "
+                 'The others belong to a Claude Code session or the user.')
 FENCE_NAME = 'SINTER_ROLE_FENCE'
 
 
@@ -61,9 +69,8 @@ probe_script, sandbox_commands, sandbox_probe = probe.probe_script, probe.sandbo
 probe_refusal, control_refusal = probe.probe_refusal, probe.control_refusal
 
 
-# ---- C-FENCE: the power-role token's variable, the --fence flag, whole-environment dumps
+# ---- C-FENCE: an old role token's variable and its --fence flag, which open nothing now; whole-environment dumps
 
-_JOINS = re.compile(r'\s*\+\s*')  # 'SINTER_ROLE_' + 'FENCE'
 _FENCE_FLAG = re.compile(r'--fence|(?<![\w-])--fe(?:n|nc)?(?![\w-])', re.I)  # argparse takes a unique prefix
 
 
@@ -71,13 +78,13 @@ def fence_text_refusal(command, cwd, home, windows):
     """C-FENCE (Rb) and P6 on the raw text: no command names the token's variable or passes --fence."""
     for reading in _readings(command):
         lower = reading.lower()
-        if ('sinter_role' in _JOINS.sub('', lower) or all(part in lower for part in ('sinter', 'role', 'fence'))):
-            return (f'guard C-FENCE: `{_shown(command)}` names {FENCE_NAME}, the power-role token\'s variable. From '
-                    'Codex no command reads, sets, lists or searches for it: the token stays in the shell that started '
-                    'codex.')
+        joined = ''.join(part.strip() for part in lower.split('+'))  # 'SINTER_ROLE_' + 'FENCE'
+        if ('sinter_role' in joined or all(part in lower for part in ('sinter', 'role', 'fence'))):
+            return (f'guard C-FENCE: `{_shown(command)}` names {FENCE_NAME}, an old role token\'s variable; it opens '
+                    'nothing. From Codex no command reads, sets, lists or searches for it.')
         if _FENCE_FLAG.search(reading):
-            return (f'guard C-FENCE: `{_shown(command)}` holds --fence: a power-role token is never passed from '
-                    'Codex. Role changes belong to a Claude Code session or the user.')
+            return (f'guard C-FENCE: `{_shown(command)}` holds --fence, an old role token\'s flag; it opens nothing. '
+                    'Role changes belong to a Claude Code session or the user.')
     return None
 
 
@@ -366,7 +373,7 @@ def _bodies(text, posix):
 def _body_refusal(argv, windows, cwd, home, command, anchor=guard_git.PAYLOAD_CWD, stdin=False):
     return (guard.python_refusal(argv, stdin, windows)  # G-14
             or fable.fable_refusal(argv, windows) or env_dump_refusal(argv, windows)
-            or guard_git.push_refusal(argv, windows)
+            or guard_git.push_refusal(argv, windows) or push_main_refusal(argv, windows)
             or guard_git.git_rule(argv, windows, cwd, (('eval', command),), home, anchor))
 
 
@@ -424,19 +431,38 @@ def _real_path(path):
     return os.path.realpath(path)
 
 
-def _linked_never(path, cwd, home):
-    """A path through a link (`wt/lnk/auth.json`, lnk -> ~/.codex): its real path's never-hits. Only 'never': a real
-    path's other differences (8.3 expansion of a home) must not refuse a chat's own worktree."""
-    if not cwd or not re.search(r'[/\\]', path):
+def _hits_of(path):
+    return _codex_hits(path.replace('\\', '/').split('/'), None, False)
+
+
+def _is_share(path):
+    return os.name == 'nt' and bool(re.match(r'[/\\]{2}(?!\?[/\\][A-Za-z]:)', path))
+
+
+def _linked_hits(path, cwd, home):
+    """The hits of the place a path leads to through a link (`wt/lnk/auth.json`, lnk -> ~/.codex; `notes`, a link to a
+    file in it). A chat's own worktree is allowed after this (_path_hits), however its home is spelled."""
+    if not cwd or _is_share(cwd):
         return []
     try:
         absolute = guard_git._absolute(path, cwd, home)
-        real = absolute and _real_path(absolute)
+        if absolute is None or not re.search(r'[/\\]', path) and not guard_git.is_link(absolute):
+            return []
+        real = _real_path(guard_git._absolute(path, cwd, home, folded=os.name == 'nt'))  # else a link is followed first
+        return [] if _norm(real) == _norm(absolute) else _hits_of(real)
     except (OSError, ValueError):
         return []
-    if not real or _norm(real) == _norm(absolute):
-        return []
-    return [hit for hit in _codex_hits(real.replace('\\', '/').split('/'), None, False) if hit[0] == 'never']
+
+
+def _opened_cwd(cwd):
+    """cwd, or the Codex folder a link takes it to: a plain name there (`cat notes` in lnk -> ~/.codex) is judged in it."""
+    try:
+        if not cwd or _is_share(cwd) or _hits_of(cwd):
+            return cwd
+        real = _real_path(cwd)
+        return real if _hits_of(real) else cwd
+    except (OSError, ValueError):
+        return cwd
 
 
 def _word_hits(word, cwd, home, risky, anchor=guard_git.PAYLOAD_CWD):
@@ -451,7 +477,7 @@ def _word_hits(word, cwd, home, risky, anchor=guard_git.PAYLOAD_CWD):
 def _path_hits(path, cwd, home, risky, anchor):
     """One path's hits; one in this chat's own worktree (the anchor's) is judged by its part inside it."""
     segments = path.split('/')
-    hits = _codex_hits(segments, _norm(home), risky and _norm(cwd) == _norm(home)) + _linked_never(path, cwd, home)
+    hits = _codex_hits(segments, _norm(home), risky and _norm(cwd) == _norm(home)) + _linked_hits(path, cwd, home)
     if not hits or not cwd or not home or not guard_git.own_codex_worktree(path, cwd, home, anchor):
         return hits
     tree = guard_git.git_tree(guard_git._anchor(cwd, anchor))
@@ -495,6 +521,7 @@ def _first_program(command):
 
 def codex_files_refusal(command, cwd, home, windows, anchor=guard_git.PAYLOAD_CWD):
     """C10 (W1): see the module docstring."""
+    cwd = _opened_cwd(cwd)
     risky = _risky_cwd(cwd, home)
     run = forms.run_file_words(command, home, windows)
     left = command if run is None else run
@@ -506,7 +533,7 @@ def codex_files_refusal(command, cwd, home, windows, anchor=guard_git.PAYLOAD_CW
     if not hits:
         return None
     named = next((shown for kind, shown in hits if kind == 'never'), None)
-    if named:
+    if named is not None:
         return never.NEVER_TEXT.format(shown=_shown(command), never=named)
     if recursive:
         return (f'guard C10: `{_shown(command)}` lists or searches a Codex folder recursively ({hits[0][1]}): that reaches '
@@ -535,19 +562,19 @@ def launcher_refusal(argv, windows, cwd, home, before, anchor=guard_git.PAYLOAD_
         return None
     program, args, folder = started
     rebuilt = [program, *args]
-    text = (guard.sessions_refusal(rebuilt, True, CODEX) or guard_git.push_refusal(rebuilt, True)
+    text = (_sessions_refusal(rebuilt, True) or guard_git.push_refusal(rebuilt, True)
             or fable.fable_refusal(rebuilt, True, before=before) or env_dump_refusal(rebuilt, True))
-    earlier = [*before, argv, *([['cd', folder]] if folder else [])]
+    earlier = refs.Earlier(before, argv, *([['cd', folder]] if folder else []))
     for program_text, kind in [] if text else guard.windows_programs(rebuilt):
         parsed = codex_parse(program_text, kind)
         if parsed is None:
             return UNPARSED_TEXT
         for inner, _ in parsed:
             text = inner and (
-                guard.sessions_refusal(inner, bool(kind), CODEX) or guard_git.push_refusal(inner, bool(kind))
+                _sessions_refusal(inner, bool(kind)) or guard_git.push_refusal(inner, bool(kind))
                 or fable.fable_refusal(inner, bool(kind), before=earlier) or env_dump_refusal(inner, bool(kind))
                 or guard_git.git_rule(inner, bool(kind), cwd, earlier, home, anchor)
-                or launcher_refusal(inner, bool(kind), cwd, home, tuple(earlier), anchor))
+                or launcher_refusal(inner, bool(kind), cwd, home, earlier, anchor))
             if text:
                 return text
             earlier.append(inner)
@@ -556,15 +583,73 @@ def launcher_refusal(argv, windows, cwd, home, before, anchor=guard_git.PAYLOAD_
 
 # ---- G7-codex
 
-PUSH_VERBS = ('push-main', 'push-rights', 'land')  # C-PUSH's ban by way of the script: its own checks can be off
+PUSH_VERBS = ('push', 'push-rights', 'land')  # C-PUSH's ban by way of the script: its own checks can be off
+PUSH_MAIN = 'push-main'  # asks the coordinator's seat of the calling chat itself, whatever other check is off
+# All it may be given, word for word: its other options stand on a yes only a Claude chat can log
+PUSH_MAIN_WORDS = ([], ['--dry-run'], ['--no-good'], ['--dry-run', '--no-good'], ['--no-good', '--dry-run'])
 
 
 def codex_sessions_allowed(verb, rest):
-    """G7-codex: the verbs that push or land never run; any other verb is sessions.py's own caller gate's
-    (sessions_codex_gate)."""
+    """G7-codex: the verbs that push or land never run, but push-main with PUSH_MAIN_WORDS; any other verb is
+    sessions.py's own caller gate's (sessions_codex_gate)."""
+    if verb == PUSH_MAIN:
+        return list(rest) in PUSH_MAIN_WORDS
     if verb == 'pi':
         return next((word for word in rest if not word.startswith('-')), '') != 'land'
     return verb not in PUSH_VERBS
+
+
+def push_main_refusal(argv, windows):
+    """G7-codex: push-main as anything but `python [run.py] <sessions.py> push-main <words>`: another program before it
+    (xargs, find) can add words nobody reads here, an assignment changes what the script is told. Only an assignment on
+    the same command is refused; one set by a command of its own before it (`export X=..;`, `$env:X=..;`) passes,
+    accepted: this stops accidents, not a chat that sets out to do it."""
+    if not any(PUSH_MAIN in word for word in argv):
+        return None
+    calls = [script for script, _ in guard._sessions_scripts(argv, windows)
+             if any(next((word for word in words if not word.startswith('-')), '') == PUSH_MAIN
+                    for words in guard._passed_words(argv[script + 1:]))]
+    if not calls:
+        return None
+    plain = argv[1:] if argv[0] == '&' else argv
+    script = 2 if len(plain) > 2 and _name(plain[1]) == 'run.py' else 1
+    is_plain = (len(plain) > script + 1 and guard.PYTHON_NAME.match(dialect.program_name(plain[0], True))
+                and _name(plain[script]) == 'sessions.py' and plain[script + 1] == PUSH_MAIN
+                and list(plain[script + 2:]) in PUSH_MAIN_WORDS)
+    return None if is_plain else SESSIONS_TEXT
+
+
+def _sessions_refusal(argv, windows):
+    return guard.sessions_refusal(argv, windows, CODEX) or push_main_refusal(argv, windows)
+
+
+# ---- C-SERVER
+
+_SERVER_FILE = re.compile(r'(?:[a-z]:|[\w.]*\.)?codex_server\w*(?:\.pyw?)?', re.I)  # a script, or a module after -m
+_PYTHON_MODULE = re.compile(r'-[a-z]*?m(.*)', re.I)  # -m x, -Im x, -mx
+
+
+def server_script_refusal(argv, _windows):
+    """C-SERVER: what the command runs, itself or as python's script (its first .py word) or -m module; reading,
+    testing or naming the file to another script stays free. One pass: a line may hold thousands of words."""
+    runs, after_python, module_next = argv[:1], False, False
+    for word in argv:
+        flag = _PYTHON_MODULE.fullmatch(word) if after_python else None
+        if flag is not None and not flag[1]:
+            module_next = True
+        elif flag is not None or module_next or (after_python and word.lower().endswith(('.py', '.pyw'))):
+            runs.append(flag[1] if flag is not None else word)
+            after_python = module_next = False
+        elif guard.PYTHON_NAME.match(dialect.program_name(word, True)):
+            after_python = True
+    if any(_SERVER_FILE.fullmatch(ntpath.basename(word)) for word in runs):
+        return _server_text(argv)
+    return None
+
+
+def _server_text(argv):
+    return (f"guard C-SERVER: `{_shown(' '.join(argv))}` runs a file of Sinter that only Codex itself starts. Sinter's "
+            'scripts run as `python "$HOME/.codex/sinter/run.py" <skill>/<file>.py <arguments>`.')
 
 
 # ---- git (W2): G2-G4 with the payload cwd and the line's earlier commands
@@ -583,7 +668,7 @@ def unread_runner_refusal(argv, windows, cwd, home, before, anchor=guard_git.PAY
         if parsed is None:
             return UNPARSED_TEXT
         argvs += [inner for inner, _ in parsed if inner]
-    return next((said for inner in argvs if (said := guard.sessions_refusal(inner, windows, CODEX) or _body_refusal(
+    return next((said for inner in argvs if (said := _sessions_refusal(inner, windows) or _body_refusal(
         inner, windows, cwd, home, ' '.join(argv), anchor))), None)
 
 
@@ -591,10 +676,10 @@ CODEX = guard.Profile(
     name='codex', reinstall=REINSTALL, sessions_allowed=codex_sessions_allowed, sessions_text=SESSIONS_TEXT,
     raw_rules=(probe_refusal, control_refusal, fence_text_refusal, codex_files_refusal, forms.brace_refusal,
                forms.agents_refusal, env_text_refusal, forms.alias_refusal, substitution_refusal, depth_refusal),
-    segment_rules=(guard_git.push_refusal, env_dump_refusal),
+    segment_rules=(push_main_refusal, guard_git.push_refusal, env_dump_refusal, server_script_refusal),
     context_segment_rules=(git_context_rule, launcher_refusal, unread_runner_refusal, fable.fable_refusal),
     dialect_required=True, parse=codex_parse, unparsed_text=UNPARSED_TEXT, agentapi=False,
-    names_seconds=3.0)  # its hook has 30 s (hooks.json)
+    judge_seconds=8.0)  # its hook answers in 20 s (codex_hook.py)
 
 
 def anchored(anchor):

@@ -13,14 +13,15 @@ from sinterlib.outside_scan import Tree
 
 FOLDERS = ('rules', 'skills', 'hooks', 'agents', 'chat', 'settings', 'machines', '.claude', 'third-party')
 ENDINGS = {'.md', '.py', '.json', '.ts', '.mjs', '.txt'}
-NOT_OURS = {'node_modules', 'worktrees', 'tests', 'test', '__pycache__'}
+NOT_OURS = {'node_modules', 'worktrees', 'session-roles', 'tests', 'test', '__pycache__'}
 MAX_FILE = 1_000_000
 MOST_LINES = 40
 LINE = 300  # characters of a line shown
 SHORT_NAME = 4  # a shorter removed name is in every file
 # In doubt it counts: a line too many costs one entry in a ruling, one too few a ban.
 BAN = re.compile(r"(?<![a-z])(?:never|not|no|nor|none|only|cannot|must|without|unless|until|before|avoid|limit(?:s|ed|ing)?|"
-                 r"refus(?:e|es|ed|ing|al)|forbid(?:s|den|ding)?|forbade)(?![a-z])|n['\u2019]t(?![a-z])", re.IGNORECASE)
+                 r"refus(?:e|es|ed|ing|al)|forbid(?:s|den|ding)?|forbade|ask|yes|stop|void|leave out|opt out|at most|off|"
+                 r"(?:ignor|skip|exclud|disabl|block|delet|remov|confirm|approv|warn|den(?:y|ie))\w*)(?![a-z])|n['\u2019]t(?![a-z])", re.IGNORECASE)
 RULE_MARK = re.compile(r'\b[A-Z]{1,2}\d{1,3}\b')
 PROSE = {'.md', '.txt'}
 ITEM = re.compile(r'\s*(?:[-*+]\s|\d+[.)]\s|#|\||$)')  # a line that goes on from no other

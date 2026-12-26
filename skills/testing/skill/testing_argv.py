@@ -4,10 +4,11 @@ Split from testing.py (its size limit); testing.py re-exports every name."""
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from pathlib import Path
 from typing import Mapping, Sequence
+
+from git_start import find_program
 
 WINDOWS = os.name == 'nt'
 SKILL_DIR = Path(__file__).resolve().parent  # testing's own skill folder; tests patch it
@@ -75,12 +76,12 @@ def _resolve_node(env: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
     if explicit:
         return explicit, {}
     search = _env_get(env, 'PATH')
-    node = shutil.which('node', path=search)
+    node = find_program('node', path=search)
     if node:
         return node, {}
     candidates: list[str] = []
     if WINDOWS:
-        code = shutil.which('code', path=search)  # <VS Code>/bin/code.cmd -> <VS Code>/Code.exe
+        code = find_program('code', path=search)  # <VS Code>/bin/code.cmd -> <VS Code>/Code.exe
         if code:
             candidates.append(os.path.join(os.path.dirname(os.path.dirname(code)), 'Code.exe'))
     candidates.extend(NODE_FALLBACKS)
@@ -97,13 +98,13 @@ def _find_bash(env: Mapping[str, str]) -> str | None:
     if explicit:
         return explicit if os.path.isfile(explicit) else None
     search = _env_get(env, 'PATH')
-    git = shutil.which('git', path=search)
+    git = find_program('git', path=search)
     if git:
         for relative in (('..', 'bin', 'bash.exe'), ('..', '..', 'bin', 'bash.exe')):
             candidate = os.path.normpath(os.path.join(os.path.dirname(git), *relative))
             if os.path.isfile(candidate):
                 return candidate
-    found = shutil.which('bash', path=search)
+    found = find_program('bash', path=search)
     if found and os.path.normcase(os.path.dirname(found)) != os.path.normcase(
             os.path.join(_env_get(env, 'SystemRoot') or r'C:\Windows', 'System32')):
         return found
@@ -124,7 +125,7 @@ def knowledge_script(skill_dir: Path | None = None) -> str | None:
 def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None,
                  root: Path | None = None, basetemp: Path | None = None
                  ) -> tuple[list[str], dict[str, str]] | None:
-    """Placeholders expanded ({python}, {node}, {knowledge}, {junit}, {basetemp}), argv[0] found with shutil.which (Windows CreateProcess
+    """Placeholders expanded ({python}, {node}, {knowledge}, {junit}, {basetemp}), argv[0] found with find_program (Windows CreateProcess
     finds only .exe: npm.cmd), plus the extra env the program needs. None = cannot start. An argv[0] with a folder
     (`scripts/x.sh`) is the repo's own program: taken from root, never the cwd (run from a subfolder)."""
     resolved: list[str] = []
@@ -165,7 +166,7 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
         if bash is None:
             return None
         return [bash, program.replace('\\', '/'), *resolved[1:]], extra_env
-    found = shutil.which(program, path=_env_get(env, 'PATH'))
+    found = find_program(program, path=_env_get(env, 'PATH'))
     if found is None:
         return None
     resolved[0] = found

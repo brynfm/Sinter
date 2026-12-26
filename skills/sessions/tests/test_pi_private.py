@@ -610,7 +610,7 @@ def test_result_refused_inside_project_under_no_mark(tmp_path):
     assert private.result_dir(source, 'j7-2', ABSENT) == source.parent / 'pi-out' / 'j7-2'
 
 
-@pytest.mark.parametrize('marker', ['CLAUDE.md', '.claude/settings.json', '.claude/rules/sessions.md'])
+@pytest.mark.parametrize('marker', ['CLAUDE.md', 'AGENTS.md', '.claude/settings.json', '.claude/rules/sessions.md'])
 def test_result_refused_in_a_claude_project_without_git(tmp_path, marker):
     """K1 N1: plan P9's markers make a project too: no .git, no privacy.json, under no mark -> refused (an unmarked
     pi-out/ there would be readable)."""

@@ -1,4 +1,5 @@
 """I13: kit code imports on Linux CI: no Windows-only API at module level; every rehearsal module imports flat."""
+# testing-select: reads rehearsal/*.py
 import ast
 import os
 import subprocess

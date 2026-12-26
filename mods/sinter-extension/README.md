@@ -101,6 +101,77 @@ a match. A missing number means it is absent from this view. Never infer complet
 absent row. A held job can still be current. The check returns no titles or private notes.
 It cannot start an agent, change jobs, approve requests or use a saved board as a fallback.
 
+## When the coordinator offers a new chat
+
+VS Code asks before a new chat starts, for example **Start radar?**, and says which program it runs. If a Codex chat made
+the offer while it was your coordinator, the question names it: offered as coordinator by Codex chat, and that chat's id.
+
+If the new chat is a Claude chat that gets a core role, such as tests, the question names that role.
+
+If the new chat is a Codex chat, the question can add: joins this project's messages without a code. **Start** then opens
+the Codex chat in a terminal and usually lets it into the project's messages. It gets a job list of its own, but no role.
+If the question does not say that it joins, the Codex chat shows you a code to give to a Claude chat. An older Codex, or
+one without Sinter's tool, may still show a code. This was never tried on a Mac: if Sinter can't tell there that your
+press started the chat, you get the code.
+
+## When the coordinator changes
+
+A coordinator can hand its seat to another chat of the project. If that is a Claude chat that is closed, VS Code asks
+once whether to open it. **Open it** opens the chat, and the chat then takes the seat itself. After **Not now** you are
+not asked again for that move.
+
+You can also move the seat yourself. Run **Sinter: Move the Coordinator's Seat…** from the command palette, or choose it in
+the board's menu, pick the chat, and confirm the move. The coordinator keeps the seat until that chat takes it. You can do
+this when nobody holds the seat too. For now the press works on Windows only. Where Sinter can't tell that a press is yours,
+the command opens a terminal with a line for you: press Enter there and type the code it shows.
+
+VS Code also asks by itself when the coordinator can't answer and a chat has been waiting for it for some minutes. The
+coordinator may be at its usage limit, its chat may be closed or silent, or nobody holds the seat. The question names chats
+that can take over, and pressing one offers it the seat with no second question. If the coordinator's chat is only closed,
+**Open** followed by its number brings it back instead. You are asked once each time it happens. After that you can still use
+the command.
+
+You can also pick a backup beforehand. Run **Sinter: Pick the Backup Coordinator…** from the command palette or the board's
+menu, and choose a Claude or Codex chat. When the coordinator can't answer, that chat takes the seat by itself, and you
+press nothing. For now you can pick one on Windows only.
+
+- When the coordinator reaches a usage limit that lasts another hour or more, the backup takes over within about 10 minutes,
+  whether the coordinator's chat is open or closed.
+- When the coordinator's chat is closed without such a limit, it takes over after about 15 to 20 minutes, and only while a
+  chat is waiting.
+- When the coordinator is open but silent, it takes over after about 35 to 45 minutes, and only while a chat is waiting.
+
+Something has to be open to notice this: VS Code, or a Claude chat of the project. A VS Code window in the background is
+enough. The question above then waits, or says when your backup takes over. It comes after all if the backup can't. VS Code
+tells you when the backup has the seat. The backup keeps it until you move it; once the former coordinator can answer again,
+VS Code asks one time whether to move it back. To stop having a backup, run the command again and choose **No backup**.
+
+The seat can also go to a chat that does not exist yet. VS Code then asks, for example, **Start chat 4f2a?** **Start**
+opens a terminal with a new Codex or Claude chat, and that chat takes the seat itself. You get the same question when a
+Codex chat was offered the seat and did not take it within two minutes. After four chats started like this within a day,
+VS Code stops asking, and the coordinator gives you a line for your own terminal.
+
+VS Code also says who the coordinator is now, or that the seat stayed where it was. The setting `claudeBoard.notify` on
+`never` stops this, with two exceptions: your backup took over, or the folder's trust switch let the new coordinator in and
+you may never have looked at that chat.
+
+## When VS Code asks for your yes
+
+When a Codex chat asks to join the project's messages, VS Code asks whether to let it in. It names the chat by its id and
+says whether Sinter can see that you opened it. **Let in** does what the chat's code does. After **No**, VS Code asks about
+no Codex chat for a while; a code still lets one in. VS Code doesn't ask about a chat that was shut out before: only a code
+lets that one back in.
+
+While a chat outside Claude coordinates, a branch that changes files which guard Sinter lands only with your yes. VS Code
+names files that only you may change in full; **Show the files** lists all of them. If they can't all be named, there is no
+**Let it land**, and the landing waits for a Claude coordinator. The chat that asked isn't told of your answer by itself, so
+tell it. A newer commit on the branch ends your yes. If you said no to an earlier commit, the next question says so.
+
+You see one of these questions at a time. One you leave open among VS Code's notifications holds back the next for a few
+minutes, and at most three stay open. If you close a question, or your press didn't work, the chat can bring it back: one
+that wants to join asks to join again, and one that wants to land runs its land line again a while later. A joining chat's code
+works all the time. For now both questions come on Windows only.
+
 ## Change VS Code itself
 
 Press **Ctrl+K** then **Ctrl+T** and search for **Sinter**. Choose **Sinter**, **Sinter Light**,

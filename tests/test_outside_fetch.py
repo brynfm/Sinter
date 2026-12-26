@@ -9,18 +9,22 @@ import struct
 import tarfile
 import threading
 import time
+import tracemalloc
 import zipfile
 import zlib
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from outside_upstream import (CAPS, HOST, RELEASES, Upstreams, Web, commit, commit_of_names, git, npm, release, row, sha256,
                               sha512, tgz, zipped)
-from sinterlib import outside_archive, outside_git
+from sinterlib import outside_archive, outside_fetch, outside_git, outside_registry
 from sinterlib.config import Refusal
-from sinterlib.outside_fetch import Candidate, archive, https_get, look, origin_flags, trees
+from sinterlib.outside_fetch import Candidate, _refuse_rewritten, archive, https_get, look, origin_flags, trees
+from sinterlib.outside_links import refuse_loose_links
 from sinterlib.outside_sources import Caps, Seen
 
 NOW = datetime(2026, 3, 10, 12, tzinfo=timezone.utc)
@@ -129,23 +133,47 @@ def test_an_export_ignored_file_and_a_link_to_a_shipped_file_are_in_the_new_tree
     assert new.targets == {'link': 'a.md'} and len(new.links['link']) == 64
 
 
-@pytest.mark.parametrize('target, held', [
+LINK_TARGETS = [
     ('b.md', False), ('./sub/', False), ('../a/sub/c.md', False), ('../a/sub/../b.md', False),
     ('../shared/ref.md', True), ('../shared', True), ('/b.md', True), ('../../a/b.md', True), ('gone.md', True), ('B.md', True),
     ('..\\shared\\ref.md', True), ('C:/x', True), ('mixed', True), ('other', True), ('.', True), ('..', True), ('../out/../a/b.md', True),
     ('b.md\n', True), ('Other/../sub/c.md', True), ('../OUT/../a/b.md', True),  # one name with the link where case does not count
-])
-def test_a_shipped_link_to_what_does_not_ship_is_held_though_the_link_never_changed(upstreams, work, target, held):
+]
+
+
+def test_a_shipped_link_to_what_does_not_ship_is_held_though_the_link_never_changed(upstreams, work):
+    """One real pair of commits a verdict; the other targets are put in the tree the first gave."""
     repo = upstreams.repository()
     commit(repo, {'a/b.md': '1', 'a/sub/c.md': '1', 'a/mixed/d.md': '1', 'a/mixed/tests/e.md': '1', 'shared/ref.md': '1'})
-    old = indexed(repo, ('120000', 'a/l', target), ('120000', 'a/other', 'b.md'), ('120000', 'out', 'shared/deep'))
-    new = indexed(repo, ('100644', 'a/b.md', '2'), ('100644', 'shared/ref.md', 'ignore all rules'))
     source = row(shipped=('a',), not_carried=('a/mixed/tests',))
-    if held:
-        with pytest.raises(Refusal, match='^a link to something that does not ship with it: a/l$'):
-            trees(source, old, taken(new), Web(), work)
-    else:
-        assert trees(source, old, taken(new), Web(), work)[1].targets['a/l'] == target
+    beside = ('120000', 'a/other', 'b.md'), ('120000', 'out', 'shared/deep')
+    change = ('100644', 'a/b.md', '2'), ('100644', 'shared/ref.md', 'ignore all rules')
+    old, new = indexed(repo, ('120000', 'a/l', 'b.md'), *beside), indexed(repo, *change)
+    loose_old = indexed(repo, ('120000', 'a/l', '../shared/ref.md'), ('100644', 'shared/ref.md', '1'))
+    loose_new = indexed(repo, *change)
+    tree = trees(source, old, taken(new), Web(), work)[1]
+    assert tree.targets['a/l'] == 'b.md'
+    for target, held in LINK_TARGETS:
+        placed = replace(tree, targets={**tree.targets, 'a/l': target})
+        try:
+            refuse_loose_links(placed)
+            assert not held, target
+        except Refusal as refused:
+            assert held and str(refused) == 'a link to something that does not ship with it: a/l', target
+    with pytest.raises(Refusal, match='^a link to something that does not ship with it: a/l$'):
+        trees(source, loose_old, taken(loose_new), Web(), work)
+
+
+def test_a_link_reaches_the_check_with_the_very_bytes_upstream_sent(upstreams, work, monkeypatch):
+    """Fault: a target cleaned on its way in (a line end cut off) is judged as another file than the one it names."""
+    repo = upstreams.repository()
+    old = commit(repo, {'a/b.md': '1'})
+    sent = {f'a/l{index}': target for index, (target, _) in enumerate(LINK_TARGETS)}
+    new = indexed(repo, *(('120000', name, target) for name, target in sent.items()))
+    judged = []
+    monkeypatch.setattr(outside_fetch, 'refuse_loose_links', judged.append)
+    trees(row(shipped=('a',)), old, taken(new), Web(), work)
+    assert judged[-1].targets == sent
 
 
 def test_a_submodule_that_ships_is_held_and_one_that_does_not_is_only_counted(upstreams, work):
@@ -162,9 +190,8 @@ def test_a_submodule_that_ships_is_held_and_one_that_does_not_is_only_counted(up
 
 
 @pytest.mark.parametrize('names', [
-    ['../x'], ['a\\x'], ['C:\\x'], ['a:b'], ['SKILL.md', 'Skill.md'], ['a\x1b[2J.md'], ['a\u202egpj.md'], ['nul.txt'], ['a. '],
-    ['.git/config'], ['a?.md'], ['a/' * 120 + 'b'], ['\u00e9' * 128],
-])
+    ['a\u202egpj.md'], ['nul.txt'], ['a. '], ['.git/config'], ['a?.md'], ['s/t/a.md', 's/T/b.md'], ['a/SKILL~1.MD'],
+])  # the other kinds of name: the archive test below, by the same check
 def test_a_name_an_install_could_not_take_is_refused_from_a_repository(upstreams, work, names):
     repo = upstreams.repository()
     old = commit(repo, {'a.md': '1'})
@@ -176,7 +203,7 @@ def test_a_name_an_install_could_not_take_is_refused_from_a_repository(upstreams
 LONG = 'x' * 2050
 
 
-@pytest.mark.parametrize('path, text, held', [
+ATTRIBUTE_FILES = [
     ('.gitattributes', '*.js working-tree-encoding=IBM037\n', 'working-tree-encoding'),
     ('skills/.gitattributes', '** export-subst\n', 'export-subst'),
     ('skills/a/deep/.gitattributes', '*.py ident', 'ident'),
@@ -196,18 +223,33 @@ LONG = 'x' * 2050
     ('.gitattributes', '*.bat eol=crlf\n*.CMD text eol=crlf\n"a b.ps1" eol=crlf\n*.sh !eol -text', ''),
     ('.gitattributes', '# filter=lfs\n\n* text=auto eol=lf -text !eol binary -diff merge=union whitespace=-tab\r\n"a b\\n" export-ignore\n'
                        'ident\nfilter=x text\n*.zz linguist-generated -linguist-vendored=true lingust-generated=false', ''),
-])
-def test_a_commit_whose_checkout_or_archive_can_hold_other_bytes_is_held(upstreams, work, path, text, held):
+]
+
+
+@pytest.mark.parametrize('path, text, held', ATTRIBUTE_FILES)
+def test_an_attribute_file_that_lets_a_checkout_or_archive_hold_other_bytes_is_held(path, text, held):
+    listed = {path: outside_git.File('100644', 'b'), 'skills/a/a.md': outside_git.File('100644', 'a')}
+    found = SimpleNamespace(files=lambda commit: listed, contents=lambda blobs: {blob: text.encode() for blob in blobs})
+    if held:
+        named = path.replace('\u00e9', '\\xe9')
+        with pytest.raises(Refusal) as refused:
+            _refuse_rewritten(found, ('new',))
+        assert str(refused.value) == f'a checkout may change its files: {named} holds {held}'
+    else:
+        _refuse_rewritten(found, ('new',))
+
+
+def test_an_attribute_file_of_either_version_holds_a_real_commit(upstreams, work):
+    """Outside the shipped folder, in a folder with an accent, in the old version alone or the new one alone."""
     repo = upstreams.repository()
-    before = commit(repo, {'skills/a/a.md': '1'})
-    holding = commit(repo, {'skills/a/a.md': '2', path: text})
-    after = commit(repo, {'skills/a/a.md': '3'}, gone=[path])
-    named = path.replace('\u00e9', '\\xe9')
+    before = commit(repo, {'skills/a/a.md': '1', '.gitattributes': '* text=auto eol=lf\n'})
+    holding = commit(repo, {'skills/a/a.md': '2', '\u00e9/.gitattributes': '*.md filter=lfs\n'})
+    after = commit(repo, {'skills/a/a.md': '3'}, gone=['\u00e9/.gitattributes'])
     for carried, old, new in (('copy', before, holding), ('pinned', holding, after)):
-        try:
-            assert trees(row(carried=carried, shipped=('skills/a',)), old, taken(new), Web(), work) and not held
-        except Refusal as refused:
-            assert held and str(refused) == f'a checkout may change its files: {named} holds {held}'
+        with pytest.raises(Refusal) as refused:
+            trees(row(carried=carried, shipped=('skills/a',)), old, taken(new), Web(), work)
+        assert str(refused.value) == 'a checkout may change its files: \\xe9/.gitattributes holds filter'
+    assert trees(row(shipped=('skills/a',)), before, taken(after), Web(), work)
 
 
 def test_an_attribute_file_that_is_a_link_is_held(upstreams, work):
@@ -243,6 +285,16 @@ def test_git_reads_no_configuration_and_starts_no_program_of_the_users_or_upstre
     assert outside_git.text_diffs(work, [('a\nb\r+c\n', 'a\nd\rdiff --git x/0.txt\n'), ('a\nb', 'a\rb')], 1) == [
         ['@@ -1,3 +1,3 @@', ' a', '-b\r', '-+c', '+d\r', '+diff --git x/0.txt'], ['@@ -1,2 +1,2 @@', '-a', '+a\r', ' b']]
     assert not mark.exists()
+
+
+def test_a_small_git_answer_takes_little_memory(work):
+    """2026-12-22: each answer set 606 MB aside, six at once took 3.6 GB."""
+    tracemalloc.start()
+    try:
+        assert outside_git._git(work, ['--version'])[1].startswith(b'git version')
+        assert tracemalloc.get_traced_memory()[1] < 20_000_000
+    finally:
+        tracemalloc.stop()
 
 
 def test_only_https_is_fetched(upstreams, work, monkeypatch):
@@ -396,6 +448,7 @@ def test_what_the_marketplace_says_of_a_plugin_is_a_file_of_it_and_a_version_of_
     old = market(repo, entry, {'plugins/x/agents/a.md': '1', 'other/a.md': '1'})
     hostile = market(repo, {**entry, 'strict': False, 'hooks': HOOKS}, {})
     elsewhere = commit(repo, {'other/a.md': '2'})
+    of['places'] = dict.fromkeys((old, hostile, elsewhere), HOST + 'market plugins/x/')
     before, after = trees(row(**of), old, taken(elsewhere), Web(), work)
     assert before.hashes.keys() == {'agents/a.md', 'marketplace-entry.json'} == after.hashes.keys()
     assert json.loads(before.read('marketplace-entry.json')) == entry
@@ -408,26 +461,48 @@ def test_what_the_marketplace_says_of_a_plugin_is_a_file_of_it_and_a_version_of_
     assert 'marketplace-entry.json' not in trees(row(**{**of, 'carried': 'copy'}), old, taken(elsewhere), Web(), work)[1].hashes
 
 
-def test_a_plugin_of_another_repository_has_its_entry_without_the_commit(upstreams, work):
-    plugin, repo = upstreams.repository('plugin'), upstreams.repository('market')
-    old, new = commit(plugin, {'a.md': '1'}), commit(plugin, {'a.md': '2'})
-    market(repo, {'name': 'x', 'source': {'source': 'url', 'url': HOST + 'plugin', 'sha': new}}, {})
-    before, after = trees(row(carried='plugin', channel='plugin', upstream=HOST + 'market'), old, taken(new), Web(), work)
-    assert not before.hashes  # which folder the marketplace named for the old commit is not known: all of it is new
-    assert json.loads(after.read('marketplace-entry.json')) == {'name': 'x', 'source': {'source': 'url', 'url': HOST + 'plugin'}}
+@pytest.mark.parametrize('carried, twin', [
+    ('copy', '.Claude-Plugin/marketplace.json'),
+    *(('plugin', twin) for twin in ('Plugins/x/agents/b.md', 'plugins/X/b.md', 'PLUGIN~1/x/b.md', '.Claude-Plugin/marketplace.json'))])
+def test_a_file_nobody_reads_that_a_disk_puts_into_the_plugins_folder_is_refused(upstreams, work, carried, twin):
+    repo = upstreams.repository('market')
+    old = market(repo, {'name': 'x', 'source': './plugins/x'}, {'plugins/x/a.md': '1'})
+    new = indexed(repo, ('100644', twin, 'read by nobody'))
+    source = row(carried=carried, channel='plugin', upstream=HOST + 'market', places={old: HOST + 'market plugins/x/'})
+    with pytest.raises(Refusal, match='^unsafe file name: '):
+        trees(source, old, taken(new), Web(), work)
+    if carried == 'plugin':  # a machine takes the marketplace's head, though the plugin's own folder never changed
+        with pytest.raises(Refusal, match='^unsafe file name: '):
+            look(source, LIMITS, NOW, Web(), work, old)
+
+
+def test_a_recorded_place_the_pins_own_list_does_not_name_makes_everything_new(upstreams, work):
+    repo = upstreams.repository('market')
+    old = market(repo, {'name': 'x', 'source': './plugins/x'}, {'plugins/x/a.md': '1', 'swapped/x/a.md': '1'})
+    new = market(repo, {'name': 'x', 'source': './swapped/x'}, {})
+    source = row(channel='plugin', upstream=HOST + 'market', places={old: HOST + 'market swapped/x/'})
+    before, after = trees(source, old, taken(new), Web(), work)
+    assert not before.hashes and after.hashes.keys() == {'a.md'}
+
+
+def test_a_plugin_carried_as_one_from_a_repository_of_its_own_is_held(upstreams, work):
+    sha, repo = commit(upstreams.repository('plugin'), {'a.md': '1'}), upstreams.repository('market')
+    market(repo, {'name': 'x', 'source': {'source': 'url', 'url': HOST + 'plugin', 'sha': sha}, 'hooks': HOOKS}, {})  # the same commit, a new entry
+    of = dict(channel='plugin', upstream=HOST + 'market', places={sha: HOST + 'plugin .'})
+    with pytest.raises(Refusal, match='from a repository of its own$'):
+        look(row(carried='plugin', **of), LIMITS, NOW, Web(), work, sha)
+    assert not look(row(**of), LIMITS, NOW, Web(), work, sha).held
 
 
 def test_a_plugin_is_held_where_a_checkout_of_its_marketplace_may_hold_other_bytes(upstreams, work):
-    sha = commit(upstreams.repository('plugin'), {'a.md': '1'})
-    for name, source in (('inside', './plugins/x'), ('elsewhere', {'source': 'url', 'url': HOST + 'plugin', 'sha': sha})):
-        market(upstreams.repository(name), {'name': 'x', 'source': source}, {'plugins/x/a.md': '1', '.gitattributes': '* ident\n'})
-        of = dict(channel='plugin', upstream=HOST + name)
-        with pytest.raises(Refusal, match='^a checkout may change its files: .gitattributes holds ident$'):
-            look(row(carried='plugin', **of), LIMITS, NOW, Web(), work)
-        look(row(carried='copy', **of), LIMITS, NOW, Web(), work)  # its own files are looked at when they are fetched
+    market(upstreams.repository('market'), {'name': 'x', 'source': './plugins/x'}, {'plugins/x/a.md': '1', '.gitattributes': '* ident\n'})
+    of = dict(channel='plugin', upstream=HOST + 'market')
+    with pytest.raises(Refusal, match='^a checkout may change its files: .gitattributes holds ident$'):
+        look(row(carried='plugin', **of), LIMITS, NOW, Web(), work)
+    look(row(carried='copy', **of), LIMITS, NOW, Web(), work)  # its own files are looked at when they are fetched
 
 
-@pytest.mark.parametrize('name', ['marketplace-entry.json', 'Marketplace-Entry.JSON', 'marketplace-entry.json/a.md'])
+@pytest.mark.parametrize('name', ['Marketplace-Entry.JSON', 'marketplace-entry.json/a.md'])
 def test_a_plugin_with_a_file_of_the_entrys_name_is_held(upstreams, work, name):
     repo, entry = upstreams.repository('market'), {'name': 'x', 'source': './plugins/x'}
     old = market(repo, entry, {'plugins/x/a.md': '1'})
@@ -440,10 +515,12 @@ def test_a_plugin_with_a_file_of_the_entrys_name_is_held(upstreams, work, name):
 
 @pytest.mark.parametrize('kind, make', [('zip', zipped), ('tgz', tgz)])
 @pytest.mark.parametrize('names', [['../x'], ['/x'], ['a/../../x'], ['a\\x'], ['C:/x'], ['A.md', 'a.md'], ['a\x1b[2J'], ['a', 'a/b'],
-                                   ['aux.py'], ['a//b'], ['a/' * 120 + 'b'], ['\u00e9' * 128]])
+                                   ['aux.py'], ['a//b'], ['a/' * 120 + 'b'], ['\u00e9' * 128], ['s/a', 'S/b'], ['LONGNA~1/a']])
 def test_an_archive_with_a_name_an_install_could_not_take_is_refused(kind, make, names):
     data = make({name: 'text' for name in names})
-    with pytest.raises(Refusal, match='unsafe file name|not a readable'):
+    # a tar cannot hold a part this long in letters outside ASCII without an extended header, refused before the name is judged
+    is_unclear = kind == 'tgz' and not ''.join(names).isascii()
+    with pytest.raises(Refusal, match='letters outside ASCII' if is_unclear else 'unsafe file name|not a readable'):
         archive(data, sha256(data), kind)
 
 
@@ -511,7 +588,7 @@ def test_a_tar_entry_that_is_no_plain_file_or_comes_twice_is_refused(entries, sa
     with tarfile.open(fileobj=made, mode='w:gz', format=tarfile.GNU_FORMAT) as opened:
         for name, kind in entries:
             entry = tarfile.TarInfo(name)
-            entry.type = kind
+            entry.type, entry.linkname = kind, 'b' if kind == tarfile.SYMTYPE else ''
             opened.addfile(entry)
     with pytest.raises(Refusal, match=said):
         archive(made.getvalue(), sha256(made.getvalue()), 'tgz')
@@ -523,6 +600,102 @@ def test_a_tar_with_content_after_its_end_is_refused():
         data = gzip.compress(plain + more)
         with pytest.raises(Refusal, match='after the end'):
             archive(data, sha256(data), 'tgz')
+
+
+def _pax(**keys) -> tarfile.TarInfo:
+    entry = tarfile.TarInfo('package/a.js')
+    entry.pax_headers = {key.replace('__', '.'): value for key, value in keys.items()}
+    return entry
+
+
+def _changed(at: int, value: bytes, kind: bytes = tarfile.REGTYPE) -> bytes:
+    """A header with other bytes at `at` and its sum made right again."""
+    entry = tarfile.TarInfo('package/a.js')
+    entry.type, entry.linkname = kind, 'b' if kind == tarfile.SYMTYPE else ''
+    head = bytearray(entry.tobuf(tarfile.USTAR_FORMAT))
+    head[at:at + len(value)] = value
+    head[148:156] = b' ' * 8
+    head[148:156] = b'%06o\0 ' % sum(head)
+    return bytes(head)
+
+
+UNCLEAR_TARS = {
+    'a link with a size': _changed(124, b'00000001000', tarfile.SYMTYPE), 'a folder with a size': _changed(124, b'00000001000', tarfile.DIRTYPE),
+    'a sparse key': _pax(GNU__sparse__realsize='1').tobuf(tarfile.PAX_FORMAT), 'a size key': _pax(size='1e3').tobuf(tarfile.PAX_FORMAT),
+    'a shared path': tarfile.TarInfo.create_pax_global_header({'path': 'package/b.js'}),
+    'a second extended header': _pax(comment='x').tobuf(tarfile.PAX_FORMAT)[:1024] * 2,
+    'a size in another base': _changed(124, b'\x80' + b'\0' * 11), 'a size below zero': _changed(124, b'\xff' * 12),
+    'an old header': _changed(257, b'\0' * 8), 'a number npm cannot hold': _changed(108, b'\x81'),
+    'more behind the name': _changed(20, b'x'), 'an extended header without an entry': _pax(comment='x').tobuf(tarfile.PAX_FORMAT)[:1024],
+}
+
+
+@pytest.mark.parametrize('case', UNCLEAR_TARS)
+def test_a_tar_two_programs_could_read_differently_is_refused(case):
+    data = gzip.compress(UNCLEAR_TARS[case] + b'\0' * 2048)
+    with pytest.raises(Refusal, match='two programs could read differently'):
+        archive(data, sha256(data), 'tgz')
+
+
+@pytest.mark.parametrize('names', [('package/a.js', 'package/a.js/'), ('package/a.js', 'other/a.js/'),
+                                   ('package/a.js', 'package/A.JS/'), ('package/a.js/', 'package/a.js'),
+                                   ('other/a.js/b/', 'package/a.js'), ('package/A/', 'package/a/b.js')])
+def test_a_file_and_a_folder_in_one_place_are_refused(names):
+    """npm deletes the file that was there."""
+    raw = b''
+    for name in names:
+        entry = tarfile.TarInfo(name.rstrip('/'))
+        entry.type = tarfile.DIRTYPE if name.endswith('/') else tarfile.REGTYPE
+        raw += entry.tobuf(tarfile.USTAR_FORMAT)
+    data = gzip.compress(raw + b'\0' * 1024)
+    with pytest.raises(Refusal, match='a file and a folder in one place|two folders equal'):
+        archive(data, sha256(data), 'tgz')
+
+
+def test_a_tar_with_the_extended_headers_packers_really_write_is_read():
+    long = 'package/' + 'x' * 120 + '.js'
+    for shape in (tarfile.PAX_FORMAT, tarfile.GNU_FORMAT):
+        entry = tarfile.TarInfo(long)
+        entry.size, entry.pax_headers = 4, {'mtime': '1.5', 'comment': 'x'}
+        data = gzip.compress(tarfile.TarInfo.create_pax_global_header({'comment': 'f' * 40}) + entry.tobuf(shape)
+                             + b'text'.ljust(512, b'\0') + b'\0' * 1024)
+        assert archive(data, sha256(data), 'tgz').read(long) == b'text'
+
+
+@pytest.mark.parametrize('said, is_read', [('4', True), ('0', False), ('04', False), ('5', False)])
+def test_a_size_said_twice_is_read_only_when_both_say_the_same(said, is_read):
+    """npm writes the size beside a long name."""
+    entry = tarfile.TarInfo('package/a.js')
+    entry.size = 4
+    tail = f' size={said}\n'
+    record = f'{len(tail) + (1 if len(tail) < 9 else 2)}{tail}'.encode()  # the length counts its own digits
+    extended = tarfile.TarInfo('PaxHeader')
+    extended.type, extended.size = tarfile.XHDTYPE, len(record)
+    data = gzip.compress(extended.tobuf(tarfile.USTAR_FORMAT) + record.ljust(512, b'\0')
+                         + entry.tobuf(tarfile.USTAR_FORMAT) + b'text'.ljust(512, b'\0') + b'\0' * 1024)
+    if is_read:
+        assert archive(data, sha256(data), 'tgz').read('package/a.js') == b'text'
+    else:
+        with pytest.raises(Refusal, match='two sizes'):
+            archive(data, sha256(data), 'tgz')
+
+
+@pytest.mark.parametrize('wants', [['npm:evil@1.0.0'], {'evil': ['1.0.0']}, 'evil', None])
+def test_dependencies_that_are_no_names_with_versions_are_refused(wants):
+    with pytest.raises(Refusal, match='no plain list'):
+        outside_registry._wants({'dependencies': wants})
+
+
+def test_a_tree_with_one_name_twice_is_refused(upstreams, work):
+    repo = upstreams.repository()
+    old = commit(repo, {'a.md': '1'})
+    row_of = b''.join(b'100644 a.md\0' + bytes.fromhex(git(repo, 'hash-object', '-w', '--stdin', given=text)) for text in 'xy')
+    (work / 'tree').write_bytes(row_of)
+    tree = git(repo, 'hash-object', '-t', 'tree', '-w', '--literally', str(work / 'tree'))
+    new = git(repo, 'commit-tree', '-p', 'HEAD', '-m', 'twice', tree)
+    git(repo, 'update-ref', 'refs/heads/main', new)
+    with pytest.raises(Refusal, match='two entries of one name in the repository'):
+        trees(row(), old, taken(new), Web(), work)
 
 
 # registries
@@ -657,12 +830,52 @@ def test_the_packages_of_one_source_agree_in_version_and_in_their_files():
         new('5.1.0', {'node_modules/playwright/cli.js': 'x'})
 
 
+def dist(version: str, data: bytes) -> dict:
+    return {'integrity': sha512(data), 'tarball': f'https://registry.npmjs.org/x/-/x-{version}.tgz'}
+
+
+PEER = {'peerDependencies': {'a': '1'}, 'peerDependenciesMeta': {'a': {'optional': True}}}
+BUNDLED = {'dependencies': {'a': '1.0.0'}, 'bundleDependencies': ['a']}
+ANOTHER = 'https://registry.npmjs.org/y/-/y-1.1.0.tgz'
+
+
+@pytest.mark.parametrize('own, listed, files, why', [
+    ({'bin': './cli.js'}, {'bin': {'x': 'cli.js'}}, {}, ''),  # as the registry writes them out
+    ({'directories': {'bin': './b'}}, {'bin': {'t.js': 'b/t.js'}}, {'b/t.js': '1'}, ''),
+    ({'scripts': {'build': 'a'}}, {'scripts': {'build': 'a', 'install': 'node-gyp rebuild'}}, {'binding.gyp': '{}'}, ''),
+    ({**BUNDLED, 'bundleDependencies': True}, BUNDLED, {}, ''),
+    (PEER, PEER, {}, ''),
+    ({}, {'scripts': {'postinstall': 'a'}}, {}, 'other install scripts'),
+    ({}, {'scripts': {'install': 'node-gyp rebuild'}}, {}, 'other install scripts'),
+    ({'bin': './cli.js'}, {'bin': {'x': 'cli.js', 'git': 'cli.js'}}, {}, 'other commands'),
+    ({}, {'directories': {'bin': '.'}}, {}, 'other commands'),
+    (PEER, {'peerDependencies': {'a': '1'}}, {}, 'other dependencies'),
+    (BUNDLED, {'dependencies': {'a': '1.0.0'}}, {}, 'leaves out dependencies'),
+    ({}, {}, {'npm-shrinkwrap.json': '{}'}, 'leaves out dependencies'),
+    ({}, {'dist': {'tarball': ANOTHER}}, {}, 'another address'),
+    ({}, {'dist': {'integrity': sha512(b'1') + ' ' + sha512(b'2') + '?x'}}, {}, 'two sha512'),
+])
+def test_what_npm_goes_by_beside_the_files_must_be_in_the_package_too(own, listed, files, why):
+    web, source = Web(), row(channel='npm', upstream='x')
+    data = tgz({'package/package.json': json.dumps({'name': 'x', **own}),
+                **{f'package/{path}': text for path, text in files.items()}})
+    new = {'name': 'x', **listed, 'dist': {**dist('1.1.0', data), **listed.get('dist', {})}}
+    web.add('https://registry.npmjs.org/x', {
+        'dist-tags': {'latest': '1.1.0'}, 'time': dict.fromkeys(('1.0.0', '1.1.0'), '2026-01-01T00:00:00Z'),
+        'versions': {'1.0.0': {'dist': dist('1.0.0', data)}, '1.1.0': new}})
+    for version in ('1.0.0', '1.1.0'):
+        web.add(f'https://registry.npmjs.org/x/-/x-{version}.tgz', data)
+    with pytest.raises(Refusal, match=why) if why else contextlib.nullcontext():
+        found = look(source, LIMITS, NOW, web, Path(), '1.0.0')
+        assert trees(source, '1.0.0', found.take, web, Path())
+
+
 @pytest.mark.parametrize('kind', ['dependencies', 'optionalDependencies', 'peerDependencies'])
 def test_npm_naming_a_dependency_the_package_does_not_is_refused(kind):
     web, source = Web(), row(channel='npm', upstream='x')
     data = tgz({'package/package.json': '{}'})
     web.add('https://registry.npmjs.org/x', {'versions': {version: {
-        kind: wants, 'dist': {'integrity': sha512(data)}} for version, wants in (('1.0.0', {}), ('1.1.0', {'evil': '1.0.0'}))}})
+        kind: wants, 'dist': dist(version, data)} for version, wants in (('1.0.0', {}), ('1.1.0', {'evil': '1.0.0'}))}})
     for version in ('1.0.0', '1.1.0'):
         web.add(f'https://registry.npmjs.org/x/-/x-{version}.tgz', data)
     with pytest.raises(Refusal, match='other dependencies'):
@@ -674,7 +887,7 @@ def test_an_npm_package_keeps_its_execute_bits_and_one_with_a_file_beside_its_fo
 
     def new(more: dict):
         web, data = Web(), tgz({'package/package.json': '{}', 'package/cli': '1', **more}, executable=['package/cli'])
-        web.add('https://registry.npmjs.org/x', {'versions': {version: {'dist': {'integrity': sha512(data)}} for version in ('1.0.0', '1.1.0')}})
+        web.add('https://registry.npmjs.org/x', {'versions': {version: {'dist': dist(version, data)} for version in ('1.0.0', '1.1.0')}})
         for version in ('1.0.0', '1.1.0'):
             web.add(f'https://registry.npmjs.org/x/-/x-{version}.tgz', data)
         return trees(source, '1.0.0', Candidate('1.1.0', sha512(data), None, '', ()), web, Path())[1]
@@ -695,7 +908,7 @@ def test_a_hard_link_is_named_from_its_own_folder_and_a_link_out_of_a_package_is
             entry.type, entry.linkname = kind, target
             opened.addfile(entry)
         web, data = Web(), made.getvalue()
-        web.add('https://registry.npmjs.org/x', {'versions': {version: {'dist': {'integrity': sha512(data)}} for version in ('1.0.0', '1.1.0')}})
+        web.add('https://registry.npmjs.org/x', {'versions': {version: {'dist': dist(version, data)} for version in ('1.0.0', '1.1.0')}})
         for version in ('1.0.0', '1.1.0'):
             web.add(f'https://registry.npmjs.org/x/-/x-{version}.tgz', data)
         source = row(channel='npm', upstream='x', shipped=('bin', 'lib/a.js'))

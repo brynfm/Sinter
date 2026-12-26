@@ -6,6 +6,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[1] / 'skill'))
 import audit  # noqa: E402
 
@@ -42,6 +44,16 @@ def test_memory_counts_scope_imports_and_always_loaded_rules_only(tmp_path):
     names = {Path(name).name for name in section['files']}
     assert {'CLAUDE.md', 'extra.md', 'always.md'} <= names and 'scoped.md' not in names
     assert section['total'] > audit.ONE_FILE_TOKENS and str(claude / 'CLAUDE.md') in section['over']
+
+
+@pytest.mark.parametrize('beside, counted', [('', True), ('CLAUDE.md', False), ('CLAUDE.local.md', False)])
+def test_agents_md_counts_only_where_claude_code_reads_it(tmp_path, beside, counted):
+    claude, project = world(tmp_path)
+    (project / 'CLAUDE.md').unlink(missing_ok=True)
+    (project / 'AGENTS.md').write_text('w' * 400, encoding='utf-8')
+    if beside:
+        (tmp_path / beside).write_text('w' * 400, encoding='utf-8')
+    assert (project / 'AGENTS.md' in audit.instruction_files(project, claude)) is counted
 
 
 def test_a_proxy_is_named_and_its_value_never_shown(tmp_path):

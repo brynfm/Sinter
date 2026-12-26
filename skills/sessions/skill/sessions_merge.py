@@ -12,13 +12,16 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import sessions_role_standby as standby
+import sessions_role_work as work
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     config_root, NOTE_MAX, process_state, _real, Record, Refusal, Who)
 from sessions_transcript import find_transcript, read_title
 from sessions_files import _reading, load_session_files, SessionFile
 from sessions_ask_items import asks_on_user
-from sessions_coordination import Coordinator, grant_for, holder_record, plan_items, project_coordinator
+from sessions_coordination import Coordinator, CoordinatorRecord, grant_for, holder_record, plan_items
+from sessions_seat import project_seat
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine
 from sessions_resolve import resolve_session, _retired
 from sessions_park import parks
@@ -27,6 +30,7 @@ from sessions_board import _agents_running
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_land_state import LandError, read_record
 from sessions_merge_files import _distinct, FilePlan, plan_files, _scope, SourceNames
+from sessions_merge_names import same_name_lines
 
 CLOSE_FIRST = 'close {name} first'
 HOLDS_GRANT = '{name} holds a grant: let it finish or ask the coordinator to drop it'
@@ -77,6 +81,8 @@ class MergePlan:
     space: str | None = None  # `--space` as given: part of the plan id
     tabs: list[Who] = dataclasses.field(default_factory=list)  # every source resolved, running or closed, as
     # `--from` gave them: the dry run's tabs (a running one is refused CLOSE_FIRST, so never in `sources`)
+    same_names: list[str] = dataclasses.field(default_factory=list)  # printed only, never in the plan id: a chat of
+    # another tool may join between the dry run and the apply
 
 
 @dataclasses.dataclass(frozen=True)
@@ -165,7 +171,7 @@ def _resolve_sources(directory: Directory, files: Mapping[str, SessionFile], tex
     return list(live.values()), _distinct(merged), other
 
 
-def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapping[str, tuple[int, str]],
+def _party_refusals(party: _Party, coordinator: CoordinatorRecord | None, agents: Mapping[str, tuple[int, str]],
                     now: datetime, pi: PiSnapshot) -> list[str]:
     """Grant, park, coordinator role (each on every id of the party, spec R17, R24), agents running."""
     out: list[str] = []
@@ -176,7 +182,8 @@ def _party_refusals(party: _Party, coordinator: Coordinator | None, agents: Mapp
             out.append(HOLDS_GRANT.format(name=party.name))
         if any(key in party.ids for key in parks(coordinator, now)):
             out.append(PARKED.format(name=party.name))
-        if coordinator.holder in party.ids or (record is not None and holder_record(coordinator, (record,))):
+        if isinstance(coordinator, Coordinator) and (coordinator.holder in party.ids or (
+                record is not None and holder_record(coordinator, (record,)))):
             out.append(COORDINATOR.format(name=party.name))
     if any(_agents_running(record, agents.get(sid)) or pi.live(sid, strict=True) for sid in party.ids):  # Pi run too
         out.append(AGENTS.format(name=party.name))
@@ -344,8 +351,8 @@ def _wait_lines(conn: store.Connection, target: _Party, sources: list[_Party], n
     return lines, carried_row
 
 
-def _reference_lines(conn: store.Connection, directory: Directory, coordinator: Coordinator | None, target: _Party,
-                     sources: list[_Party], new_name: str, stuck_carried: list[str],
+def _reference_lines(conn: store.Connection, directory: Directory, coordinator: CoordinatorRecord | None,
+                     target: _Party, sources: list[_Party], new_name: str, stuck_carried: list[str],
                      flags: Mapping[int, bool]) -> tuple[list[str], int | None]:
     """Spec M3's reference table as this merge applies it, in a fixed order (the plan id covers it); and the row of
     the source whose wait is carried (`_wait_lines`)."""
@@ -440,7 +447,8 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
     if directory is None:
         directory = build_directory(config, env, now, state_of=process_state, caller=caller)
     files = load_session_files(caller.root)
-    coordinator = project_coordinator(caller.root)
+    seated = project_seat(caller.root)
+    coordinator = seated.record if seated is not None else None
     plan = MergePlan(caller=caller, target_id=0, target_name='', new_name=(new_name or '').strip(), sources=[],
                      already_merged=[], refusals=[], reference_lines=[], counts={}, names=[], note='',
                      files=FilePlan([], [], [], []), plan_id='', space=space)
@@ -470,7 +478,8 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
         if other and plan.already_merged:  # whatever else refuses: one round names every name to drop (m2)
             plan.refusals += [MIXED.format(name=name) for name in plan.already_merged]
         if plan.already_merged and not live:  # the re-run path (Rev 2.1): files only, names from the records
-            records = [record for record in store.merge_records(conn) if record.target == row]
+            from sessions_merge_back import open_records  # call time: it imports the fold, which imports this file
+            records = [record for record in open_records(conn) if record.target == row]
             recorded = records[-1].new_name if records else ''
             if recorded and plan.new_name and plan.new_name.casefold() != recorded.casefold():
                 plan.refusals.append(RERUN_NAME.format(new=recorded))  # files only: the record's name (Minor 4)
@@ -492,16 +501,18 @@ def plan_merge(caller: Caller, env: Mapping[str, str], now: datetime, sources: l
         source_names, plan.names = _left_names(directory, files, {sid for party in parties for sid in party.ids},
                                                source_names, plan.new_name)
         target_name = next(iter(_named_only([target.name], ids)), '')  # the dry run still shows the id's start
+        role_names = work.building_names(conn, [target_name, plan.new_name, *(name for source in source_names
+                                                                              for name in source.names)])
     plan.refusals += _open_batches(caller.root)
     if plan.new_name:
-        plan.files = plan_files(caller.root, config, target_name, source_names, plan.new_name, space)
+        plan.files = plan_files(caller.root, config, target_name, source_names, plan.new_name, space, role_names)
         plan.refusals += plan.files.refusals
     plan.plan_id = plan_id_of(plan)
     return plan
 
 
 def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files: Mapping[str, SessionFile],
-           coordinator: Coordinator | None, target: _Party, sources: list[_Party], note: str | None,
+           coordinator: CoordinatorRecord | None, target: _Party, sources: list[_Party], note: str | None,
            now: datetime, env: Mapping[str, str]) -> int | None:
     """The live path: NEW, every party's refusals, the note, counts and reference lines. Returns the row of the
     source whose wait is carried, None for none."""
@@ -515,6 +526,15 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
     pi = pi_snapshot(env)  # j240: the Pi runs, read once for the plan
     for party in (target, *sources):
         plan.refusals += _party_refusals(party, coordinator, agents, now, pi)
+    parties = (target, *sources)
+    if (two_roles := work.join_refusal(conn, [party.row for party in parties],
+                                       [party.row for party in parties if party.record is None])) is not None:
+        plan.refusals.append(two_roles)
+    if (moved_on := standby.join_refusal(conn, target.row, [source.row for source in sources])) is not None:
+        plan.refusals.append(moved_on)
+    asked = parties if moved_on is None else sources  # the target's own refusal is said already
+    if (mixed := standby.other_tool_refusal(conn, [party.row for party in asked])) is not None:
+        plan.refusals.append(mixed)
     stuck_carried = _stuck_holds(target, sources, plan.refusals)
     if note is None and any(source.file.note for source in sources):
         plan.refusals.append(NOTE_NEEDED)
@@ -526,4 +546,7 @@ def _check(plan: MergePlan, conn: store.Connection, directory: Directory, files:
     flags = {party.row: _extra(conn, party.row)[1] for party in (target, *sources)}
     plan.reference_lines, carried = _reference_lines(conn, directory, coordinator, target, sources, plan.new_name,
                                                      stuck_carried, flags)
+    moving = [(source.row, source.name) for source in sources]
+    plan.reference_lines += standby.membership_lines(conn, target.row, moving, plan.new_name)
+    plan.same_names = same_name_lines(conn, [*(party.name for party in parties), plan.new_name])
     return carried

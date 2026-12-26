@@ -45,6 +45,8 @@ describe('G5 a search over a whole drive or home folder', () => {
     'tree /',
     'cmd //c dir //s //b C:\\\\',
     'where //r C:\\\\ x',
+    'grep -r foo //localhost/C$/Users/Robin', // j870
+    'rg foo "/c/Documents and Settings/Robin"',
   ]
   for (const text of refusedBash) {
     test(`bash refuses: ${text}`, () => {
@@ -69,6 +71,9 @@ describe('G5 a search over a whole drive or home folder', () => {
     'Get-ChildItem C:\\*.sln -Recurse', // D-F9: a wildcard in the root
     'gci -r C:\\Users\\*\\x',
     'cmd /c dir /s C:\\*.py',
+    'gci -r \\\\localhost\\C$\\Users\\Robin', // j870: the home's other spellings
+    'gci -r \\\\?\\C:\\Users\\Robin',
+    'gci -r "C:\\Documents and Settings\\Robin"',
   ]
   for (const text of refusedPowerShell) {
     test(`PowerShell refuses: ${text}`, () => expect(verdict(text, 'powershell')).toContain('guard G5'))
@@ -118,6 +123,9 @@ describe('G5 a search over a whole drive or home folder', () => {
     'where.exe python',
     'Get-ChildItem src\\*.ts -Recurse',
     'gci -r *.ts',
+    'gci -r \\\\localhost\\C$\\Dev\\Sinter', // j870
+    'gci -r \\\\server\\share',
+    'gci -r "C:\\Documents and Settings\\Robin\\src"',
   ]
   for (const text of allowedPowerShell) {
     test(`PowerShell allows: ${text}`, () => expect(verdict(text, 'powershell')).toBeNull())

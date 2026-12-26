@@ -370,6 +370,23 @@ test('a refused wake that told the remote end tells it again', async ($, on) => 
   expect(w.prompts[1]).toContain('remote ended')
 })
 
+test('a program list that does not come in time ends no tick: the wake and the page go out, the notification waits', { options: { heavyPrograms: 'Blender', nudge: false } }, async ($, on) => {
+  const world: World = { board: () => board([...stalled().sessions, ...stuck().sessions]), listHeld: true }
+  const w = engine(on, world)
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  expect(w.prompts).toEqual([])
+  await w.clock.advance(15_000)
+  w.refuseList()
+  await w.clock.advance(10_000)
+  expect(w.prompts.length).toBe(1)
+  expect(w.writes.get(DATA)).toContain('heavy failed: ')
+  expect(w.toasts()).toEqual([])
+  world.listHeld = false
+  await w.clock.advance(2 * MIN)
+  expect(w.toasts().map(t => t.CLAUDE_TOAST_TITLE)).toEqual(['While you were busy'])
+})
+
 test('with no heavy programs named, no process list is read', async ($, on) => {
   const w = engine(on, { board: stuck })
   await $.session.start(START)
@@ -539,4 +556,35 @@ test('wake log line holds key heads only', OFF, async ($, on) => {
   expect(Object.keys(lines[0]).sort()).toEqual(['at', 'held', 'keys'])
   expect([...lines[0].keys].sort()).toEqual(['needs:refused', 'stalled'])
   expect(lines[0].held).toBe(0)
+})
+
+// Fault: a chat that is no coordinator keeps its failures in memory only, or one failure fills its file.
+test('what fails in any chat lands in its own log file, the same line again counted', async ($, on) => {
+  const w = engine(on, { board: () => board([], false), boardExit: 3, rolesThere: true })
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  await w.clock.advance(30 * MIN)
+  const lines = (w.writes.get(`${ROLES}/mod-log/co-id.log`) ?? '').trim().split('\n').filter(line => line.includes('board failed'))
+  expect(lines.length).toBe(1)
+  expect(lines[0]).toMatch(/^2026-10-13T\S+ board failed: .* \(x\d+, last 2026-10-13T\S+\)$/)
+})
+
+test('a role claim coordinator that ran, by shell or by the sessions tool: the tick at once; a failed one: none', async ($, on) => {
+  const world: World = { board: () => board([], false) }
+  const w = engine(on, world)
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  const ticksAfter = async (call: object) => {
+    const before = w.ticks().length
+    await $.tool.call(call as never)
+    await w.clock.advance(5_000)
+    return w.ticks().length - before
+  }
+  const byShell = { tool: 'Bash', command: `python ${SESSIONS_PY} role claim coordinator` }
+  const byTool = { tool: 'mcp__coordinator__sessions', args: ['role', 'claim', 'coordinator'] }
+  expect(await ticksAfter(byShell)).toBe(1)
+  expect(await ticksAfter(byTool)).toBe(1)
+  Object.assign(world, { roleExit: 1, toolAnswer: { result: {}, text: 'refused', isError: true } })
+  expect(await ticksAfter(byShell)).toBe(0)
+  expect(await ticksAfter(byTool)).toBe(0)
 })

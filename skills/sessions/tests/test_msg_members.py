@@ -1,6 +1,7 @@
 """Codex chat identity and owner-code admission (S2 task 3, spec docs/s2/2026-12-14-s2-messaging-spec.md D2, D10 T2,
 T3): msg join, admit, revoke, leave, members and `speaker`. Walks are fixture Proc lists through sessions_user_view's
 seam, the console a fake (conftest makes the real ones raise); clocks fixed; one project store per temp folder."""
+import argparse
 import hashlib
 import json
 import re
@@ -12,15 +13,22 @@ import pytest
 import role_identity as identity
 import sessions
 import sessions_files
+import sessions_join_pressed as join_pressed
 import sessions_msg
 import sessions_msg_members as members
+import sessions_msg_ring as msg_ring
 import sessions_msg_store as msg_store
 import sessions_pi_caller as pi_caller
+import sessions_press
 import sessions_role_store as roles
+import sessions_sender_verbs
 import sessions_store as store
 import sessions_user_view
-from helpers import NOW, SID_A, SID_B, SID_C, project, put_file
+from helpers import (NOW, SID_A, SID_B, SID_C, alive, jsonl, patch_all, project, put_file, title, write_record,
+                     write_transcript)
 from sessions_base import BUSY, DATABASE, Refusal, _stamp
+from sessions_role_codex import KEPT_FOR_NONE
+from test_role_commands import SHELL_WALK, run as run_role
 from test_role_identity import MARKER_ROWS, here, proc
 
 THREAD = 'thread-0001-fixture'
@@ -162,7 +170,7 @@ def test_codex_joins_gets_code_pending_row(rig):
     said = rig.out()
     code = rig.code_of(said)
     assert set(code) <= set(members.ADMIT_ALPHABET) and len(code) == members.CODE_LENGTH
-    assert members.CARRY_CODE.format(code=code) in said and members.CARRY_ONLY in said
+    assert f'msg admit {code} (a Claude Code chat' in said and members.CARRY_ONLY in said
     [row] = rig.rows()
     assert re.fullmatch(r'codex-[0-9a-f]{8}', row.member_id)
     assert (row.harness, row.label, row.state, row.joined_at) == ('codex', 'Reviewer', 'pending', STAMP)
@@ -180,9 +188,12 @@ def test_label_rules(rig):
                                             'session', None))
     for label in ('', '   ', 'a' * 41, 'bad/label', 'new' + chr(10) + 'line', 'tab' + chr(9) + 'here', 'caf' + chr(233)):
         assert rig.join(label) == (1, members.LABEL_SHAPE + chr(10)), repr(label)
-    for label in ('user', 'Owner', 'BOARD', 'coordinator'):
+    for label in ('user', 'Owner', 'BOARD', 'coordinator', 'User-Press'):
         assert rig.join(label) == (1, members.LABEL_RESERVED.format(label=label) + chr(10))
     assert rig.join('Dev') == (1, members.LABEL_ROLE.format(label='Dev') + chr(10))
+    with sessions_files._writing(rig.project) as conn:
+        conn.execute("UPDATE sessions SET name = 'acme-a', has_file = 1 WHERE id = ?", (rig.row_a,))
+    assert rig.join('Acme-A') == (1, members.LABEL_CHAT.format(label='Acme-A') + chr(10))
     exit_code, said = rig.join('robin helper')
     assert (exit_code, said) == (1, members.LABEL_PRIVATE + chr(10)) and 'robin' not in said.casefold()
     assert rig.rows() == []
@@ -191,6 +202,38 @@ def test_label_rules(rig):
     assert rig.join('codex REVIEW 2.1_a-b', OTHER) == (1, members.LABEL_TAKEN.format(label='codex REVIEW 2.1_a-b')
                                                        + chr(10))
     assert len(rig.rows()) == 1
+
+
+def test_a_chat_that_takes_a_merged_away_name_is_told(rig):
+    """Never a refusal; a Codex chat nobody admitted yet told of the project's chats; a target's private name told to
+    one the project lets in."""
+    patch_all(rig.monkeypatch, 'process_state', alive)
+    (rig.project / '.git').mkdir()
+    with sessions_files._writing(rig.project) as conn:
+        for name, into in (('terrain', 'Alpha'), ('guns', 'Robin helper')):
+            store.record_merge(conn, rig.row_a, into, 'plan01', 'backup/x.db', {}, [{'ids': [f'{name}-id']}], [name],
+                               _stamp(minutes(-14)))
+    exit_code, said = rig.join('Terrain')
+    assert exit_code == 0 and 'was merged' not in said and 'Alpha' not in said
+    exit_code, said = rig.admit(rig.code_of(said))
+    assert exit_code == 0 and 'Terrain was merged into Alpha 14 min ago (merge 1).' in said.splitlines()
+    (rig.project / 'private-names.local.txt').write_text('Robin = the owner' + chr(10), encoding='utf-8')
+    with rig.monkeypatch.context() as patch:
+        patch.setattr(members.msg_trust, 'lets_in', lambda *_: True)
+        exit_code, said = rig.join('guns', OTHER)
+    assert exit_code == 0 and 'guns was merged into another chat 14 min ago (merge 2).' in said.splitlines()
+    assert 'robin' not in said.casefold()
+    told = 'terrain was merged into Alpha 14 min ago (merge 1).'
+    write_record(rig.tmp, 102, SID_C)
+    write_transcript(rig.tmp, SID_C, jsonl(title(SID_C, 'terrain')))
+    env = rig.env(CLAUDE_CODE_SESSION_ID=SID_C, CLAUDE_PID='102')
+    for expected in (1, 0):  # its first registration only
+        assert sessions.main(['register', '--note', 'Rocks.'], env, NOW) == 0
+        assert rig.out().splitlines().count(told) == expected
+    rig.monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    rig.monkeypatch.setattr(identity, 'open_console', Console)
+    assert run_role(rig.tmp, 'join', 'builder', '--new', '--harness', 'codex', '--label', 'terrain', sid=None) == 0
+    assert rig.out().splitlines()[-2] == told  # the member id stays last
 
 
 def test_rejoin_while_pending_refused_waiting(rig):
@@ -289,6 +332,79 @@ def test_console_owner_admits(rig):
     assert rig.admit(code, sid=None, walk=TERMINAL)[0] == 0
     assert len(owner.prompts) == 1 and 'admit a Codex chat' in owner.prompts[0]
     assert (rig.chat().state, rig.chat().admitted_by) == ('member', members.OWNER)
+
+
+def test_a_press_lets_in_the_chat_that_was_shown_and_no_other(rig):
+    """Faults: a press nobody made lets a chat in, or sends one away; a chat takes another name, or its code runs out, under
+    an open question; wrong codes bar the user's press; a No shuts the thread out for good, or the next thread asks at once; a
+    press undoes that a chat was shut out; one an agent made is asked about as if the user had opened it."""
+    lines, rung, proof = [], [], [None]
+    rig.monkeypatch.setattr(sessions_press, 'PLATFORM', 'win32')
+    rig.monkeypatch.setattr(sessions_press, 'why_not_pressed', lambda env, line: lines.append(line) or proof[0])
+    rig.monkeypatch.setattr(msg_ring, '_ring', lambda env, thread, notice: rung.append((thread, notice)))
+    parser = argparse.ArgumentParser()
+    sessions_msg.add_member_parsers(parser.add_subparsers(dest='msg_verb'))
+
+    def press(*words, now=NOW):
+        args = parser.parse_args(['admit', *words])
+        assert sessions_sender_verbs.free_arguments(argparse.Namespace(command='msg', **vars(args)), ('msg', 'admit')) == []
+        return sessions_msg.run_msg(rig.tmp, args, rig.env(), now), rig.out()
+
+    def waiting(now=NOW):
+        return [(each['id'], each['label'], each['hash']) for each in join_pressed.joins(rig.project, rig.env(), now)]
+    said = rig.join()[1]
+    code, row = rig.code_of(said), rig.chat()
+    assert said.startswith(join_pressed.ASKS_USER) and waiting() == [(row.member_id, 'Reviewer', sha('Reviewer'))]
+    assert waiting(minutes(members.ADMIT_CODE_MINUTES)) == []
+    before = rig.rows()
+    for words in ((code, '--pressed'), (row.member_id, sha('Reviewer')), (row.member_id, sha('Reviewer'), '--no')):
+        assert press(*words) == (1, join_pressed.FORM + chr(10)) and not lines, words
+    proof[0] = sessions_press.NO_LINE
+    for words in (('--pressed', row.member_id, sha('Reviewer')), ('--no', row.member_id, sha('Reviewer'), '--pressed')):
+        exit_code, said = press(*words)
+        assert exit_code == 3 and sessions_press.NO_LINE in said, words
+    assert lines == [f'admit {row.member_id} {sha("Reviewer")}', f'refuse {row.member_id} {sha("Reviewer")}']
+    proof[0] = None
+    for words, now in (((row.member_id, sha('Planner')), NOW), (('codex-00000000', sha('Reviewer')), NOW),
+                       ((row.member_id, sha('Reviewer')), minutes(members.ADMIT_CODE_MINUTES))):
+        assert press('--pressed', *words, now=now) == (1, join_pressed.LOOK_AGAIN + chr(10)), words
+    assert press('--no', row.member_id, sha('Planner'), '--pressed') == (1, join_pressed.LOOK_AGAIN + chr(10))
+    assert rig.rows() == before and not rung
+    for _ in range(members.ADMIT_TRIES_MAX):
+        rig.admit('BCDFGH' if code != 'BCDFGH' else 'CDFGHJ')
+    exit_code, said = press('--pressed', row.member_id, sha('Reviewer'))
+    assert (exit_code, rig.chat().state, rig.chat().admitted_by) == (0, 'member', 'press')
+    assert said == f'admitted Reviewer ({row.member_id}), joined {STAMP}\n{members.ADMITTED}\n{msg_ring.RUNG}\n'
+    assert len(rung) == 1 and rung[0][0] == sha(THREAD) and "user's press in VS Code" in rig.listing(CLAUDE)[1]
+    assert press('--pressed', row.member_id, sha('Reviewer'))[0] == 1 and waiting() == []  # in already
+    rig.joined('Second', OTHER)
+    second = rig.chat(OTHER)
+    assert press('--no', second.member_id, sha('Second'), '--pressed')[0] == 0 and len(rung) == 1
+    assert (rig.chat(OTHER).state, rig.chat(OTHER).ended_by, rig.chat(OTHER).code_hash) == ('left', 'refused', None)
+    assert join_pressed.ASKS_USER not in rig.join('Third', 'thread-0003-fixture', now=minutes(1))[1] and waiting(minutes(1)) == []
+    assert rig.join('Second', OTHER, now=minutes(59))[0] == 0 and waiting(minutes(59)) == []
+    assert [label for _, label, _ in waiting(minutes(61))] == ['Second']
+    from test_msg_trust import chat_file  # call time: it imports this module
+    later, shut_out = minutes(120), '0199aaaa-1111-7222-8333-444455556660'
+    by_user, by_agent, elsewhere = (f'0199aaaa-1111-7222-8333-44445555666{digit}' for digit in '123')
+    member = rig.member('Out', shut_out, now=minutes(100))
+    chat_file(rig, shut_out)
+    assert rig.revoke(member, now=minutes(101))[0] == 0
+    exit_code, said = rig.join('Back', shut_out, now=later)
+    again, code = rig.chat(shut_out), rig.code_of(said)
+    assert exit_code == 0 and join_pressed.ASKS_USER not in said and waiting(later) == []
+    assert press('--pressed', again.member_id, sha('Back'), now=later) == (1, join_pressed.SHUT_OUT + chr(10))
+    assert rig.admit(code, now=later)[0] == 0 and rig.chat(shut_out).state == 'member'
+    chat_file(rig, by_user)
+    chat_file(rig, by_agent, source='exec')
+    chat_file(rig, elsewhere, folder=rig.tmp)
+    for label, thread in (('Mine', by_user), ('Agent', by_agent), ('Elsewhere', elsewhere), ('No file', OTHER)):
+        assert rig.join(label, thread, now=later)[1].startswith(join_pressed.ASKS_USER), label
+    asked = join_pressed.joins(rig.project, rig.env(), later)
+    assert {each['label']: each['opened'] for each in asked} == {'Mine': True, 'Agent': False, 'Elsewhere': False, 'No file': False}
+    assert {each['at'] for each in asked} == {_stamp(later)}  # a new code is a new question
+    rig.monkeypatch.setattr(join_pressed, 'asks_user', lambda *_: 1 / 0)
+    assert waiting(later) == []
 
 
 def test_pending_cap(rig):
@@ -558,11 +674,17 @@ def test_revoke_prints_linked_s1_roles(rig):
         for role, holder in (('review', one), ('dev', one), ('tests', two)):
             roles.move_seat(conn, role, None, holder=holder, reserved_for=None, fence_hash=None, claim_tip=None,
                             since=STAMP)
+        for role, member, chat in (('slopes', 'codex-1', one), ('rivers', 'codex-2', two), ('coordinator', one, one)):
+            roles.add_member(conn, roles.Member(role, member, None, 'codex', None, None, 'x', STAMP, 'owner', None, chat))
+            roles.move_seat(conn, role, None, holder=None, reserved_for=member, fence_hash=None, claim_tip=None,
+                            since=STAMP)  # kept for it; the coordinator's seat moves by its own rules: no line
     exit_code, said = rig.revoke(one)
     assert exit_code == 0
     assert said.splitlines() == [f'revoked One ({one})', members.STILL_HOLDS.format(role='dev'),
-                                 members.STILL_HOLDS.format(role='review')]
-    assert rig.leave(OTHER)[1].splitlines()[1:] == [members.STILL_HOLDS.format(role='tests')]
+                                 members.STILL_HOLDS.format(role='review'),
+                                 (members.KEPT + KEPT_FOR_NONE).format(role='slopes')]
+    assert rig.leave(OTHER)[1].splitlines()[1:] == [members.STILL_HOLDS.format(role='tests'),
+                                                    (members.KEPT + KEPT_FOR_NONE).format(role='rivers')]
 
 
 def test_members_listing_no_code_no_hash_shown_outside_names(rig):

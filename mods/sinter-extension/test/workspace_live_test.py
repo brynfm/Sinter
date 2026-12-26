@@ -222,7 +222,7 @@ class Live(unittest.TestCase):
         self.assertEqual(fresh["open"], 2)
 
     def test_queue_version_and_shape_must_agree(self):
-        for version in (21, 22, 23, 24, 25):
+        for version in (21, 22, 23, 24, 25, 26):
             self.change(f"PRAGMA user_version={version}")
             self.refused()
             self.undo("PRAGMA user_version=20")

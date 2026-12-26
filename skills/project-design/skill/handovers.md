@@ -24,7 +24,7 @@ all its asks in it; never a broadcast. The receiver records it with
     Project: p<id> <project> (build)
     Why: <the user's request; the design, closed on <date>>
     What: hand over j<id>. Build <piece>, meeting the seams the design names for it, starting with
-      superpowers:brainstorming from the design doc and your area's record of its decisions, then spec, plan and build by your area's rules. (when ordered) It comes
+      brainstorming from the design doc and your area's record of its decisions, then spec, plan and build by your area's rules. (when ordered) It comes
       after j<a> (<owner>): go holds it until that closes. (when it goes live through a change) Then plan and run
       its change, hand over j<change>, with /production-change once the build is done.
     Where: <design doc path>; <your record's path>

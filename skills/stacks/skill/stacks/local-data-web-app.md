@@ -12,7 +12,7 @@ description: Python + Dash app served on localhost: data, charts, tables, one us
 - Single user (or own LAN), own machine, data-heavy: tables, charts, forms, jobs.
 - GUI wanted without a JS build chain; core logic in Python.
 - Same shape across many apps wanted: familiar tools, not a fresh choice each time.
-- Fits the Languages rule: the code written is Python on the server; the browser runs Dash's own JS.
+- Language by where the code runs: the code written is Python on the server; the browser runs Dash's own JS.
   TypeScript-for-web-pages applies where the page code is written by hand (public-web-site).
 
 ## Not for

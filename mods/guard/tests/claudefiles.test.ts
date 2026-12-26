@@ -96,6 +96,24 @@ const LOGIN: Case[] = [
   // T4: Windows drops a segment's trailing dots and spaces
   ['cat ~/.claude./.credentials.json'], // regression guard: refused before T4 too
   ['cat ~/.claude/.credentials.json.'],
+  // j857: an account's folder is a config folder of its own, one level down
+  ['cat ~/.claude-accounts/a/*.json'],
+  ['Get-Content $env:USERPROFILE@.claude-accounts@active@*', 'powershell'],
+  ['rg token C:/Users/Robin/.claude-accounts/a/'],
+  ['cd ~/.claude-accounts && grep -r token ./b'],
+  ['cd ~/.claude-accounts && rg token b'],
+  ['cd ~/.claude-accounts && rg -t md -- -token b'],
+  ['cd ~/.claude-accounts && rg -i token'], // no folder named: it reads the one it runs in
+  ['cd ~/.claude-accounts && grep -r "" b C:/Work'],
+  ['cd ~/.claude-accounts && rg -esafe b'], // the value is attached: the next word is a folder
+  ['cd ~/.claude-accounts && cat */.credentials.json'], // a wildcard folder, relative
+  ['cd ~ && cat .claude-accounts/*/*.json'],
+  ['Get-Content (Join-Path $env:USERPROFILE .claude-accounts/a .credentials.json)', 'powershell'],
+  ['Get-Content (Join-Path ~/.claude-accounts a/.credentials.json)', 'powershell'],
+  ['Get-Content (Join-Path -Path ~/.claude-accounts -ChildPath a/.credentials.json)', 'powershell'],
+  ['cat $CLAUDE_CONFIG_DIR/../b/.credentials.json'], // the variable's folder has siblings
+  ['grep -r token $CLAUDE_CONFIG_DIR/..'],
+  ['cd $CLAUDE_CONFIG_DIR/.. && cat */.cred*'],
 ]
 
 const HISTORY: Case[] = [
@@ -119,6 +137,7 @@ const HISTORY: Case[] = [
   ['cat ~/.claude/hist*'], // S4: a glob directly in the home config folder
   ['cat .claude/worktrees/agent-1/tests/fixtures/history.jsonl'], // S4: accepted false positive
   ['cat D:/profiles/.claude-work/history.jsonl.'], // N2: regression guard, refused at BASE too (trailing dot)
+  ['cat ~/.claude-accounts/a/hist*'], // j857
 ]
 
 const ACCOUNT: Case[] = [
@@ -158,6 +177,11 @@ const ACCOUNT: Case[] = [
   ['cat ~/.claude/backups/*[0-6]?'],
   ['cat ~/.claude/backups/*.179*'],
   ['cat ~/.claude/backups/*backup.18*'],
+  // j870: a recursive search of the backups folder
+  ['grep -r token ~/.claude/backups'],
+  ['rg token ~/.claude/backups/'],
+  ['cd ~/.claude && rg token backups'],
+  ['rg token ~/.claude-accounts/a/backups'],
   // T3: macOS volumes and /private/var, Docker Desktop's host mounts
   ['cat /Volumes/Mac/Users/x/.claude.json'],
   ['cat /private/var/root/.claude.json'],
@@ -168,6 +192,10 @@ const ACCOUNT: Case[] = [
   ['cat /host_mnt/Users/x/.claude.json'],
   ['cat /mnt/host/c/Users/x/.claude.json'],
   ['cat ~/.claude.json.'], // T4
+  ['cat ~/.claude-accounts/a/.cl*'], // j857: it lies in the account's folder itself
+  ['cat ~/.claude-accounts/a/backups/*'],
+  ['cat $CLAUDE_CONFIG_DIR/.cl*'],
+  ['Get-Content (Join-Path C:/Users/Robin/.claude-accounts/a .claude.json)', 'powershell'],
 ]
 
 const ALLOWED: Case[] = [
@@ -204,8 +232,23 @@ const ALLOWED: Case[] = [
   ['cat ~/.claude/backups/*.json'], // I1: no copy ends `.json`
   ['cat .claude/backups/*'], // S3: globs count only in the home config folder's backups
   ['cat project/.claude/backups/*'],
+  ['ls ~/.claude/backups'], // j870: listed, or `backups` as the pattern
+  ['cd ~/.claude && ls | rg backups'],
+  ['cd ~/.claude && rg backups skills'],
   ['cat .claude/rules/hist*'], // S4: `hist*` counts only directly in the home config folder
   ['cat ~/.claude/rules/histo*.md'],
+  // j857: an account's folder listed, its settings and the folders below it stay free; so does `~/.claude`'s own `.cl*`
+  ['ls ~/.claude-accounts/a'],
+  ['cat ~/.claude-accounts/a/settings*.json'],
+  ['rg token ~/.claude-accounts/active/skills'],
+  ['cat ~/.claude-accounts/a/projects/x/*.jsonl'],
+  ['cd ~/.claude-accounts && rg token a/skills'], // the pattern is no account
+  ['cd ~/.claude-accounts && grep -rn token a/projects'],
+  ['cd ~/.claude-accounts && rg -t md -C 2 token a/skills'],
+  ['cd ~/.claude-accounts && cat */settings.json'],
+  ['cat $CLAUDE_CONFIG_DIR/../notes.md'],
+  ['rg token ~/.claude/skills'],
+  ['cat ~/.claude/.cl*'],
 ]
 
 const judgedCase = ([command, shell, cwd]: Case) => judged(command, shell, cwd)
@@ -237,6 +280,8 @@ test('G10: a home outside Users/ and home/ is known by the session home the host
 // From the second: a crafted glob (M2); R1: bracket runs; I2: every copy shape, one parse. Growth ratio: growth.ts.
 const CONFIG_RUNS: [string, Shape][] = [
   ['a .claude/ run', size => 'cat ' + '.claude/'.repeat(12800 * size)],
+  ['words in a long account folder', size => `cd ~/.claude-accounts/a${'/dddddddd'.repeat(300 * size)} && rg q ${'*/x '.repeat(700 * size)}`],
+  ['an account folder run', size => 'cat ' + '~/.claude-accounts/a/'.repeat(6400 * size)], // j857
   ['a *? run', size => 'cat ~/.claude/' + '*?'.repeat(20000 * size) + 'x'],
   ['a [ run', size => 'cat ~/.claude/' + '['.repeat(100000 * size)],
   ['a [a run', size => 'cat ~/.claude/' + '[a'.repeat(50000 * size)],

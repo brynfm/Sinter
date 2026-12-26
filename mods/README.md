@@ -12,7 +12,7 @@ The guard refuses commands that can do damage and says what to do instead. It al
 In projects `/sessions` has set up, it refuses git commands that are unsafe in a working tree several sessions share:
 `git add -A`, a commit of the whole index, and a revert that can discard another session's edits. A throwaway
 repository in the temp folder is left alone, unless the temp folder is a drive root, your home folder or a folder above
-it, or the command names another git folder or work tree. In an autonomous project (its CLAUDE.md holds `## Decisions: autonomous project`) it also refuses a push that skips the pre-push secret
+it, or the command names another git folder or work tree. In an autonomous project (its AGENTS.md or CLAUDE.md holds `## Decisions: autonomous project`) it also refuses a push that skips the pre-push secret
 scan (`--no-verify`, `core.hooksPath`).
 
 In every project it refuses:
@@ -25,6 +25,9 @@ In every project it refuses:
   `--model $VAR` is refused because the guard cannot read it.
 - A shell command naming Claude's login file (`.credentials.json`), its conversation history or `~/.claude.json`. The
   machine's Read deny covers only the Read tool.
+- A shell command naming the login or the chat records of Codex, Pi, Gemini CLI or Antigravity in their own folder
+  (`~/.codex/auth.json`), or searching such a folder whole (`rg x ~/.codex`). Name a subfolder without them to search;
+  settings and other files there stay readable.
 
 The guard matches command text, so it catches accidents, not a model set on getting round it. Security comes from a
 sandbox.
@@ -46,6 +49,17 @@ The coordinator mod is the coordinator session's heartbeat. On a regular beat, a
 reads the board, raises a desktop notification when a session needs you, wakes the coordinator only when something
 needs it, and writes the session board page.
 
+If you picked a backup coordinator in VS Code, the mod in every open Claude chat of the project also checks every few
+minutes whether the coordinator can still answer. If it can't, the backup is asked to take over. The check calls no model, so
+it works in a chat at its usage limit too.
+
+When a coordinator outside Claude gives an open Claude chat work or writes to it, the mod in that chat starts it, once the
+chat is idle. The next job of such a coordinator's plan starts when a chat closes its job. After you interrupt a chat, it
+waits until you type there again. Meanwhile any open Claude chat opens the new day in an autonomous project, writes the
+board page about every ten minutes, raises the desktop notifications, and tells a Codex coordinator once when its plan is
+finished or stuck. A VS Code window with the project open does the same about every two minutes, applies what you press in the
+side bar, and opens a closed Claude chat when the plan has a job for it.
+
 It also guards Fable spend. Once the week's Fable use passes the share in `SINTER_FABLE_SHARE`, each Fable step and
 agent runs on Opus until the week resets; the session is told once and the board marks it. At a share of 100, a
 session someone is watching keeps Fable, and Claude Code asks before it spends extra usage. Key sessions keep their
@@ -64,12 +78,12 @@ notifications and hiding its line: delete `screen-share.json` in `~/.claude/sint
 
 ### sinter-extension
 
-One VS Code extension, `sinter.sinter`. It includes seven colour themes, the session board in the secondary side bar
+One VS Code extension, `sinter.sinter`. It includes colour themes, the session board in the secondary side bar
 and a local Windows workspace with native agent terminals. The board can also run on a remote extension host.
 The fonts go where VS Code runs.
 
 The board is one page, `<project>/.claude/session-roles/dashboard/index.html` (in a workspace, the folder's), written
-by the coordinator. VS Code shows it in Sinter's side bar. Elsewhere (a terminal, the desktop app's Code tab) open it
+by the coordinator, or by an open Claude chat or VS Code window while the coordinator is outside Claude. VS Code shows it in Sinter's side bar. Elsewhere (a terminal, the desktop app's Code tab) open it
 in a browser. Claude Code on the web has none. That page is the board; Sinter has no other board page.
 To move the board or the chats list, or open the board in an editor tab, see "Where Sinter sits" in
 `sinter-extension/README.md`.
@@ -108,11 +122,11 @@ opening message. Security, Backup and Tests can stay on the plan until needed. S
 Choose **Use for project** on a built-in, **Make a copy** to start from it, or **Blank canvas**.
 Give the copy a distinct name and edit the colour swatches. Preview the board, roadmap and workspace.
 The readability check shows which pairs need attention before you can choose **Save and use**.
-**Follow editor** returns to the editor's colours and keeps the copies. Up to 32 copies fit per project.
-**Delete copy** asks before removing one. The seven shipped themes and editor settings stay intact.
+**Follow editor** returns to the editor's colours and keeps the copies.
+**Delete copy** asks before removing one. The shipped themes and editor settings stay intact.
 
 Click the mark by the project name to choose a still PNG or JPEG up to 4 MiB, 8192 pixels per side
-and 16 megapixels. VS Code keeps a square 192-pixel copy in local workspace storage. **Use generated icon**
+and 16 megapixels. VS Code keeps a small square copy in local workspace storage. **Use generated icon**
 restores the emblem. Changing a project image is independent of choosing a theme.
 
 When the project holds its board and roadmap, the extension shares the base and page colours through
@@ -153,8 +167,8 @@ It does not sign in, grant permissions, contact the provider or give a worker ac
 the list from another window.
 
 **Machine** takes a local reading when opened. Use **Refresh** for another. Choose CPU or available physical
-memory and use the arrow keys to compare readings. The panel keeps up to 60 samples in memory until you close
-it. **Watch 10 min** checks about every 15 seconds while the panel stays visible. Stop early with **Stop
+memory and use the arrow keys to compare readings. The panel keeps recent samples in memory until you close
+it. **Watch 10 min** keeps checking while the panel stays visible. Stop early with **Stop
 watching** or switch to a different tab. The chart shows readings in sequence, so the time between columns
 can vary. No service, network connection or process inventory is needed. It never starts or ends a chat.
 
@@ -191,9 +205,9 @@ In [Zed tasks](https://zed.dev/docs/tasks) use **task: spawn** and pick **Sinter
 Press **N** for a new project. Pick a template and a Coordinator preference, enter a short code name,
 then the absolute parent folder. Press Enter at an empty prompt to cancel. To confirm, type the exact
 phrase shown. The new folder contains only the starter note. Start its first chat separately.
-Machine shows the last six readings. Press **R** to refresh or **W** to watch for up to ten minutes
-in an interactive Windows terminal. A reading appears about every 15 seconds. Press any key to stop watching.
-**H** shows up to 60 readings. **C** inside Machine checks hardware once. **Q** clears the readings
+Machine shows the last few readings. Press **R** to refresh or **W** to watch for up to ten minutes
+in an interactive Windows terminal. Press any key to stop watching.
+**H** shows more of them. **C** inside Machine checks hardware once. **Q** clears the readings
 and returns to the workspace.
 In Connections, use **G**, **D** or **M** to choose a service. Use **1**–**4** to read the steps and **T1**–**T4**
 to change the setup list. Use the same runtime in an ordinary terminal from the project root with
@@ -332,7 +346,7 @@ Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. Th
 Inter for body text (same licence, `sinter-extension/fonts/Inter-OFL.txt`) and JetBrains Mono for figures and handles.
 
 VS Code supplies its colours to Claude chat. Sinter, Sinter Light and Sinter Dark keep the steel-blue accent.
-Sinter Light and Sinter Dark use VS Code's standard chat font. Four more themes keep your chat font.
+Sinter Light and Sinter Dark use VS Code's standard chat font. The other themes keep your chat font.
 Sinter Orbit pairs ivory rows with cobalt selections and rounded rails. Sinter SW pairs dark panels with
 amber selections, blue completion marks and short striped rails. Sinter Light Side uses a sunset and amber
 controls. Sinter Dark Side uses an eclipse and red controls. Both Side themes use dark panels.
@@ -359,9 +373,9 @@ a lowercase key to `themes` with its button `label` and `kind` (light or dark). 
 `type.body` stack, `type.bold` weight and any per-theme page and design-system values. The editor label
 adds “Sinter ” to the button label. Leave `styled` unset for the standard layout. Orbit, SW, Light Side
 and Dark Side use `styled: true` and share `build/skins/{dashboard,roadmap}.css` with refinements
-under their own key. The generator checks the two bundled panoramas by digest before embedding them
+under their own key. The generator checks the bundled panoramas by digest before embedding them
 in the page styles. The roadmap tests require each exact image once, inside its own theme,
-and the four local font paths. They reject all other resource links. Theme copies contain colours only.
+and the local font paths. They reject all other resource links. Theme copies contain colours only.
 
 Raise `design-system.version` when the generated design tokens or fonts change. From `mods/`, run
 `python build/make_themes.py`, then `node build/build.mts`. The generator writes the package themes,
@@ -377,11 +391,11 @@ option was renamed has it under `games`: rename the key under `pluginConfigs` in
 A marketplace added from a folder is read from the folder itself: replace or edit the folder, then run
 `/reload-plugins`. For the extension, run `python sinter-extension/install.py` again; for /sessions, its `install.py`.
 
-Third-party copies, for maintainers: a machine whose policy blocks marketplaces takes the plugins' skills as copies in
-`third-party/` (`../INSTALL.md` step 5). Refresh them where the plugins are installed with `sinter.py copy-plugins`,
-then commit `third-party/`. `sinter.py packs` says whether every copy in `third-party/` (the plugin copies and the
-GitHub ones: mattpocock, cloudflare, humanizer) still matches its source's current text. Install reminds you when that
-check is a week old or found one behind.
+Third-party copies, for maintainers: a machine takes a plugin's skills as copies in `third-party/` where its list
+names the pack in `third_party`. A new version comes with Sinter's weekly package batch, which reads every
+changed line first. `sinter.py packs` says whether every copy in `third-party/` (the plugin copies and the GitHub
+ones: mattpocock, cloudflare, humanizer) still matches its source's current text. Install reminds you when that check
+is a week old or found one behind.
 
 ## Building
 

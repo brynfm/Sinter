@@ -7,10 +7,12 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from testing_launch import NO_WINDOW
+import git_start
+import testing_worth
 
 JOB_KIND = 'job-run'
 NESTED = ('git cannot read the content: a submodule with changes or untracked files (`git -C PATH status`), a nested '
@@ -22,14 +24,15 @@ OTHER_MAP = "the test map changed since the job's run read it"
 OUTSIDE = ("BASE is not in HEAD's history (name the commit the branch starts from; in a shallow clone "
            '`git fetch --unshallow`)')
 FIRST_RUN = 'the first run did not prove the commits'
-NOT_STARTED = 'a target of the first run could not start'
+NOT_STARTED = 'a target of the first run did not run'
 FIX_UNKNOWN = 'git cannot tell what changed since the failed run'
 FRESH = '--fresh would rerun what passed on this head: leave it out'
 NO_LIMIT = 'none'  # --job / SINTER_JOB value: not a job's run (the landing gate's run on the landing tree)
 ARGV_ROOM = 24_000
+REPEATS, REPEAT_SECONDS = 3, 3600  # a target failing this often within it, in one session: said (repeated)
 JOB_ID = re.compile(r'j\d+')
-SUBJECT_JOB = re.compile(r'^(j\d+):|\((j\d+)\)\s*$')
-COVERED_SUBJECT_JOB = re.compile(r'^(j\d+)(?::|\s)|\((j\d+)\)\s*$')
+JOBS = r'j\d+(?:(?:\s*[,+&/]\s*|\s+(?:and\s+)?)j\d+)*'  # ids parted by a comma, a space or `and`
+SUBJECT_JOB = re.compile(r'^(?:[A-Za-z]+: )?(' + JOBS + r')(?=[:,\s])|\((' + JOBS + r')\)\s*$')
 SUBJECT_NOTE_JOB = re.compile(r'\((j\d+)[\s,][^()]*\)\s*$')
 PYTEST_FAILED = re.compile(r'^(?:FAILED|ERROR) (\S+?::.+?)(?: - .*)?$')
 PYTEST_OTHER = re.compile(r'^(?:FAILED|ERROR) \S')
@@ -38,8 +41,7 @@ PYTEST_NOT_FOUND = re.compile(r'^ERROR: not found: (.+::.*)$')
 
 def _git(root: Path, *args: str) -> str:
     try:
-        done = subprocess.run(['git', '-C', str(root), *args], capture_output=True, stdin=subprocess.DEVNULL,
-                              creationflags=NO_WINDOW, timeout=30)
+        done = git_start.git(root, *args, seconds=30, own=True)
     except (OSError, subprocess.TimeoutExpired):
         return ''
     return done.stdout.decode('utf-8', 'replace') if done.returncode == 0 else ''
@@ -55,31 +57,38 @@ def job_id(root: Path, asked: str | None, since: str | None, env: Mapping[str, s
     if not since:
         return None
     subjects = _git(root, 'log', '--format=%s', f'{since}..HEAD').split('\n')
-    found = {a or b for subject in subjects for a, b in SUBJECT_JOB.findall(subject)}
+    found = {job for subject in subjects for job in covered_jobs(subject)}
     return found.pop() if len(found) == 1 else None
 
 
+def unlimited(asked: str | None, env: Mapping[str, str]) -> bool:
+    """The caller said this run is no job's (NO_LIMIT): the landing gate's own run."""
+    return (asked or env.get('SINTER_JOB') or '').strip().lower() == NO_LIMIT
+
+
 def covered_jobs(subject: str) -> set[str]:
-    """The jobs `covered` reads a subject by: `jN: ...`, `jN ...`, `... (jN)`; with none of those, `... (jN note)`."""
-    return ({a or b for a, b in COVERED_SUBJECT_JOB.findall(subject)}
+    """The jobs a commit subject names, one or several: `jN: ...`, `jN ...`, `Work: jN ...` (any one word first),
+    `... (jN)`; with none of those, `... (jN note)`."""
+    return ({job for found in SUBJECT_JOB.findall(subject) for job in JOB_ID.findall(' '.join(found))}
             or set(SUBJECT_NOTE_JOB.findall(subject)))
 
 
-def subject_warning(root: Path, job: str, since: str | None) -> str | None:
-    """One line when `covered` would not match this job's commits by subject: some name another job, or none names it."""
-    if not since:
+def repeated(records: Sequence[Mapping[str, Any]], failed: Sequence[str], session: str | None, now: float) -> list[str]:
+    """A line for each target of this run's `failed` that the session's completed job runs left failed REPEATS times
+    within REPEAT_SECONDS, this one included (`records`: before it)."""
+    recent = [line for line in records if line.get('kind') == JOB_KIND and session
+              and (line.get('who') or {}).get('session') == session and now - (seconds_of(line) or 0) <= REPEAT_SECONDS]
+    counts = {name: 1 + sum(name in (line.get('failed') or ()) for line in recent) for name in failed}
+    return [f'{name} failed {count} times here within an hour: read its log and find the cause before the next run'
+            for name, count in counts.items() if count >= REPEATS]
+
+
+def seconds_of(line: Mapping[str, Any]) -> float | None:
+    """A record line's time since the epoch; None: unreadable."""
+    try:
+        return datetime.fromisoformat(str(line.get('time')).replace('Z', '+00:00')).timestamp()
+    except ValueError:
         return None
-    subjects = _git(root, 'log', '--format=%s', f'{since}..HEAD').split('\n')
-    named = [covered_jobs(subject) for subject in subjects if subject]
-    others = sorted({jobs.copy().pop() for jobs in named if len(jobs) == 1 and job not in jobs})
-    if not named:  # an empty range or a failed git log: no commits to match
-        return None
-    mine = any(jobs == {job} for jobs in named)
-    if not others and mine:
-        return None
-    count = sum(1 for jobs in named if len(jobs) == 1 and job not in jobs)
-    return (f'covered will not match: {count or "no"} commit(s) name {", ".join(others) or "no job"}, not {job}; '
-            f'reword subjects to "{job}: ..." or pass --job {others[0] if others else "<the job they name>"}')
 
 
 def last_run(records: Sequence[Mapping[str, Any]], job: str) -> Mapping[str, Any] | None:
@@ -89,8 +98,9 @@ def last_run(records: Sequence[Mapping[str, Any]], job: str) -> Mapping[str, Any
 def fix_allowed(done: Mapping[str, Any] | None, head: str, base: str | None) -> bool:
     """`run --fix`: one more run per changed head after a job's passed run (a review fix, a final-review fix pass); its
     line covers the new head. Targets unchanged since reuse, so each run costs only what changed. Not after a failed
-    run (`--failed` is that path), not on the same head unless its run did not prove base..head."""
-    return done is not None and not done.get('failed') and (
+    run (`--failed` is that path) unless targets never ran in it, not on the same head unless its run did not prove
+    base..head."""
+    return done is not None and (not done.get('failed') or bool(done.get('not_run'))) and (
         done.get('head') != head or fix_start(done, base) is None and not done.get('gone'))
 
 
@@ -110,6 +120,11 @@ def unproven_note(why: str, failed: bool = False) -> str:
             'run --since BASE --fix (reuses passes)')
 
 
+def not_run_text(names: Sequence[str]) -> str:
+    return (f'{len(names)} target(s) never ran ({", ".join(names)}): `testing.py run --since BASE --fix` runs them '
+            'and what failed (reuses passes)')
+
+
 def gone_text(gone: Mapping[str, Sequence[str]]) -> str:
     names = ', '.join(test for tests in gone.values() for test in tests)
     return f'{names}: failed, then renamed or removed, so never seen to pass. After the next commit: run --since BASE --fix'
@@ -118,7 +133,8 @@ def gone_text(gone: Mapping[str, Sequence[str]]) -> str:
 def refusal(job: str, record: Mapping[str, Any], base: str | None = None) -> str:
     head = str(record.get('head') or '?')[:8]
     failed = record.get('failed') or {}
-    then = (f'it failed in {", ".join(failed)}: fix, then `testing.py run --failed` (what failed, plus what the fix newly touches)' if failed
+    then = (not_run_text(record['not_run']) if record.get('not_run')
+            else f'it failed in {", ".join(failed)}: fix, then `testing.py run --failed` (what failed, plus what the fix newly touches)' if failed
             else gone_text(record['gone']) if record.get('gone')
             else "it passed, but did not prove BASE..HEAD: `testing.py run --since BASE --fix` (reuses passes)"
             if base is not None and fix_start(record, base) is None
@@ -170,10 +186,11 @@ def missing_tests(log: Path | None, tests: Sequence[str], root: Path) -> list[st
 
 def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
              who: Mapping[str, Any], base: str | None = None, committed_tree: bool = False,
-             fix: bool = False) -> dict[str, Any] | None:
+             fix: bool = False, not_run: Sequence[str] = (), any_job: bool = True) -> dict[str, Any] | None:
     """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run). No outcomes =
     every target reused: those passes are its proof. `committed_tree`: it ran what `head` holds, no changed path
-    without a target."""
+    without a target. `not_run`: chosen targets the run stopped before; what failed passing later proves nothing of
+    them. `any_job`: every commit of base..head was asked, whatever job it names (testing_covered)."""
     if outcomes and not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()):
         return None
     # A target that ran and said it cannot run (exit set) is rerun whole by `--failed`, like a failure; a start failure
@@ -182,9 +199,14 @@ def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
     failed = {name: failed_tests(o.log) if o.reason != 'timeout' and o.word == 'FAIL' else []
               for name, o in outcomes.items() if name in reruns}
     clean = all(o.word == 'PASS' for o in outcomes.values())  # no FAIL, no CANNOT RUN: `covered` trusts only these
-    only_failed = all(o.word == 'PASS' or name in reruns for name, o in outcomes.items())  # a fixed rerun may make it clean
+    # a fixed rerun may make it clean
+    only_failed = not not_run and all(o.word == 'PASS' or name in reruns for name, o in outcomes.items())
+    unnamed = {name: groups for name in failed if not failed[name]
+               and (groups := testing_worth.failing_groups(outcomes[name].log))}
     line = {'kind': JOB_KIND, 'job': job, 'head': head, 'time': time, 'failed': failed, 'clean': clean,
-            'only_failed': only_failed, 'base': base, 'committed_tree': committed_tree, 'who': dict(who)}
+            'only_failed': only_failed, 'base': base, 'committed_tree': committed_tree, 'any_job': any_job,
+            'who': dict(who),
+            **({'failed_groups': unnamed} if unnamed else {}), **({'not_run': list(not_run)} if not_run else {})}
     return {**line, 'fix': True} if fix else line
 
 

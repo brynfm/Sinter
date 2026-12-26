@@ -1,13 +1,15 @@
 """`testing.py findings`: every review finding ends fixed (an existing commit) or ruled (ruling/accept/reject/defer +
 an existing commit or path). Line-based heuristic over markdown; never a false close: what it cannot read fails.
 - Ids: one to three capitals, optional `-`, digits (`I1`, `I-1` = `I1`, `F9`), a lowercase `m` (`RR-m1`), a capital
-  and lowercase letter (`M-a`, literal); ranges `M2-M6`, `T9-M1..M6`; a task prefix `T2-M1`.
+  and lowercase letter (`M-a`, literal); ranges `M2-M6`, `T9-M1..M6`; a task prefix `T2-M1`, `T3B-M1`.
 - Review files give ids: a line or heading opening with an id run (`I1.`, `- M1 (Minor)`, `### I1`, `| T2-M1 |`, `1. I1`,
   `- I1/I2:`; after quote, emphasis, code or bracket: `*I1*`, `> I1.`), or a numbered item (`1.`) under a
   Critical/Important/Minor heading. Unread (not closed): a finding line with no id (`- Minor: ...`, `### Important:
   ...`), opening with an id-shaped token no id rule reads (`I-1a`), or an item line (bullet, table, numbered, bold)
   with an id in its first NEAR_START chars yet none read (`- Finding I1: bug`).
   `## Important: findings below` reads as unread too: fails safe, reword the heading.
+- A review giving no id is clean only by a line of its own `Findings: none` (any case, bold, full stop; no code fence):
+  prose is never read for it. Not UTF-8 or UTF-16 text, or an empty review: exit 2.
 - A review's tag = last `T2`-shaped token of its file name (`review-t2.md`). A ledger's `T2 M1` (any non-C/I/M/N id,
   spaces, a C/I/M/N id; `T3 M1, M2` keeps it) or `T2-M1` closes M1 only of the review tagged T2; an id two reviews
   share closes only so (an unprefixed claim, or two reviews with one tag = AMBIGUOUS).
@@ -24,6 +26,7 @@ Limits: refs are per line (every claim on a line shares them; the shown ref is t
 from __future__ import annotations
 
 import argparse
+import codecs
 import re
 import sys
 from dataclasses import dataclass, field
@@ -38,7 +41,7 @@ RANGE_DASH = r'(?:\.\.|-|' + EN_DASH + ')'
 ID = re.compile(
     r'(?<![\w-])(?:'
     r'(?P<prefix>(?:(?![CIMN]\d)(?!(?P<range_letters>[A-Z]{1,3})\d+' + RANGE_DASH + r'(?P=range_letters)-?\d)'
-    r'[A-Z]{1,3}\d*-)?)'
+    r'[A-Z]{1,3}(?:\d+[A-Z]?)?-)?)'
     r'(?P<letters>[A-Z]{1,3}|m)(?P<dash>-?)(?P<first>(?!0+(?!\d))\d+)'
     r'(?:' + RANGE_DASH + r'(?P=prefix)?(?P=letters)?(?P=dash)?(?P<last>\d+))?'
     r'|(?P<lettered>[A-Z]{1,3}-[a-z])'
@@ -55,10 +58,16 @@ NEAR_START = 30  # an item line holding an id this early yet reading none is unr
 ITEM = re.compile(r'^\s*(?:>\s*)*(?:[-*+]\s|\||\d+[.)]\s|\*\*)')  # bullet, table, numbered, bold: never wrapped prose
 LABEL = re.compile(r"[A-Z0-9][A-Za-z0-9]{0,2}")  # `Fixes A: <sha> (I1)`: a word allowed between fate word and ids
 NUMBERED = re.compile(r'^\s{0,3}(\d+)[.)]\s+')
-UNNAMED = re.compile(r'^\s*(?:[-*+]\s+)?(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?\s*[:(]', re.IGNORECASE)
+DASH = '[' + EN_DASH + chr(0x2014) + ']'
+UNNAMED = re.compile(r'^\s*(?:[-*+]\s+)?(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?(?:\s*[:(]|\s+-+\s|\s*' +
+                     DASH + ')', re.IGNORECASE)
+SAYS_NONE = re.compile(r'(?::|\s-+|' + DASH + r')\s*none\b', re.IGNORECASE)
 UNNAMED_HEADING = re.compile(r'^(?:\*\*)?(?:critical|important|minor)\b(?:\*\*)?\s*[:' + EN_DASH + chr(0x2014) +
                              r'-]\s*(?!none\b)[^\d\s]', re.IGNORECASE)  # `### Important: X breaks`; not `: 2`
-TAG = re.compile(r'[A-Za-z]{1,3}\d+')
+NO_FINDINGS = re.compile(r' {0,3}findings: *none\.?\s*', re.IGNORECASE)  # matched with bold marks taken out
+FENCE = re.compile(r'\s*(`{3,}(?!.*`)|~{3,})(.*)')
+TAG = re.compile(r'[A-Za-z]{1,3}\d+[A-Za-z]?')
+TASK_RECORD = re.compile(r'T\d+(?:-T?\d+)?\s+[`(]?([0-9a-f]{7,40})\b')  # `- T9 <commit>: ...`: a plan task, no finding
 RULED = re.compile(r"\b(?:rul(?:ed|ing)|accept(?:ed|s)?|reject(?:ed|s)?|defer(?:red|s)?|no[ -](?:action|change)|"
                    r"won'?t fix)\b", re.IGNORECASE)
 FIXED = re.compile(r'\bfix(?:ed|es)?\b', re.IGNORECASE)
@@ -83,6 +92,10 @@ class Ref:
 class ReviewIds:
     ids: list[str]
     unread: list[tuple[int, str]]  # (line number, text) of finding lines with no id
+
+
+class Unreadable(Exception):
+    pass
 
 
 @dataclass
@@ -207,10 +220,38 @@ def review_ids(text: str) -> ReviewIds:
         if named:
             ids.extend(item for item in named if item not in ids)
             finding_indent = indent
-        elif ((UNNAMED.match(line) and not re.search(r':\s*none\b', line, re.IGNORECASE))
+        elif ((UNNAMED.match(line) and not SAYS_NONE.search(line))
               or ID_SHAPED.match(rest) or (ITEM.match(line) and ID.search(line[:NEAR_START]))):
             unread.append((number, line.strip()))
     return ReviewIds(ids, unread)
+
+
+def says_none(text: str) -> bool:
+    """A line `Findings: none` outside code fences (a fence ends at its own mark, at least as long)."""
+    fence = ''
+    for line in text.splitlines():
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ''
+        elif mark:
+            fence = mark[1]
+        elif NO_FINDINGS.fullmatch(line.replace('**', '')):
+            return True
+    return False
+
+
+def read_text(path: Path) -> str:
+    """By its byte-order mark, else UTF-8. A NUL = UTF-16 without a mark, or no text at all."""
+    raw = path.read_bytes()
+    wide = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    try:
+        text = raw.decode('utf-16' if wide else 'utf-8-sig')
+    except UnicodeDecodeError as err:
+        raise Unreadable(f'{path}: not UTF-8 or UTF-16 text ({err.reason} at byte {err.start})') from None
+    if '\0' in text:
+        raise Unreadable(f'{path}: not UTF-8 or UTF-16 text (it holds NUL characters)')
+    return text
 
 
 def review_tag(path: Path) -> str | None:
@@ -271,7 +312,8 @@ def ledger_fates(text: str, where: str, resolver: Resolver) -> tuple[list[tuple[
         lead_end = LEAD.match(line).end()  # type: ignore[union-attr]  # LEAD matches every string
         groups = _id_groups(line)
         headed = bool(groups) and groups[0][0] == lead_end
-        if headed:
+        task = TASK_RECORD.match(line, lead_end)
+        if headed and not (task and resolver.commit(task.group(1))):
             first = refs_in(line[groups[0][0]:groups[0][1]])[:1]
             opening.extend(ref for ref in first if ref not in opening)
         claims = []
@@ -382,20 +424,25 @@ def _claims_on(finding: str, tag: str | None, owners: list[str | None],
     return fates, ambiguous
 
 
-def check(reviews: list[Path], ledgers: list[Path]) -> tuple[list[Verdict], list[tuple[str, int, str]]]:
-    """(one verdict per finding, unread review lines as (file, line, text))."""
+def check(reviews: list[Path], ledgers: list[Path]) -> tuple[list[Verdict], list[tuple[str, int, str]], list[str]]:
+    """(one verdict per finding, unread review lines as (file, line, text), reviews with neither id nor clean line)."""
     resolver = Resolver(_repos([*reviews, *ledgers]), sorted({path.parent for path in ledgers}))
     read: list[tuple[Path, str | None, list[str]]] = []
     unread: list[tuple[str, int, str]] = []
+    silent: list[str] = []
     for path in dict.fromkeys(path.resolve() for path in reviews):  # one file named twice is read once
-        found = review_ids(path.read_text(encoding='utf-8', errors='replace'))
+        text = read_text(path)
+        if not text.strip():
+            raise Unreadable(f'{path}: the review is empty')
+        found = review_ids(text)
+        if not found.ids and not says_none(text):
+            silent.append(path.name)
         read.append((path, review_tag(path), found.ids))
         unread.extend((path.name, number, text) for number, text in found.unread)
     claims: list[tuple[Ref, Fate]] = []
     opening: list[Ref] = []
     for path in ledgers:
-        found_claims, found_opening = ledger_fates(path.read_text(encoding='utf-8', errors='replace'), path.name,
-                                                   resolver)
+        found_claims, found_opening = ledger_fates(read_text(path), path.name, resolver)
         claims.extend(found_claims)
         opening.extend(ref for ref in found_opening if ref not in opening)
     owners: dict[str, list[str | None]] = {}
@@ -424,12 +471,13 @@ def check(reviews: list[Path], ledgers: list[Path]) -> tuple[list[Verdict], list
         if any(verdict_.finding == ref.full for verdict_ in verdicts):
             continue
         verdicts.append(verdict(ref.full, [fate for claim, fate in claims if claim.full == ref.full]))
-    return verdicts, unread
+    return verdicts, unread, silent
 
 
 def add_parser(commands: Any) -> None:
     findings = commands.add_parser('findings', help='each review finding fixed (commit) or ruled (commit or path); '
-                                   'exit 1 when any is OPEN, AMBIGUOUS, unread or proves nothing')
+                                   'exit 1 when any is OPEN, AMBIGUOUS, unread or proves nothing, '
+                                   'or a review has no finding id and no line `Findings: none`; 2: cannot read a file')
     findings.add_argument('--review', nargs='*', action='extend', default=[], metavar='R',
                           help='review files: the finding ids (repeat or list)')
     findings.add_argument('--ledger', nargs='+', action='extend', required=True, metavar='L',
@@ -442,11 +490,15 @@ def command(args: argparse.Namespace) -> int:
     if absent:
         print(f'findings: no such file: {", ".join(absent)}', file=sys.stderr)
         return 2
-    verdicts, unread = check(reviews, ledgers)
-    if reviews and not verdicts and not unread and all(path.read_text(encoding='utf-8', errors='replace').strip() for path in reviews):
-        print('findings: no findings in the review(s): nothing to close')  # a clean review passes; an empty file never does
+    try:
+        verdicts, unread, silent = check(reviews, ledgers)
+    except (Unreadable, OSError) as err:
+        print(f'findings: cannot read {err}', file=sys.stderr)
+        return 2
+    if reviews and not verdicts and not unread and not silent:
+        print('findings: no findings in the review(s): nothing to close')  # every review has the clean line
         return 0
-    if not verdicts:
+    if not reviews and not verdicts:
         print('findings: no finding ids found (a finding needs an id such as I1, M2, F9, RR-m1)', file=sys.stderr)
         return 2
     for item in verdicts:
@@ -454,9 +506,14 @@ def command(args: argparse.Namespace) -> int:
     for name, number, text in unread:
         print(f'unread (no id, not checked): {name}:{number} {text[:120]}')
     if unread:
-        print(f'findings: {len(unread)} review lines name no id: give these an id (I1, M2) and a ledger line each')
+        print(f'findings: {len(unread)} review lines name no id: give these an id (I1, M2) and a ledger line each, '
+              'or reword the heading above text that is no finding')
+    for name in silent:
+        print(f'not checked: {name} names no finding id: give each finding an id (I1, M2), or, when there is none, '
+              'write the line `Findings: none`')
     still = [item for item in verdicts if not item.closed]
     print(f'findings: {len(verdicts) - len(still)} of {len(verdicts)} closed' +
           (f'; {len(still)} not: ' + ', '.join(item.finding for item in still) if still else '') +
-          (f'; {len(unread)} unread' if unread else ''))
-    return 1 if still or unread else 0
+          (f'; {len(unread)} unread' if unread else '') +
+          (f'; {len(silent)} review(s) not checked' if silent else ''))
+    return 1 if still or unread or silent else 0

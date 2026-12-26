@@ -385,3 +385,17 @@ def test_timed_out_lookup_is_not_called_busy(world, capsys, monkeypatch):
     monkeypatch.setattr(graph_run, 'LOOKUP_TIMEOUT_SECONDS', 0)
     code, out, _err = run(capsys, 'def', 'target')
     assert code == 0 and 'timed out; use grep' in out and 'busy' not in out
+
+
+def test_no_program_the_projects_config_names_starts(world, capsys):
+    """Fault: a lookup, or Graphify's own `git ls-files`, runs it."""
+    mark = world.tmp / 'started'
+    git(world.main, 'config', 'core.fsmonitor', f"sh -c 'echo x >> {mark.as_posix()}'")
+    git(world.main, 'ls-files')
+    assert mark.exists(), 'the trap itself does not work here'
+    mark.unlink()
+    (world.main / 'b.py').write_text('def third():' + NL + '    pass' + NL, encoding='utf-8')
+    assert run(capsys, 'def', 'target')[0] == 0 and not mark.exists()
+    listed = subprocess.run(['git', 'ls-files'], cwd=world.main, env=graph_run.child_env(os.environ), check=True,
+                            capture_output=True, text=True)
+    assert listed.stdout.split() == ['a.py', 'b.py'] and not mark.exists()

@@ -22,10 +22,10 @@ describe('toastCommand', () => {
   })
 
   test('macOS: osascript reads the words from its arguments, never from its script', () => {
-    const argv = toastCommand('r', { title: 'a "b"', text: 'c' }, 'mac')?.argv ?? []
+    const argv = toastCommand('r', { title: '-e "b"', text: 'c' }, 'mac')?.argv ?? []
     expect(argv[0]).toBe('osascript')
-    expect(argv.slice(-2)).toEqual(['a "b"', 'c'])
-    expect(argv.slice(0, -2).join(' ')).not.toContain('a "b"')
+    expect(argv.slice(-3)).toEqual(['--', '-e "b"', 'c'])
+    expect(argv.slice(0, -2).join(' ')).not.toContain('"b"')
   })
 
   test('elsewhere: no command', () => {

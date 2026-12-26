@@ -1,7 +1,7 @@
 # Triage your own list
 
-Read this when go, grant, `jobs` or `backlog` says `Triage first`. It comes about weekly (TRIAGE_DUE_DAYS,
-sessions_base.py), or sooner when one of your jobs is tagged or flagged. `sessions.py` is the script in this folder, run
+Read this when go, grant, `jobs` or `backlog` says `Triage first`. It comes every TRIAGE_DUE_DAYS
+(sessions_base.py), or sooner when one of your jobs is tagged or flagged. `sessions.py` is the script in this folder, run
 as SKILL.md says. Work the user asks for in your own window needs no go: triage never blocks it.
 
 ## 1. Your job
@@ -25,5 +25,5 @@ Keep the list to real jobs: the board's `N ready` counts them, and the coordinat
 4. Still wanted: leave it open. A tagged one you keep: `sessions.py job jN keep --why "<reason>"`.
 5. Unsure: leave it open, or ask the user in one line.
 6. End: `sessions.py triage done`. It stamps now; triage is due again after TRIAGE_DUE_DAYS, or when a job is tagged
-   or flagged after the stamp. A tagged job left as is waits for the weekly read.
+   or flagged after the stamp. A tagged job left as is waits for the next read.
 7. Reply in a line: closed, merged, kept, left. Then run go again for your task.

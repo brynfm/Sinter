@@ -1,10 +1,10 @@
 """`privacy mark` / `privacy unmark` (j277 T9; spec D22, D24; plan P7, P9, P10): mark a path of this git repo private at
 a level. A mark = a privacy.json `private` entry (pattern P10), the same pattern as a .gitignore line, Claude Code's
 Read deny in the repo's .claude/settings.json and, for a repo inside a workspace (P9: sessions there load no inner
-repo settings), in the workspace's settings too, prefixed with the repo's path from there; and the CLAUDE.md
-private-paths block (D24). Works with privacy mode off: no lists or hooks needed. A plan by default; `--apply` writes
-each file through privacy_hooks_install.apply_changes (bytes still as planned, temp + replace); `git rm --cached` of
-tracked files only on `--untrack`. `unmark`: terminal only. The `private:` check line. Patterns, deny rules, the
+repo settings), in the workspace's settings too, prefixed with the repo's path from there; and the
+private-paths block (D24) in the project's instruction file (AGENTS.md or CLAUDE.md). Works with privacy mode off: no
+lists or hooks needed. A plan by default; `--apply` writes each file through privacy_hooks_install.apply_changes
+(bytes still as planned, temp + replace); `git rm --cached` of tracked files only on `--untrack`. `unmark`: terminal only. The `private:` check line. Patterns, deny rules, the
 workspace and file bytes: sessions_privacy_paths.
 Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
@@ -26,7 +26,10 @@ from privacy_commits import GitFailed, mode_of, run_git
 from privacy_config import config_bytes
 from privacy_hooks_install import CHANGED, Change, apply_changes
 from sessions_base import Refusal
-from sessions_claude_md import CLAUDE_MD, remove_section, section_hash, section_state, write_section
+from sessions_claude_md import block_problem, both_refusals, file_label, project_file, project_state, remove_section, \
+    section_hash, write_section
+from sessions_own_folder import outside_problem, refuse_outside
+from sessions_own_store import refuse_foreign_store
 from sessions_privacy_paths import GLOB_CHARS, SETTINGS, SettingsUnreadable, _bytes, _fold, _gitignore_change, \
     _json_bytes, _prefix, _same, deny_of, deny_rule, mark_pattern, read_settings, stale_rules, workspace_of
 
@@ -38,6 +41,7 @@ GLOB_WARNING = ('warning: a glob also covers stand-ins and outputs that match it
 TRACKED = ("warning: {count} tracked file(s) under it are in git history (history is the owner's call); --apply "
            '--untrack also takes them out of the index (git rm --cached; the files stay on disk)')
 SETTINGS_FIX = '{file}: {why}, left as it is; fix: make it a JSON object with a permissions.deny list, then {need}'
+SETTINGS_LINKED = '{file} is a link, left as it is; fix: put a real file there with its contents copied into it, then {need}'
 UNMARKED_PRIVATE = 'private: `private/` not marked; fix: sessions.py privacy mark private --apply'
 MARK_FIX = 'sessions.py privacy mark <path> --apply again for each path in .claude/privacy.json `private`'
 CREATED = 'created'  # privacy.json: files and folders mark made (path from the repo, a folder ends `/`) (final-b M3)
@@ -72,6 +76,7 @@ class Plan:
 
 def _config_of(top: Path) -> tuple[bytes | None, dict[str, Any] | None]:
     """privacy.json's bytes and object, read once: the plan's `before` is what was parsed."""
+    refuse_outside(top, top / CONFIG, replaced=True)
     before = _bytes(top / CONFIG)
     if before is None:
         return None, None
@@ -151,30 +156,29 @@ def _absolute(relative: str) -> bool:
     return Path(relative).is_absolute() or PureWindowsPath(relative).anchor != '' or relative.startswith(('/', '\\'))
 
 
-def _confined(plan: Plan, relative: str) -> bool:
+def _confined(plan: Plan, relative: str) -> Path | None:
     """final-d N2: `created` is read from a tracked file: an entry counts only when it stays under the repo or its
-    workspace (mark makes files in both); an absolute path or a `..` out of both is not one mark made."""
+    workspace (mark makes files in both), itself no link; an absolute path or a `..` out of both is not one mark made.
+    The path judged is the one returned: `..` is folded first, so no link before one can change what it means."""
     if _absolute(relative):
-        return False
-    roots = [plan.top, *([workspace] if (workspace := workspace_of(plan.top)) is not None else [])]
-    target = os.path.normcase(os.path.realpath(plan.top / relative))
-    for root in roots:
-        base = os.path.normcase(os.path.realpath(root))
-        if target == base or target.startswith(base.rstrip(os.sep) + os.sep):
-            return True
-    return False
+        return None
+    path = Path(os.path.normpath(plan.top / relative))
+    for root in (plan.top, workspace_of(plan.top)):
+        if root is not None and Path(root) in path.parents:
+            return path if outside_problem(Path(root), path, replaced=True) is None else None
+    return None
 
 
 def _removals(plan: Plan, created: list[str]) -> None:
     """final-b M3: unmark of the last mark deletes each file mark made that the plan leaves empty, and each folder it
-    made once empty (as remove_section deletes a CLAUDE.md made for the block)."""
+    made once empty (as remove_section deletes an instruction file made for the block)."""
     after = {os.path.normcase(os.path.abspath(change.path)): change.after for change in plan.changes}
     for relative in created:
-        if not _confined(plan, relative):
+        path = _confined(plan, relative)
+        if path is None:
             plan.warnings.append(f'{CONFIG} `{CREATED}`: an entry outside the repo and its workspace kept, not '
                                  f'removed ({"an absolute path" if _absolute(relative) else relative})')
             continue
-        path = Path(os.path.normpath(plan.top / relative))
         if relative.endswith('/'):
             plan.folders.append(path)
             continue
@@ -197,11 +201,14 @@ def _settings_piece(plan: Plan, path: Path, label: str, add: list[str], drop: li
                    leave: Collection[str] = ()) -> bool:
     """One settings file's deny list: `add` appended when missing, `drop` taken out; `leave` (unmark: lines mark did not
     add) stays and is said. Unreadable -> refused with its fix. True when a rule of `add` was missing (mark adds it)."""
+    need = (f'run again (it should deny {", ".join(add)})' if add else
+            f'take {", ".join(drop)} out of it by hand')
+    if (add or drop) and outside_problem(path.parent.parent, path, replaced=True) is not None:
+        plan.refused.append(SETTINGS_LINKED.format(file=label, need=need))
+        return False
     try:
         before, data = read_settings(path)
     except SettingsUnreadable as why:
-        need = (f'run again (it should deny {", ".join(add)})' if add else
-                f'take {", ".join(drop)} out of it by hand')
         plan.refused.append(SETTINGS_FIX.format(file=label, why=why, need=need))
         return False
     deny = deny_of(data)
@@ -263,8 +270,13 @@ def _deny_pieces(plan: Plan, add: bool, added_to: Collection[str] = ()) -> tuple
 
 
 def _block_state(top: Path) -> str:
-    return section_state(top / CLAUDE_MD, privacy.private_block_text(),
+    """The private-paths block's state; in both instruction files: `edited` (present, never rewritten)."""
+    return project_state(top, privacy.private_block_text(),
                          written=privacy._block_hash(top, privacy.PRIVATE_KEY), heading=privacy.PRIVATE_HEADING)
+
+
+def _both(top: Path) -> list[str]:
+    return both_refusals(top, (privacy.PRIVATE_HEADING,))
 
 
 def tracked_files(top: Path, pattern: str) -> list[str]:
@@ -305,6 +317,7 @@ def mark_plan(root: Path, target: str | None, level: Level) -> Plan:
         entries.append(found)
     data['private'] = entries
     plan = Plan(top, pattern, level, create=create, recorded=_recorded(config))
+    refuse_outside(top, top / '.gitignore', replaced=True)
     ignore = _gitignore_change(top / '.gitignore', pattern, keep=True)
     plan.add(ignore, f'.gitignore: add {pattern}')
     places, wrote, dropped = _deny_pieces(plan, add=True)
@@ -322,10 +335,12 @@ def mark_plan(root: Path, target: str | None, level: Level) -> Plan:
     if entry_change is not None:  # the entry first in the plan, as said and as written
         plan.changes.insert(0, entry_change)
         plan.said.insert(0, f'{CONFIG}: `private` entry {pattern} ({level})')
-    state = _block_state(top)
-    plan.block = 'write' if state in ('missing', 'older template') else 'same'
-    if state == 'edited':
-        plan.warnings.append(f'CLAUDE.md {privacy.PRIVATE_HEADING}: edited by hand, kept')
+    state, both = _block_state(top), _both(top)
+    plan.block = 'write' if state in ('missing', 'older template') and not both else 'same'
+    plan.refused += both  # both files hold the block, or one leads outside: the rest of the mark goes ahead
+    if state == 'edited' and not both:
+        plan.warnings.append(f'{file_label(top, privacy.PRIVATE_HEADING)} {privacy.PRIVATE_HEADING}: edited by hand, '
+                             f'kept')
     unescaped = pattern.replace('[[]', '').replace('[*]', '').replace('[?]', '')  # an on-disk name's escapes: no glob
     if any(char in unescaped for char in GLOB_CHARS):
         plan.warnings.append(GLOB_WARNING)
@@ -359,6 +374,7 @@ def unmark_plan(root: Path, target: str) -> Plan:
     plan = Plan(top, found['path'], level_value(found.get('level')), kept=[str(entry['path']) for entry in left],
                 recorded=_recorded(config))
     plan.add(_config_change(top, before, data), f'{CONFIG}: `private` entry {plan.pattern} removed')
+    refuse_outside(top, top / '.gitignore', replaced=True)
     ignore = _gitignore_change(top / '.gitignore', plan.pattern, keep=False)
     if gitignore:
         plan.add(ignore, f'.gitignore: take out {plan.pattern}')
@@ -370,11 +386,13 @@ def unmark_plan(root: Path, target: str) -> Plan:
         mode = mode_of(data)
     except ConfigUnreadable:
         mode = True  # unknown: keep the block
-    state = _block_state(top)
+    state, both = _block_state(top), _both(top)
     if not left and not mode and state != 'missing':
-        plan.block = 'remove' if state != 'edited' else 'same'
-        if state == 'edited':
-            plan.warnings.append(f'CLAUDE.md {privacy.PRIVATE_HEADING}: edited by hand, kept; remove it by hand')
+        plan.block = 'remove' if state != 'edited' and not both else 'same'
+        plan.refused += both  # both files hold the block: both kept
+        if state == 'edited' and not both:
+            plan.warnings.append(f'{file_label(top, privacy.PRIVATE_HEADING)} {privacy.PRIVATE_HEADING}: edited by '
+                                 f'hand, kept; remove it by hand')
     return plan
 
 
@@ -393,14 +411,21 @@ def apply_mark(plan: Plan, yes: Callable[[list[str]], bool]) -> tuple[list[str],
         said.append(f'made {DEFAULT_FOLDER}/')
     text, top = privacy.private_block_text(), plan.top
     written = privacy._block_hash(top, privacy.PRIVATE_KEY)
-    if plan.block == 'write':
-        result = write_section(top / CLAUDE_MD, text, written=written, heading=privacy.PRIVATE_HEADING)
+    block_file = None
+    if plan.block in ('write', 'remove'):
+        try:
+            block_file = project_file(top, privacy.PRIVATE_HEADING)
+        except Refusal as refusal:  # both files came to hold the block since the plan: neither written
+            said.append(str(refusal))
+            complete = False
+    if block_file is not None and plan.block == 'write':
+        result = write_section(block_file, text, written=written, heading=privacy.PRIVATE_HEADING)
         if result != 'refused-edited':
             privacy._store_hashes(top, {privacy.PRIVATE_KEY: section_hash(text)})
-        said.append(f'CLAUDE.md {privacy.PRIVATE_HEADING}: {result}')
-    elif plan.block == 'remove':
-        removed = remove_section(top / CLAUDE_MD, text, written=written, heading=privacy.PRIVATE_HEADING)
-        said.append(f'CLAUDE.md {privacy.PRIVATE_HEADING}: {removed}')
+        said.append(f'{block_file.name} {privacy.PRIVATE_HEADING}: {result}')
+    elif block_file is not None and plan.block == 'remove':
+        removed = remove_section(block_file, text, written=written, heading=privacy.PRIVATE_HEADING)
+        said.append(f'{block_file.name} {privacy.PRIVATE_HEADING}: {removed}')
     for path, expected in plan.removes:
         try:
             same = _bytes(path) == expected
@@ -465,8 +490,9 @@ def _run(plan: Plan, env: Mapping[str, str], verb: str, apply: bool, untrack: bo
     if not apply:
         print(f'privacy {verb}: plan (nothing written; run again with --apply to do it):')
         lines = list(plan.said) + ([f'make {DEFAULT_FOLDER}/'] if plan.create else [])
-        lines += {'write': [f'CLAUDE.md: the {privacy.PRIVATE_HEADING} block'],
-                  'remove': [f'CLAUDE.md: the {privacy.PRIVATE_HEADING} block taken out']}.get(plan.block, [])
+        named = file_label(plan.top, privacy.PRIVATE_HEADING)
+        lines += {'write': [f'{named}: the {privacy.PRIVATE_HEADING} block'],
+                  'remove': [f'{named}: the {privacy.PRIVATE_HEADING} block taken out']}.get(plan.block, [])
         if plan.tracked:
             lines.append(f'git rm --cached: {len(plan.tracked)} tracked file(s)' if untrack else
                          TRACKED.format(count=len(plan.tracked)))
@@ -485,6 +511,7 @@ def _run(plan: Plan, env: Mapping[str, str], verb: str, apply: bool, untrack: bo
 def run_mark(root: Path, env: Mapping[str, str], args: argparse.Namespace) -> int:
     """`privacy mark [PATH|GLOB] [--level L] [--apply [--untrack]]` in the repo the command runs in. `root` unused."""
     top = privacy.repo_top(Path.cwd())
+    refuse_foreign_store(Path.cwd())
     plan = mark_plan(top, args.target, args.level)
     code = _run(plan, env, 'mark', args.apply, args.untrack)
     if args.apply:  # j325 T9: guard paths; the owner's terminal is offered the admin prompt (Q-B)
@@ -500,6 +527,7 @@ def run_unmark(root: Path, env: Mapping[str, str], args: argparse.Namespace) -> 
     import sessions_trust_floor
     sessions_directory._terminal_only(env)
     top = privacy.repo_top(Path.cwd())
+    refuse_foreign_store(Path.cwd())
     plan = unmark_plan(top, args.target)
     if args.apply and not sessions_trust_floor.unmark_floor(top, env, plan.pattern):
         return 1
@@ -540,8 +568,9 @@ def mark_check_lines(root: Path) -> list[tuple[bool, str]]:
         problems += _deny_problems(workspace / SETTINGS, 'the workspace .claude/settings.json',
                                    [deny_rule(pattern, prefix) for pattern in patterns],
                                    (workspace, prefix, patterns, recorded))
-    if _block_state(top) == 'missing':
-        problems.append(f'the {privacy.PRIVATE_HEADING} block is gone from CLAUDE.md')
+    block = block_problem(top, privacy.PRIVATE_HEADING, f'the {privacy.PRIVATE_HEADING} block')
+    if block is not None:
+        problems.append(block)
     count = f'{len(marks)} path' + ('' if len(marks) == 1 else 's')
     lines.append((False, f'private: {count}; ' + '; '.join(problems) + f'; fix: {MARK_FIX}') if problems
                  else (True, f'private: {count}, ignored, denied'))

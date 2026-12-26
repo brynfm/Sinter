@@ -1,4 +1,6 @@
-"""adopt and check: copy a system's build files into a project, record them, keep CLAUDE.md's one line.
+"""adopt and check: copy a system's build files into a project, record them, keep the instruction file's one line
+(AGENTS.md or CLAUDE.md: the file holding the block; none holds it -> AGENTS.md where Claude Code loads it, else
+CLAUDE.md, there or new; both hold it -> refused, naming both).
 
 Adopt computes every action and refusal before any write; a project file is never overwritten silently.
 """
@@ -12,12 +14,13 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 import design_system_core as core
+from instruction_files import _same_file, new_section_file
 
 RECORD = Path('.claude/design-system.json')
 BEGIN = '<!-- design-system:begin -->'
 END = '<!-- design-system:end -->'
 DEFAULT_DEST = {'web': 'assets/tokens.css', 'python': 'design_tokens.py'}
-CLAUDE_MD = 'CLAUDE.md'
+INSTRUCTION_NAMES = ('AGENTS.md', 'CLAUDE.md')
 
 
 def claude_line(name: str) -> str:
@@ -61,6 +64,7 @@ class AdoptPlan:
     left: list[str] = field(default_factory=list)
     record: dict = field(default_factory=dict)
     claude_text: str = ''
+    instruction_file: str = 'CLAUDE.md'  # project-relative name the block is written to
 
 
 def _canonical(relative: object) -> bool:
@@ -156,7 +160,7 @@ def _inside(project: Path, given: str) -> str | None:
 
 
 def _write_path(project: Path, relative: str) -> Path | None:
-    """Where a write to project/relative lands, links followed (a linked CLAUDE.md stays a link); None = outside."""
+    """Where a write to project/relative lands, links followed (a linked instruction file stays a link); None = outside."""
     resolved = (project / relative).resolve()
     try:
         resolved.relative_to(project.resolve())
@@ -178,7 +182,7 @@ def _read_only(path: Path) -> bool:
 
 
 def _target_problem(project: Path, relative: str) -> str | None:
-    """Why the record or CLAUDE.md cannot be written where it is; None = writable."""
+    """Why the record or the instruction file cannot be written where it is; None = writable."""
     if blocked := _blocked_by(project, relative):
         return f'{blocked}: a file is where a folder must be (for {relative})'
     path = project / relative
@@ -191,9 +195,30 @@ def _target_problem(project: Path, relative: str) -> str | None:
     return None
 
 
-def _claude_text(project: Path, name: str) -> bytes | None:
-    """CLAUDE.md's new bytes with the block in place; None when its markers are not one BEGIN then one END."""
-    path = project / CLAUDE_MD
+def _holds_block(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise core.Refused(f'{path.name} cannot be read ({error.strerror or error})') from None
+    return BEGIN.encode() in data or END.encode() in data
+
+
+def instruction_file(project: Path) -> str:
+    """The instruction file the block goes to: the one holding it; none -> the one Claude Code loads
+    (instruction_files). Refused naming both when both hold it."""
+    holding = [project / name for name in INSTRUCTION_NAMES if _holds_block(project / name)]
+    if len(holding) > 1 and not _same_file(*holding):
+        raise core.Refused(f'{holding[0].name} and {holding[1].name} both hold the design system block ({BEGIN}): '
+                           'keep it in one, then adopt again')
+    return holding[0].name if len(holding) == 1 else new_section_file(project).name
+
+
+def _claude_text(project: Path, name: str, file_name: str) -> bytes | None:
+    """The instruction file's new bytes with the block in place; None when its markers are not one BEGIN then one
+    END."""
+    path = project / file_name
     if not path.exists():
         return f'{BEGIN}\n{claude_line(name)}\n{END}\n'.encode()
     data = path.read_bytes()
@@ -279,14 +304,19 @@ def plan_adopt(project: Path, name: str, platforms: list[str] | None, destinatio
             plan.removals.append(target)
             plan.actions.append(f'remove {relative}')
     record_problem = _target_problem(project, RECORD.as_posix())
-    claude_problem = _target_problem(project, CLAUDE_MD)
+    try:
+        file_name = instruction_file(project)
+        claude_problem = _target_problem(project, file_name)
+    except core.Refused as both:
+        file_name, claude_problem = 'CLAUDE.md', str(both)
     refusals += [problem for problem in (record_problem, claude_problem) if problem]
-    claude = None if claude_problem else _claude_text(project, name)
+    claude = None if claude_problem else _claude_text(project, name, file_name)
     if claude is None and not claude_problem:
-        refusals.append(f'{CLAUDE_MD}: its {BEGIN} / {END} markers are not one begin then one end: fix by hand')
+        refusals.append(f'{file_name}: its {BEGIN} / {END} markers are not one begin then one end: fix by hand')
     if refusals:
         raise core.Refused('\n'.join(refusals))
-    plan.actions += [f'write {RECORD.as_posix()}', f'{CLAUDE_MD}: design system line']
+    plan.actions += [f'write {RECORD.as_posix()}', f'{file_name}: design system line']
+    plan.instruction_file = file_name
     plan.record = {'name': manifest['name'], 'version': manifest['version'], 'source': kind, 'adopted': today,
                    'files': sorted(files, key=lambda entry: entry['path'])}
     plan.claude_text = claude.decode('utf-8', 'surrogateescape')  # bytes kept as found
@@ -306,7 +336,7 @@ def _write_through_links(project: Path, relative: str, data: bytes) -> None:
 
 
 def apply_adopt(project: Path, plan: AdoptPlan) -> None:
-    """Order: renames, copies, removals, record, CLAUDE.md. An OSError midway -> Refused naming the steps done, the
+    """Order: renames, copies, removals, record, instruction file. An OSError midway -> Refused naming the steps done, the
     one that failed and its error; adopt run again takes copies already made as unedited."""
     def relative(path: Path) -> str:
         return path.relative_to(project).as_posix()
@@ -320,7 +350,8 @@ def apply_adopt(project: Path, plan: AdoptPlan) -> None:
     record = (json.dumps(plan.record, indent=2) + '\n').encode('utf-8')
     claude = plan.claude_text.encode('utf-8', 'surrogateescape')
     steps.append((f'write {RECORD.as_posix()}', partial(_write_through_links, project, RECORD.as_posix(), record)))
-    steps.append((f'{CLAUDE_MD}: design system line', partial(_write_through_links, project, CLAUDE_MD, claude)))
+    steps.append((f'{plan.instruction_file}: design system line',
+                  partial(_write_through_links, project, plan.instruction_file, claude)))
     done: list[str] = []
     for label, step in steps:
         try:

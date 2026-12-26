@@ -20,6 +20,7 @@ import sessions_files  # noqa: E402
 import sessions_role  # noqa: E402
 import sessions_role_lines as lines  # noqa: E402
 import sessions_role_store as roles  # noqa: E402
+import sessions_role_work as work  # noqa: E402
 import sessions_store  # noqa: E402
 from helpers import NOW, SID_A, SID_B, START, alive, coordinator_file, me, project, put_file, write_record, \
     write_transcript  # noqa: E402
@@ -101,8 +102,17 @@ def roles_of(tmp_path, folder, env=None):
         return lines.role_lines(tmp_path, env, NOW, conn, records, alive)
 
 
+def moved_on(folder):
+    """reviewer's work moves with its seat: two jobs with its holder, so `lost` is on standby, with one of its own."""
+    with sessions_files._writing(folder) as conn:
+        work.make_shelf(conn, 'reviewer')
+        for sid in (SID_A, SID_A, LOST):
+            sessions_store.new_job(conn, sessions_store.key_of(conn, sid), 'Moss', 'build', SINCE, 'command', False)
+
+
 def fixture_data(tmp_path):
     folder = build_store(tmp_path)
+    moved_on(folder)
     board = roles_of(tmp_path, folder)
     return {'board': {'roles': board, 'rolesVersion': lines.ROLE_LINES_VERSION}, 'script': SCRIPT.as_posix(),
             'lines': {f"{entry['role']}:{member['member']}": lines.text_lines(entry, member, SCRIPT, 'python')

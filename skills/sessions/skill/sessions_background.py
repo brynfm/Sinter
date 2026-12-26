@@ -26,10 +26,12 @@ from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, BACKGROUND_ENDED_
                            load_records, _parse_moment, Record, RecordsUnavailable, Refusal, SESSION_ID, _stamp,
                            STOP_SLACK_SECONDS, this_machine_stamp)
 from sessions_files import project_root, write_atomic
+from sessions_own_folder import refuse_linked
 
 if TYPE_CHECKING:  # annotations only: sessions_directory imports this module
     from sessions_directory import Row
 
+STORE_JOURNAL = FILES_DIR / 'sessions.db-journal'
 BACKGROUND_DIR = FILES_DIR / 'background'  # `<session id>.json` = {running, at, tasks, ended}; a stale one is harmless
 TAIL_BYTES = 1 << 20  # the transcript's end read per Stop: a task's start and its notification sit in the last turns
 WHAT_CHARS = 80  # a task's line on the board: its description, else its command, one line
@@ -98,11 +100,16 @@ def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: date
     if not isinstance(hook, dict) or hook.get('hook_event_name') != 'Stop':
         return 0
     session_id, cwd, tasks = hook.get('session_id'), hook.get('cwd'), hook.get('background_tasks')
-    if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) and isinstance(cwd, str) and cwd
-            and isinstance(tasks, list)):
+    if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) and isinstance(cwd, str) and cwd):
         return 0
     project = _project(root, env, session_id, cwd)
     if not (project / AGREEMENT).is_file():
+        return 0
+    for journal in {each / STORE_JOURNAL: None for each in _store_places(project)}:
+        if os.path.lexists(journal):  # rare, so the store's parts are not loaded at every turn end
+            import sessions_store_undo
+            sessions_store_undo.undo_stopped_write(journal.with_name(journal.name.removesuffix('-journal')))
+    if not isinstance(tasks, list):
         return 0
     if not claude_code_caller(env):  # j571 (j461 S-I1): `_dispatch`'s gates; after the cheap exits (every project)
         return 0
@@ -122,6 +129,7 @@ def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: date
              if entry['id'] not in ids and _fresh(entry, now)]
     ended += [dict(entry, endedAt=_stamp(now), outcome=_outcome(lines, task_id))
               for task_id, entry in earlier.items() if task_id not in ids]
+    refuse_linked(path.parent)  # before the write, the delete and the sweep below
     if tasks or ended:
         write_atomic(path, json.dumps({'running': len(tasks), 'at': _stamp(now), 'tasks': kept, 'ended': ended}))
     else:
@@ -129,6 +137,15 @@ def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: date
             path.unlink()
     _drop_leftovers(path.parent, session_id, now)
     return 0
+
+
+def _store_places(project: Path) -> list[Path]:
+    """`project`, and for a linked worktree its main tree: some commands use the store there."""
+    if not (project / '.git').is_file():
+        return [project]
+    from sessions_tokens_jobs import main_tree
+    main = main_tree(project)
+    return [project, main] if (main / AGREEMENT).is_file() else [project]
 
 
 def _drop_leftovers(folder: Path, own: str, now: datetime) -> None:

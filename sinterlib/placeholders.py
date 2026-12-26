@@ -40,11 +40,16 @@ PROFILE_DIR = _profile_dir
 PASSWD_HOME = _passwd_home
 
 
+def state_base() -> Path:
+    """The user's state folder by the OS lookup, never by an environment variable. OSError: no profile entry."""
+    return PROFILE_DIR() / 'AppData' / 'Local' if sys.platform == 'win32' else PASSWD_HOME() / '.local' / 'state'
+
+
 def high_water_rule_value(env) -> str:
     """Use the reader's OS lookup. The install home only controls how the resulting absolute path is spelled."""
     from sinterlib import config
     try:
-        base = PROFILE_DIR() / 'AppData' / 'Local' if sys.platform == 'win32' else PASSWD_HOME() / '.local' / 'state'
+        base = state_base()
     except OSError as error:  # kept a refusal (final review M3 ruling): a deny list without high-water is weaker
         raise config.Refusal(f'Cannot locate the OS profile for high-water protection ({error}): this user has no '
                              'OS profile entry (on Linux, no passwd line, as in a container run with --user N). Add '

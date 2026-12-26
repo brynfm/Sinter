@@ -44,7 +44,7 @@ Format: `routine-template.md` (beside this file). Non-confidential data only (v1
 4. Build the steps. Prove: run them once on the last real case; show each check with its result; record each under
    `## Proving run` as `- <check text up to the ;>: pass`. All pass -> `last proven` = today's date. A fail -> fix
    the steps or the check, prove again.
-5. Fill `routine.md` from `routine-template.md` (nine fields, `## Steps`, `## Checks`, `## Proving run`, `## Guide`
+5. Fill `routine.md` from `routine-template.md` (every field, `## Steps`, `## Checks`, `## Proving run`, `## Guide`
    with 3 to 5 lines; `guide.md` shows the tone). Use the exact field values `routine-template.md` lists, not the
    intake words (`upload`, not "upload each time"; `file on my computer`; `when needed`); the file holds
    `confidential: no`. Run `python "<skill folder>/scripts/make_routine.py" <routine.md> <out folder>` (`python3` where `python` is

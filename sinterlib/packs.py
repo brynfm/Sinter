@@ -22,14 +22,15 @@ import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
-from typing import Callable
+from pathlib import Path, PurePath
+from typing import Callable, Iterable
 
 from sinterlib import plugin_copies, process
 
 STALE_DAYS = 7
 SOURCES = 'docs/third-party/sources.json'  # only the development repository holds docs/
 REPORTS = 'docs/evidence/package-batch'  # <date>.md per batch
+BATCHED = 'A new version comes with routine package-batch only.'  # where the list of sources stands
 GIT_TIMEOUT_S = 300
 GIT_COMMAND = ('git',)  # a test puts a stand-in here
 COMMIT = re.compile(r'[Uu]pstream commit ([0-9a-f]{40})')
@@ -75,10 +76,11 @@ def parse_source(text: str) -> Source | None:
 def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     # A private or moved repo fails at once: no credential helper (Git Credential Manager opens a login window), no
     # terminal prompt. Upstreams here are public.
+    # Without `cwd` in the temp folder: a repository's own config must not say which program answers for an address.
     # process.run_bounded (E-F5): git-remote-https, a grandchild, can hold the pipe past subprocess.run's timeout.
     env = {**os.environ, **process.NO_PROMPT_ENV}
     command = [*GIT_COMMAND, '-c', 'credential.helper=', *args]
-    done = process.run_bounded(command, timeout=GIT_TIMEOUT_S, env=env, cwd=cwd)
+    done = process.run_bounded(command, timeout=GIT_TIMEOUT_S, env=env, cwd=cwd or Path(tempfile.gettempdir()))
     if done is None:
         return subprocess.CompletedProcess(['git', *args], -1, '',
                                            f'git did not start, or did not finish within {GIT_TIMEOUT_S} s')
@@ -100,7 +102,7 @@ def remove_tree(path: Path) -> None:
         shutil.rmtree(path, onerror=writable)
 
 
-def check_git_pack(name: str, source: Source) -> tuple[bool, str]:
+def check_git_pack(name: str, source: Source, batched: str = '') -> tuple[bool, str]:
     listed = _git('ls-remote', '--', source.url, 'HEAD')
     if listed.returncode != 0 or not listed.stdout.strip():
         return False, f'{name}: could not reach upstream {source.url}: {_first_line(listed.stderr)}'
@@ -133,8 +135,7 @@ def check_git_pack(name: str, source: Source) -> tuple[bool, str]:
                 changed.append(f'{path} ({count} file{"s" if count != 1 else ""} changed)')
         moved = f'{source.commit[:12]} -> {head[:12]}'
         if changed:
-            return False, (f'{name}: BEHIND upstream {moved}: {", ".join(changed)}. Refresh as '
-                           f'third-party/{name}/SOURCE.md says.')
+            return False, f'{name}: BEHIND upstream {moved}: {", ".join(changed)}. {batched or f"Refresh as third-party/{name}/SOURCE.md says."}'
         commits = _git('rev-list', '--count', f'{source.commit}..HEAD', cwd=clone).stdout.strip() or '?'
         return True, (f'{name}: current; upstream moved {moved} ({commits} commit{"s" if commits != "1" else ""}), '
                       'nothing copied changed.')
@@ -197,7 +198,7 @@ def _version(text: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in text.split('.')) if re.fullmatch(r'\d+(\.\d+)*', text) else None
 
 
-def check_plugin_pack(name: str, key: str, claude: Path, folder: Path) -> tuple[bool, str]:
+def check_plugin_pack(name: str, key: str, claude: Path, folder: Path, batched: str = '') -> tuple[bool, str]:
     try:
         source, version, commit = plugin_copies.installed(claude, key)
     except (OSError, ValueError, KeyError, IndexError):
@@ -217,9 +218,13 @@ def check_plugin_pack(name: str, key: str, claude: Path, folder: Path) -> tuple[
     copied = re.search(r'version (\S+?),', _read(folder / 'SOURCE.md'))
     label = copied.group(1) if copied else ''
     installed, copy = _version(version), _version(label)
-    if installed and copy and installed < copy:  # the copy came from a newer install elsewhere: never copy over it
+    if installed and copy and installed < copy:  # never copy an older install over it
+        if batched:  # the batch moves the copy, nothing moves the plugin
+            return True, f'{name}: {label}, newer than the installed plugin {key} {version}: not compared here. {batched}'
         return False, (f'{name}: the installed plugin {key} {version} is older than the copy ({label}): '
                        f'claude plugin update {key}, then check again.')
+    if batched:
+        return False, f'{name}: BEHIND the installed plugin {key} {version}. {batched}'
     refresh = 'python sinter.py copy-plugins'
     if changes.paths:  # right after a copy the same line comes again: only the second half is left to do
         refresh += ' (unless just run), then re-apply SOURCE.md\'s "Local changes" by hand'
@@ -241,17 +246,18 @@ def stamp_path(claude: Path) -> Path:
 def check_all(claude: Path, third_party: Path, now: datetime) -> tuple[list[str], bool]:
     """One line per pack and whether all are current; the result is recorded."""
     lines, ok = [], True
+    batched = BATCHED if (third_party.parent / SOURCES).is_file() else ''
     folders = sorted(path for path in third_party.iterdir() if path.is_dir() and not path.name.startswith(
         ('.', '_'))) if third_party.is_dir() else []
     for folder in folders:
         if folder.name in plugin_copies.PACKS:
-            fine, line = check_plugin_pack(folder.name, plugin_copies.PACKS[folder.name], claude, folder)
+            fine, line = check_plugin_pack(folder.name, plugin_copies.PACKS[folder.name], claude, folder, batched)
         else:
             source = parse_source(_read(folder / 'SOURCE.md'))
             if source is None:
                 fine, line = False, f'{folder.name}: no upstream commit and paths in its SOURCE.md: cannot be checked.'
             else:
-                fine, line = check_git_pack(folder.name, source)
+                fine, line = check_git_pack(folder.name, source, batched)
         ok = ok and fine
         lines.append(line)
     stamp = stamp_path(claude)
@@ -265,15 +271,20 @@ def check_all(claude: Path, third_party: Path, now: datetime) -> tuple[list[str]
     return lines, ok
 
 
+def report_days(paths: Iterable[str | Path]) -> list[date]:
+    """The days of the weekly batches' reports among these files."""
+    days = []
+    for path in map(PurePath, paths):
+        with contextlib.suppress(ValueError):
+            days += [date.fromisoformat(path.stem)] if path.suffix == '.md' else []
+    return days
+
+
 def reminder(sinter_dir: Path, now: datetime) -> list[str]:
     """install's line when the last weekly batch's report is STALE_DAYS old or there is none; only where the batch can run."""
     if not (sinter_dir / SOURCES).is_file():
         return []
-    dates = []
-    for report in (sinter_dir / REPORTS).glob('*.md'):
-        with contextlib.suppress(ValueError):
-            dates.append(date.fromisoformat(report.stem))
-    last = max(dates, default=None)
+    last = max(report_days((sinter_dir / REPORTS).glob('*.md')), default=None)
     if last and (now.date() - last).days < STALE_DAYS:
         return []
     return [f'Weekly package batch due (last: {last or "none"}): queue routine package-batch.']

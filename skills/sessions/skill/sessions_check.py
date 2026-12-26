@@ -2,14 +2,17 @@
 the spaces, the sandbox and the lost transcripts (moved out of sessions.py, j277 T7a)."""
 from __future__ import annotations
 
+import json
 import os
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
 import sessions_base  # pid_one_shown reads its seams at call time
+import sessions_export
 import sessions_privacy
 import sessions_state_dir
 import sessions_store as store
@@ -24,12 +27,17 @@ from sessions_files import load_session_files, project_root
 from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template, _without_style)
-from sessions_coordination import holder_running, project_coordinator
+from sessions_seat import project_seat
+from sessions_seat_lines import seat_state, seated_name
 import sessions_caller_proof
+from sessions_accounts import state_dir
 from role_identity import SESSION_ENV
-from sessions_directory import build_directory, _holder_name, _linked_ids
+from sessions_directory import build_directory, _linked_ids
 from sessions_harness import _pool_ids, short_id
 from sessions_setup import effective_kept_days, read_settings
+from sessions_setup_agents import _block_place
+from sessions_claude_md import _imports_agents
+from instruction_files import NAMES, _same_file, only_links, shadowing_file
 
 
 def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
@@ -58,6 +66,48 @@ def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
     return results
 
 
+def _outside_block(text: str) -> str:
+    """AGENTS.md without Sinter's block for Codex, which is no guide of the project's; marks setup would refuse: all of
+    it is the user's."""
+    try:
+        place = _block_place(text)
+    except Refusal:
+        return text
+    return text if place is None else text[:place[0]] + text[place[1]:]
+
+
+def _own_text(path: Path) -> bool:
+    """`path` holds more than the line that loads AGENTS.md."""
+    try:
+        text = path.read_bytes().decode('utf-8-sig', errors='replace').strip()
+    except FileNotFoundError:
+        return False
+    return bool(text) and not only_links(text.replace('@./', '@'))
+
+
+def _agents_md_checks(project: Path) -> list[tuple[bool, str]]:
+    """check's line on the project's AGENTS.md when Claude Code does not read it: it says nothing of that itself. A
+    CLAUDE.md with text beside it may be meant so, a fact; without one the project's guide is lost, a failure."""
+    agents = project / NAMES[0]
+    guides = (project / NAMES[1], project / '.claude' / NAMES[1])
+    try:
+        if not _outside_block(agents.read_bytes().decode('utf-8-sig', errors='replace')).strip():
+            return []
+        if any(_same_file(agents, guide) for guide in guides) or _imports_agents(project):
+            return []
+        if any(_own_text(guide) for guide in guides):
+            return [(True, f'Claude Code reads {NAMES[1]} here, other tools {NAMES[0]}')]
+    except OSError:  # none there, or unreadable: nothing to say of its text
+        return []
+    shadow = shadowing_file(project)
+    if shadow is None:
+        return []
+    above = os.path.relpath(shadow, project).replace(os.sep, '/')
+    fix = 'delete that empty file' if shadow in guides else (  # own text: said above
+        'sessions.py instructions --link adds the CLAUDE.md line that loads it')
+    return [(False, f'Claude Code skips {NAMES[0]} because of {above}: {fix}')]
+
+
 def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: bool) -> list[tuple[bool, str]]:
     """CIDE #9: inside Claude Code's Bash sandbox (SANDBOX_RUNTIME=1), which .claude folders it mounts read-only, the
     commands that then need the user's own terminal, whether the global CLAUDE.md holds Sinter's sandbox rules (#21:
@@ -77,6 +127,7 @@ def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: b
         has_rules = False
     results.append((True, f'sandbox rules in {rules.as_posix()} (Sinter rules/sandbox.md)') if has_rules
                    else (False, NO_SANDBOX_RULE.format(path=rules.as_posix())))
+    results.append(_cache_check(root, env))
     if set_up:
         state = project / FILES_DIR
         if writable(state if state.exists() or state.is_symlink() else state.parent):
@@ -85,6 +136,45 @@ def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: b
         else:
             results.append((False, READ_ONLY.format(path=state.as_posix())))
     return results
+
+
+def _installed_cache(root: Path) -> str | None:
+    """The tool cache folder Sinter's install set (its record), or None."""
+    try:
+        record = json.loads((state_dir(root) / 'installed.json').read_text(encoding='utf-8'))
+        return str(record['settings']['env.XDG_CACHE_HOME']['value'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _cache_check(root: Path, env: Mapping[str, str]) -> tuple[bool, str]:
+    """Inside the sandbox: a file written, read back and removed where uv and pip keep their cache. The real proof: the
+    settings may be right and the policy still lock the folder."""
+    installed, named = _installed_cache(root), env.get('XDG_CACHE_HOME')
+    if not installed and not named:
+        return True, ('no shared tool cache folder set: name one inside the project for a tool that fails (uv: '
+                      '`cache-dir`); one for all projects: "cache" in INSTALL.md')
+    if not named:
+        return False, (f'tool caches should go to {installed}, but XDG_CACHE_HOME is not set here: restart the session; '
+                       "still so: `sinter.py install --apply` in the user's own terminal")
+    place = Path(named)
+    if not place.is_dir():
+        return False, (f'the tool cache folder {place.as_posix()} is not there for sandboxed commands: `sinter.py install '
+                       '--apply` in the user\'s own terminal makes it; if it exists there already, put "cache_access": '
+                       '"folder" in the machine list first (INSTALL.md)')
+    try:
+        handle, probe = tempfile.mkstemp(prefix='sinter-check-', dir=place)
+        try:
+            with os.fdopen(handle, 'wb') as file:
+                file.write(b'x')
+            Path(probe).read_bytes()
+        finally:
+            os.unlink(probe)
+    except OSError as error:
+        return False, (f'tool caches cannot be kept in {place.as_posix()} ({error.strerror}), so uv and pip fail or ask: '
+                       'put "cache_access": "folder" in the machine list, then `sinter.py install --apply` in the '
+                       "user's own terminal and restart (INSTALL.md)")
+    return True, f'tool caches work in {place.as_posix()}'
 
 
 def _retention_check(root: Path, path: Path, settings: dict | None, problem: str | None) -> tuple[bool, str]:
@@ -232,17 +322,18 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
         results += _spaces_checks(project, text)
         path, settings, problem = read_settings(root)
         results.append(_retention_check(root, path, settings, problem))
-        role = project_coordinator(project)
-        if role is None:
+        results += sessions_export.snapshot_check(env, project)
+        seated = project_seat(project)
+        if seated is None:
             results.append((True, 'no coordinator: sessions.py ready says what the full setup lacks'))
         else:
-            running = records is not None and holder_running(role, records)
-            results.append((True, f'coordinator: {_holder_name(root, role, records or [])}, '
-                                  + ('running' if running else 'not running')))
+            results.append((True, f'coordinator: {seated_name(root, project, seated, records or [])}, '
+                                  + seat_state(project, seated, records or [])))
         if records is not None:
             results += _transcripts_gone(root, env)
     else:
         results += sessions_style.unset_checks(project)  # inside a workspace: the folder to open, not setup
+    results += _agents_md_checks(project)
     results += _sandbox_checks(root, env, project, agreement.is_file())
     results.extend(sessions_privacy.check_lines(project, env))
     for ok, line in results:

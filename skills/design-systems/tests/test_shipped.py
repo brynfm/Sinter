@@ -1,4 +1,5 @@
 """What ships: the sinter system as installed passes verify; includes, machine lists and SKILL.md keep it reachable."""
+# testing-select: reads machines/*.json, mods/design-system/sinter/**/*, mods/sinter-extension/fonts/**/*
 import json
 
 from conftest import REPO, includes

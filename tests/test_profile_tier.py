@@ -1,6 +1,6 @@
 """`sinter.py profile` at its seam: the read-only print, and --tier's one list write followed by install.
 Confined (conftest CONFINED_PREFIXES): every home root under a temp folder; every main() call names a temp Sinter
-(machines/, rules/ with a copy of the real rules/agents.md, settings/), never this clone."""
+(machines/, rules/ with a copy of the real agents texts, settings/), never this clone."""
 import contextlib
 import io
 import json
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, installer
-from sinterlib import apply, config, extensions, harness, plan, profile_tier, update_check
+from sinterlib import apply, config, extensions, harness, on_demand, plan, profile_tier, update_check
 from sinterlib.old_names import OLD_STATE
 
 NOW = datetime(2026, 12, 19, 10, 0, 0)
@@ -26,9 +26,10 @@ class Rig:
     def __init__(self, roots, rules=('profile', 'agents')):
         self.base = roots.base
         self.sinter = roots.base / 'Sinter'
-        for folder in ('machines', 'rules', 'settings'):
+        for folder in ('machines', on_demand.SOURCE, 'settings'):
             (self.sinter / folder).mkdir(parents=True)
-        shutil.copy2(ROOT / 'rules' / 'agents.md', self.sinter / 'rules' / 'agents.md')
+        for source in ('rules/agents.md', f'{on_demand.SOURCE}/agents.md'):
+            shutil.copy2(ROOT / source, self.sinter / source)
         (self.sinter / 'rules' / 'one.md').write_text('# One\n\nText.\n', encoding='utf-8')
         (self.sinter / 'settings' / 'shared.json').write_text('{}', encoding='utf-8')
         shutil.copytree(ROOT / 'settings' / 'levels', self.sinter / 'settings' / 'levels')
@@ -51,7 +52,10 @@ class Rig:
         return self.write(self.overlay, {'base': 'home', 'profile': {'tier': tier}})
 
     def live(self) -> tuple:
-        return read(self.claude / 'settings.json'), (self.claude / config.CLAUDE_MD).read_text(encoding='utf-8')
+        return read(self.claude / 'settings.json'), self.agents_text().read_text(encoding='utf-8')
+
+    def agents_text(self) -> Path:
+        return self.claude / on_demand.CLAUDE_FOLDER / 'agents.md'
 
     def edit_claude_md(self):
         path = self.claude / config.CLAUDE_MD
@@ -75,7 +79,8 @@ class Rig:
 
     def rules(self):
         record = plan.load_record(self.claude)
-        return config.assemble_rules(config.load(self.sinter, self.env, record.machine, record))
+        context = config.load(self.sinter, self.env, record.machine, record)
+        return config.assemble_rules(context) + b''.join(want.data for want in on_demand.files(context).values())
 
 
 @pytest.fixture
@@ -106,7 +111,7 @@ def test_show_a_local_copy_names_it_and_each_rendered_field(rig):
     code, out = rig.run('profile')
     assert code == 0, out
     assert f'Profile from {config.posix(rig.copy)}:' in out
-    assert '- tier: full -> Plan tier: full: use that row set in the agents rule.' in out
+    assert '- tier: full -> Plan tier: full: use that row set.' in out
     assert '- reviews_code: false -> The user does not write or review code' in out
     assert '- languages: Python, Rust -> Languages the user knows: Python, Rust.' in out
     assert rig.snapshot() == before
@@ -170,7 +175,7 @@ def test_a_plan_is_for_the_new_level_and_writes_nothing(installed, monkeypatch, 
     else:
         code, out = installed.run('profile', '--tier', 'full')
         assert code == 0 and out.startswith(profile_tier.PLAN_ONLY + '\ntier: standard -> full in '), out
-        assert '+`full` tier' in out and '-`standard` tier' in out
+        assert f'{on_demand.CLAUDE_FOLDER}/agents.md' in out, out
         assert 'Write it: sinter.py profile --tier full --apply (' in out and 'sinter.py install --machine' not in out
     assert seen == [True] and installed.snapshot() == before
     monkeypatch.setattr(plan, 'build', build)
@@ -263,7 +268,7 @@ def test_apply_installs_the_new_row_set_and_prints_the_effort(rig):
     assert code == 0 and out.rstrip().endswith('Check: pass'), out
     assert 'The full tier runs sessions at high effort: set it with the VS Code effort control or /model, or ' \
            '"modelSettings.opus.effortLevel" in settings.json (settings.json has medium now).\n' in out
-    installed = (rig.claude / config.CLAUDE_MD).read_bytes()
+    installed = rig.agents_text().read_bytes()
     assert b'\n' + config.TIER_MARKERS['full'] in installed and b'\n' + config.TIER_MARKERS['standard'] not in installed
 
 
@@ -310,7 +315,7 @@ def test_economy_and_extended_are_listed_installed_and_named(installed, level, r
     code, out = installed.run('profile', '--tier', level, '--apply')
     assert code == 0 and out.rstrip().endswith('Check: pass'), out
     assert read(installed.overlay)['profile'] == {'tier': level} and installed.level() == level
-    assert f'\n`{row_set}` tier' in (installed.claude / config.CLAUDE_MD).read_text(encoding='utf-8') and said in out
+    assert f'\n`{row_set}` tier' in installed.agents_text().read_text(encoding='utf-8') and said in out
     assert 'Way back: python sinter.py profile --tier standard --apply (' in out
     assert not update_check.apply_lock_path(installed.env).exists()
 
@@ -393,14 +398,14 @@ def test_an_install_cut_off_by_the_user_puts_the_list_back(installed, monkeypatc
 
 
 class CutOff:
-    """apply.write_bytes that fails at CLAUDE.md, after settings.json, while `on`."""
+    """apply.write_bytes that fails at the compacting text, after the agents text, while `on`."""
 
     def __init__(self, monkeypatch):
         self.on, self.real = True, apply.write_bytes
         monkeypatch.setattr(apply, 'write_bytes', self)
 
     def __call__(self, path, data):
-        if self.on and path.name == config.CLAUDE_MD:
+        if self.on and path.parts[-3:] == ('sinter', 'rules', 'compacting.md'):
             raise OSError('disk full')
         self.real(path, data)
 
@@ -411,7 +416,7 @@ WAYS = ('Finish it: python sinter.py profile --tier economy --apply. Or undo it:
 
 @pytest.fixture
 def stopped(confine_roots, monkeypatch):
-    """A full install at `full` with the shipped settings, then a change to economy cut off after settings.json."""
+    """A full install at `full` with the shipped settings, then a change to economy cut off after the agents text."""
     monkeypatch.setattr(extensions, 'apply', lambda *args: ([], True))
     rig = Rig(confine_roots, rules=('profile', 'agents', 'compacting'))
     kind = read(rig.kind)
@@ -419,7 +424,8 @@ def stopped(confine_roots, monkeypatch):
     rig.write(rig.kind, kind)
     for name in ('hooks', 'agents'):
         shutil.copytree(ROOT / name, rig.sinter / name, ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-    shutil.copy2(ROOT / 'rules' / 'compacting.md', rig.sinter / 'rules')
+    for folder in ('rules', on_demand.SOURCE):
+        shutil.copy2(ROOT / folder / 'compacting.md', rig.sinter / folder)
     shutil.copy2(ROOT / 'settings' / 'shared.json', rig.sinter / 'settings')
     rig.record('home')
     code, out = rig.run('profile', '--tier', 'full', '--apply')

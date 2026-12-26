@@ -1,13 +1,14 @@
 """Run-time terms for the privacy scanner (j277; spec D11): this machine's user, host, home, global git identity,
-remote URLs and (publish only) their owners. Stdlib only; privacy_scan re-exports every public name."""
+remote URLs and (publish only) their owners. Stdlib and git_start only; privacy_scan re-exports every public name."""
 from __future__ import annotations
 
 import os
 import re
 import socket
-import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+import git_start
 
 GENERIC_TERMS = frozenset({'root', 'user', 'admin', 'administrator', 'localhost', 'runner'})  # leak nothing
 # Mail hosts anyone uses, and reserved names (RFC 2606): their domain says nothing about the owner.
@@ -50,8 +51,7 @@ def _global_config(repo: Path, key: str) -> list[str]:
     env = {key: value for key, value in os.environ.items()
            if key.upper() not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_EXTERNAL_DIFF')}
     try:
-        done = subprocess.run(['git', 'config', '--global', '--includes', '--get-all', key], cwd=repo,
-                              capture_output=True, env=env)
+        done = git_start.git(repo, 'config', '--get-all', '--global', '--includes', key, seconds=None, env=env)
     except OSError as error:
         raise ScanFailed(f'git did not run: {error}') from error
     if done.returncode not in (0, 1):

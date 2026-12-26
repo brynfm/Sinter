@@ -1,12 +1,12 @@
 // j631 D4: the user's answer, relayed, is recorded by the coordinator's own conversation alone (`sessions.py ask
-// --for S --answer ID --text WORDS`). A subagent carries its session's identity, so sessions.py cannot tell it apart:
-// its call is refused here, before it runs. Pure; register.ts denies on it. A word match on the command: it stops a
-// slip, not a determined caller (an argv built in `python -c`, a script file, or no mod at all get past); the rule
-// itself is remote.md's "never from an agent".
+// --for S --answer ID --text WORDS`), and so is its own choice for the user (`--decide ID`). A subagent carries its
+// session's identity, so sessions.py cannot tell it apart: its call is refused here, before it runs. Pure; register.ts
+// denies on it. A word match on the command: it stops a slip, not a determined caller (an argv built in `python -c`, a
+// script file, or no mod at all get past); the rule itself is remote.md's and decide.md's "never from an agent".
 
 import { SESSIONS_TOOL, isShellTool } from './sessionstool.ts'
 
-export const AGENT_ANSWER_DENY = "Only the coordinator's own conversation records the user's answer: tell your caller."
+export const AGENT_ANSWER_DENY = "Only the coordinator's own conversation records the user's answer or decides for the user: tell your caller."
 
 // An option word: `--answer`, `--answer=a3`, or a prefix argparse takes (`--ans`).
 const isOption = (word: string, option: string) => {
@@ -22,7 +22,8 @@ export const answersByAgent = (e: { tool: string; agentId?: string; command?: un
   else if (e.tool === SESSIONS_TOOL && Array.isArray(e.args))
     words = e.args.filter((word): word is string => typeof word === 'string')
   else return false
-  return words.includes('ask') && words.some(w => isOption(w, '--answer')) && words.some(w => isOption(w, '--text'))
+  const has = (option: string) => words.some(word => isOption(word, option))
+  return words.includes('ask') && (has('--decide') || (has('--answer') && has('--text')))
 }
 
 // j377 I1: `spoke --typed` stamps the user's typed prompt; a relayed answer's board line then ages off once shown. The

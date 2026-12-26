@@ -1,33 +1,38 @@
-"""The autonomous mode's files in the project (j68, spec 2026-11-10 D2, D3; T3): the root CLAUDE.md's decision section,
-written from autonomous.md and removed only when unedited, and the pre-push secret scan hook (privacy_hooks' pre-push
-shim, j277 spec D7), installed, and removed only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the
-switch is sessions_autonomous. Part of sessions.py, one module per area (j207)."""
+"""The autonomous mode's files in the project: the decision section in the project's
+instruction file (AGENTS.md or CLAUDE.md: instruction_files picks it), written from autonomous.md and removed only
+when unedited, and the pre-push secret scan hook (privacy_hooks' pre-push shim), installed, and removed
+only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the switch is
+sessions_autonomous. Part of sessions.py, one module per area."""
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import os
-import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import privacy_hooks  # the hook shims (spec D7): mode autonomous installs pre-push through them
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from instruction_files import BothHold, NAMES, SHADOWING, _same_file, instruction_files, new_section_file, other_holder, \
+    section_file, shadowing_file
+from instruction_files import locate as _locate, normal as _normal, split as _split
 from outside_hook_privacy import ConfigUnreadable, read_config
 from privacy_commits import mode_of
 from sessions_base import Refusal
 from sessions_coordination import _project_lock
 from sessions_files import _reading
 from sessions_mode import ATTENDED, AUTONOMOUS, read_mode
+from sessions_own_folder import outside_problem, refuse_outside
+from sessions_own_store import refuse_foreign_store, store_problem
 
 TEMPLATE_PATH = Path(__file__).with_name('autonomous.md')
 HEADING = '## Decisions: autonomous project'
 WRITTEN_KEY = 'sectionWritten'  # settings key: hash of the autonomous section as written (N3)
 CLAUDE_MD = 'CLAUDE.md'
-CLAUDE_MD_LOCK = 'claude-md.lock'
-_BOM = b'\xef\xbb\xbf'
-CHANGED = 'CLAUDE.md changed under me: run again'
+CLAUDE_MD_LOCK = 'claude-md.lock'  # in the project folder: one lock covers both instruction files
+CHANGED = '{name} changed under me: run again'
+BOTH_HOLD = '{first} and {second} both hold {heading}: keep one'
 EDITED_REFUSED = 'edited by hand: run with --rewrite to replace it'
 EDITED_KEPT = 'edited by hand: remove it yourself'
 SCANNER_PATH = privacy_hooks.HOOKS_PY  # the shim runs it; pre-push with privacy off = prepush_scan's path (P15)
@@ -37,20 +42,116 @@ NO_GIT = ('mode autonomous needs git: the project is not a git repository, or gi
           'scan cannot be installed.')
 
 
-def template_text() -> str:
-    """The section `mode autonomous` writes (autonomous.md, beside this script)."""
-    return TEMPLATE_PATH.read_text(encoding='utf-8')
+def template_text(path: Path | None = None) -> str:
+    """The section a switch writes: `path`, beside this script; none given: autonomous.md, `mode autonomous`'s."""
+    return (path or TEMPLATE_PATH).read_text(encoding='utf-8')
 
 
 def mode_label(root: Path) -> str:
-    """The mode as `mode` and the board header show it: autonomous, with the CLAUDE.md section's integrity and
+    """The mode as `mode` and the board header show it: autonomous, with the section's integrity and
     ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say). Attended with a
-    section still in CLAUDE.md (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
+    section still in an instruction file (kept as edited by hand): `attended (section left)`, the section still
+    grants (D3)."""
     if read_mode(root) == ATTENDED:
-        return f'{ATTENDED} (section left)' if section_state(root / CLAUDE_MD, '') != 'missing' else ATTENDED
-    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root, WRITTEN_KEY))
+        return f'{ATTENDED} (section left)' if project_state(root, '') != 'missing' else ATTENDED
+    state = project_state(root, template_text(), _written_hash(root, WRITTEN_KEY))
     label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
     return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
+
+
+def both_text(both: BothHold) -> str:
+    return BOTH_HOLD.format(first=both.paths[0].name, second=both.paths[1].name, heading=both.heading)
+
+
+def project_file(root: Path, heading: str = HEADING) -> Path:
+    """The file a writer puts `heading`'s section in (instruction_files.section_file); both instruction files
+    holding it -> Refusal naming both: a writer never picks one of two. One that cannot be read: refused too."""
+    try:
+        return section_file(root, heading)
+    except BothHold as both:
+        raise Refusal(both_text(both)) from None
+    except OSError as error:
+        raise Refusal(_unread_text(error)) from None
+
+
+def _unread_text(error: OSError) -> str:
+    name = Path(error.filename).name if error.filename else ' or '.join(NAMES)
+    return f'{name} cannot be read ({error.strerror or error})'
+
+
+def _imports_agents(root: Path) -> bool:
+    """A Claude Code file in `root` imports its AGENTS.md (`@AGENTS.md`): loaded after all."""
+    for name in SHADOWING:
+        wanted = '@' + os.path.relpath(root / NAMES[0], (root / name).parent).replace(os.sep, '/')
+        with contextlib.suppress(OSError):
+            words = (root / name).read_bytes().decode('utf-8-sig', errors='replace').replace('@./', '@').split()
+            if wanted in words:
+                return True
+    return False
+
+
+def skipped_text(root: Path, heading: str, named: str) -> str | None:
+    """`heading`'s section stands in an AGENTS.md Claude Code skips (a CLAUDE.md came later): it binds no Claude
+    session. The words of the problem and its fix, else None. `named`: the block as the message calls it."""
+    try:
+        path = section_file(root, heading)
+        if path.name != NAMES[0] or project_state(root, '', heading=heading) == 'missing':
+            return None
+    except (BothHold, OSError):
+        return None
+    shadow = shadowing_file(root)
+    if shadow is None or _imports_agents(root):
+        return None
+    beside = os.path.relpath(shadow, root).replace(os.sep, '/')
+    return (f'{named} is in {NAMES[0]}, which Claude Code skips because of {beside}: cut the block out of '
+            f'{NAMES[0]}, the fix then writes it to {CLAUDE_MD}')
+
+
+def block_problem(root: Path, heading: str, named: str) -> str | None:
+    """What the check says of a block that should be there: an instruction file that cannot be read, the block gone, or
+    skipped (skipped_text); None when it stands where it is loaded."""
+    for path in instruction_files(root):
+        try:
+            path.read_bytes()
+        except OSError as error:
+            return f'{_unread_text(error)}, so {named} is not checked'
+    if project_state(root, '', heading=heading) == 'missing':
+        return f'{named} is gone from {file_label(root, heading)}'
+    return skipped_text(root, heading, named)
+
+
+def project_state(root: Path, template: str, written: str | None = None, heading: str = HEADING) -> str:
+    """section_state of `heading`'s section in the project's instruction files. Both holding it, or a file that cannot
+    be read -> `edited`: present (a reader keeps what the section turns on, privacy included), never `same`."""
+    try:
+        return section_state(section_file(root, heading), template, written, heading)
+    except (BothHold, OSError):
+        return 'edited'
+
+
+def file_label(root: Path, heading: str) -> str:
+    """The file name a message gives for `heading`'s section: the one it is in or goes to; both -> both names."""
+    try:
+        return section_file(root, heading).name
+    except BothHold as both:
+        return f'{both.paths[0].name} and {both.paths[1].name}'
+    except OSError:  # one cannot be read: either may hold it
+        return ' or '.join(NAMES)
+
+
+def both_refusals(root: Path, headings: tuple[str, ...]) -> list[str]:
+    """BOTH_HOLD for each heading both instruction files hold, a file that cannot be read and one that leads out of the
+    project: a writer refuses before it writes anything."""
+    refusals: list[str] = []
+    for heading in headings:
+        try:
+            if problem := outside_problem(root, section_file(root, heading)):
+                refusals.append(problem)
+        except BothHold as both:
+            refusals.append(both_text(both))
+        except OSError as error:
+            refusals.append(_unread_text(error))
+    return list(dict.fromkeys(refusals))
 
 
 # -- the pre-push hook (j68 T3) ------------------------------------------------------------------------------------
@@ -59,6 +160,7 @@ def mode_label(root: Path) -> str:
 def hooks_dir(project: Path) -> Path | None:
     """The folder git runs this project's hooks from (`git rev-parse --git-path hooks`: honours core.hooksPath and
     worktrees); None when git is absent or says nothing usable."""
+    # Not through git_start: it points core.hooksPath at nothing for every question, and git would answer with that.
     try:  # git writes UTF-8, never the locale code page; bytes that are not UTF-8 say nothing
         done = subprocess.run(['git', 'rev-parse', '--git-path', 'hooks'], cwd=project, capture_output=True,
                               stdin=subprocess.DEVNULL, timeout=5)
@@ -106,6 +208,7 @@ def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
     while installing. P15: privacy off gains no commit hook, so pre-push only."""
     if hooks_dir(project) is None:
         raise Refusal(NO_GIT)
+    refuse_foreign_store(project)
     declined: list[privacy_hooks.Change] = []
 
     def new_file_only(change: privacy_hooks.Change) -> bool:
@@ -140,7 +243,7 @@ def remove_hook(project: Path) -> str:
     say where hooks live, a file changed while removing, or git still runs ours (lines pasted by hand, a shared folder
     or a link kept); else `none` (absent, foreign, or privacy mode keeps it). A guarded line in a work-tree hook
     stays: it passes without the shim."""
-    if hooks_dir(project) is None:
+    if hooks_dir(project) is None or store_problem(project) is not None:
         return 'unknown'
     if _privacy_keeps(project):
         return 'none'
@@ -153,59 +256,6 @@ def remove_hook(project: Path) -> str:
     except privacy_hooks.HooksRefused:
         return 'unknown'
     return 'removed' if was == 'ours' else 'none'
-
-
-def _normal(text: str) -> list[str]:
-    """Lines as compared: CRLF as LF, each line's trailing spaces cut, blank lines at the end dropped."""
-    lines = [line.rstrip() for line in text.replace('\r\n', '\n').split('\n')]
-    while lines and not lines[-1]:
-        lines.pop()
-    return lines
-
-
-def _split(data: bytes) -> tuple[bytes, bytes, bytes]:
-    """(BOM or b'', the rest, the file's line ending: CRLF when any line has it, else LF)."""
-    bom = _BOM if data.startswith(_BOM) else b''
-    body = data[len(bom):]
-    return bom, body, b'\r\n' if b'\r\n' in body else b'\n'
-
-
-_TOP_HEADING = re.compile(rb'##?(?:[ \t]|$)')  # `# ` or `## ` ends the section; `### ` stays inside
-
-
-def _locate(body: bytes, heading_text: str = HEADING) -> tuple[tuple[int, int, bool] | None, int]:
-    """The first section in `body`: (its heading line's offset, the offset after its last non-blank line, runs to
-    EOF), None when absent; and how many heading lines the file holds (2+ = a copy: `edited`, T2-M2). Lines inside a
-    ``` or ~~~ fence are text, never a heading (T2-M1). Blank lines after it stay outside: bytes outside the section
-    are never touched. `heading_text`: the section's heading line (the autonomous one, or a privacy block's)."""
-    heading = heading_text.encode('utf-8')
-    offset, end, copies = 0, 0, 0
-    start: int | None = None
-    found: tuple[int, int, bool] | None = None
-    fence: bytes | None = None
-    for line in body.splitlines(keepends=True):
-        bare = line.rstrip(b'\r\n')
-        unindented = bare.lstrip(b' ')
-        marker = unindented[:3] if len(bare) - len(unindented) <= 3 else b''
-        inside = start is not None and found is None
-        if fence is not None or marker in (b'```', b'~~~'):
-            fence = None if fence is not None and marker == fence else fence or marker
-            if inside:
-                end = offset + len(line)
-        elif bare.rstrip() == heading:
-            copies += 1
-            if start is None:
-                start, end = offset, offset + len(line)
-            elif inside:
-                found = (start, end, False)
-        elif start is not None and inside and _TOP_HEADING.match(bare):
-            found = (start, end, False)
-        elif inside and bare.strip():
-            end = offset + len(line)
-        offset += len(line)
-    if start is not None and found is None:
-        found = (start, end, True)
-    return found, copies
 
 
 def section_hash(template: str) -> str:
@@ -274,15 +324,48 @@ def _seen(path: Path) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
+def _chosen_elsewhere(path: Path, data: bytes | None, heading: str) -> bool:
+    """A new section bound for `path`, chosen outside the lock, while an instruction file that appeared since makes
+    another one the choice."""
+    if path.name not in NAMES or (data is not None and _locate(_split(data)[1], heading)[0] is not None):
+        return False
+    chosen = new_section_file(path.parent)
+    return chosen.name != path.name and not _same_file(path, chosen)
+
+
+def _link_again(target: Path, pair: Path, temporary: Path) -> None:
+    """`pair` a hard link of `target` again. Failed: said, never raised, as `target` is written."""
+    try:
+        os.link(target, temporary)
+        os.replace(temporary, pair)
+    except OSError as error:
+        print(f'{target.name} is written, but {pair.name} is no longer the same file ({error.strerror or error}): '
+              f'link it to {target.name} again, else it keeps the old text')
+
+
 def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, bytes | None]],
-                    before_write: Callable[[], None] | None) -> str:
-    """Read-modify-write `path` under the project's own CLAUDE.md lock. `change(bytes, or None: no file)` gives
+                    before_write: Callable[[], None] | None, heading: str | None = None) -> str:
+    """Read-modify-write `path` under the project's own instruction-file lock. `change(bytes, or None: no file)` gives
     (result, the new bytes; None: leave the file; b'': delete it), computed whole before anything is written; a
-    file changed since it was read is refused untouched. `before_write`: the tests' change in between."""
+    file changed since it was read is refused untouched. `heading`: the other instruction file holding that section
+    is refused under the lock (two writers never leave it in both). A linked pair stays linked. `before_write`: the
+    tests' change in between."""
+    refuse_outside(path.parent, path)
     linked = path.is_symlink()
+    pair = next((path.with_name(name) for name in NAMES if path.name in NAMES and name != path.name and
+                 _same_file(path, path.with_name(name))), None)
     target = path.resolve() if linked else path  # T2-M4: through a link to its target; os.replace keeps the link
     with _project_lock(path.parent, CLAUDE_MD_LOCK,
-                       'CLAUDE.md is busy (another write holds it): try again in a moment.'):
+                       f'{path.name} is busy (another write holds it): try again in a moment.'):
+        if heading is not None:
+            try:
+                other = other_holder(path, heading)
+            except OSError as error:
+                raise Refusal(f'the other instruction file beside {path.name} cannot be read '
+                              f'({error.strerror or error}): run again.') from None
+            if other is not None:
+                first, second = sorted((path, other), key=lambda item: item.name)
+                raise Refusal(BOTH_HOLD.format(first=first.name, second=second.name, heading=heading))
         seen = _seen(target)
         try:
             data: bytes | None = target.read_bytes()
@@ -291,29 +374,37 @@ def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, byte
         result, new = change(data)
         if new is None:
             return result
+        if heading is not None and _chosen_elsewhere(path, data, heading):
+            raise Refusal(CHANGED.format(name=path.name))
         if before_write is not None:
             before_write()
         if _seen(target) != seen:
-            raise Refusal(CHANGED)
-        if not new and not linked:  # a linked target is emptied, never deleted: it was not made for the section
+            raise Refusal(CHANGED.format(name=path.name))
+        if not new and not linked and pair is None:  # a linked file is emptied, never deleted: not made for the section
             path.unlink()
             return result
         temporary = target.with_name(f'{target.name}.{os.getpid()}.tmp')
         try:
-            temporary.write_bytes(new)
+            temporary.unlink(missing_ok=True)
+            with open(temporary, 'xb') as handle:  # its name can be guessed: a link waiting there is not followed
+                handle.write(new)
             os.replace(temporary, target)
         except OSError as error:
-            raise Refusal(f'CLAUDE.md could not be written ({error.strerror or error}): run again.') from None
+            raise Refusal(f'{path.name} could not be written ({error.strerror or error}): run again.') from None
+        else:
+            if pair is not None and not linked and not pair.is_symlink():  # a hard link: the replace split it
+                _link_again(target, pair, temporary)
         finally:
-            temporary.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):  # a folder or a held file there: the refusal above says so
+                temporary.unlink(missing_ok=True)
     return result
 
 
 def write_section(path: Path, template: str, rewrite: bool = False,
                   before_write: Callable[[], None] | None = None, written: str | None = None,
                   heading: str = HEADING) -> str:
-    """Put the template's section in CLAUDE.md: appended when absent (a new file holds it alone), in the file's line
-    ending, after one separating line ending. `written` (appended), `same` (already equal: file untouched),
+    """Put the template's section in `path` (project_file picks it): appended when absent (a new file holds it
+    alone), in the file's line ending, after one separating line ending. `written` (appended), `same` (already equal: file untouched),
     `replaced` (an older template's, `written` = its hash; an edited one only with `rewrite`), or `refused-edited`
     (file untouched)."""
     lines = _normal(template)
@@ -330,7 +421,7 @@ def write_section(path: Path, template: str, rewrite: bool = False,
             return 'refused-edited', None
         return 'replaced', bom + body[:found[0]] + section + body[found[1]:]
 
-    return _edit_claude_md(path, change, before_write)
+    return _edit_claude_md(path, change, before_write, heading)
 
 
 def remove_section(path: Path, template: str, before_write: Callable[[], None] | None = None,
@@ -350,7 +441,7 @@ def remove_section(path: Path, template: str, before_write: Callable[[], None] |
         start, end, at_eof = found
         return 'removed', bom + body[:start - _separator(body[:start], at_eof)] + body[end:]
 
-    return _edit_claude_md(path, change, before_write)
+    return _edit_claude_md(path, change, before_write, heading)
 
 
 def _read_or_none(path: Path) -> bytes | None:
@@ -361,7 +452,7 @@ def _read_or_none(path: Path) -> bytes | None:
 
 
 def _put_back(path: Path, wrote: bytes | None, original: bytes | None) -> None:
-    """N1: a failed switch puts CLAUDE.md back as it was, unless changed since this run wrote `wrote`."""
+    """N1: a failed switch puts the file back as it was, unless changed since this run wrote `wrote`."""
     def change(data: bytes | None) -> tuple[str, bytes | None]:
         return ('put back', b'' if original is None else original) if data == wrote else ('left', None)
 

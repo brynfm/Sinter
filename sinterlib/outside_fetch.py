@@ -50,6 +50,7 @@ def look(row: Row, caps: Caps, now: datetime, get: Get, work: Path, pinned: str 
     found = place.repository
     if row.carried == 'plugin' and place.marketplace:  # a machine takes it from a checkout of the marketplace's head
         _refuse_rewritten(place.marketplace, (place.marketplace.head(),))
+        refuse_unsafe(place.marketplace.files(place.marketplace.head()))  # a twin of its folder changes nothing inside it
     entry_moved = _entry_moved(row, place, pinned)
     head = place.tip if entry_moved else place.head
     if pinned == head and _place_at(row, place, pinned) not in ('', _address(place)):
@@ -93,45 +94,46 @@ def _place(row: Row, work: Path) -> _Place:
     url, commit, folder = _source(row, found, found.head())
     if not commit:
         return _Place(found, found.last_change(folder), found.head(), f'{folder}/', found, True)
+    if row.carried == 'plugin':  # its entry can change while the commit it names stays, and nothing keeps the one last read
+        raise Refusal('carried as a plugin from a repository of its own')
     plugin = repository(work, url)
     if not plugin.bring(commit):
         raise Refusal('the commit its marketplace names is not in its repository')
     return _Place(plugin, commit, commit, f'{folder}/' if folder else '', found)
 
 
-def _entry(row: Row, marketplace: Repository, commit: str) -> tuple[dict, str]:
-    """What the marketplace says of the plugin at `commit`, and the folder it says its own plugins stand in."""
+def _entry(row: Row, marketplace: Repository, commit: str) -> dict:
+    """What the marketplace says of the plugin at `commit`. A list with a root of its own for plugins is held: which
+    sources a machine puts it before is not known."""
     listed = marketplace.files(commit).get(MARKETPLACE)
     if listed is None or listed.mode in LINK_MODES:
         raise Refusal('no marketplace list upstream')
     try:
         whole = json.loads(marketplace.contents([listed.blob])[listed.blob])
-        root = (whole.get('metadata') or {}).get('pluginRoot') or ''
+        has_root = 'pluginRoot' in whole or 'pluginRoot' in (whole.get('metadata') or {})
         found = [plugin for plugin in whole['plugins'] if plugin['name'] == row.name and 'source' in plugin]
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         raise Refusal('a marketplace list that cannot be read') from None
+    if has_root:
+        raise Refusal('its marketplace sets pluginRoot')
     if len(found) != 1:
         raise Refusal('not one entry in its marketplace')
-    return found[0], _folder(root) if root else ''
+    return found[0]
 
 
 def _source(row: Row, marketplace: Repository, at: str) -> tuple[str, str, str]:
     """The plugin's repository, the commit the marketplace names and its folder; commit '' = in the marketplace itself."""
-    entry, root = _entry(row, marketplace, at)
-    source = entry['source']
-    if isinstance(source, str) and (source.startswith('./') or root):
-        return marketplace.url, '', '/'.join(filter(None, (root, _folder(source))))
+    source = _entry(row, marketplace, at)['source']
+    if isinstance(source, str) and source.startswith('./'):
+        return marketplace.url, '', _folder(source)
     if isinstance(source, dict) and COMMIT.fullmatch(str(source.get('sha'))) and ADDRESS.fullmatch(str(source.get('url'))):
         return source['url'], source['sha'], _folder(source['path']) if source.get('path') else ''
     raise Refusal('a marketplace entry without an exact commit')
 
 
 def _entry_file(row: Row, place: _Place, commit: str) -> bytes:
-    """The entry beside the plugin's `commit`, without the commit it names: that one is the version."""
-    entry, root = _entry(row, place.marketplace, commit if place.is_inside else place.marketplace.head())
-    entry = {**entry, **({'pluginRoot': root} if root else {})}
-    if isinstance(entry['source'], dict):
-        entry['source'] = {name: value for name, value in entry['source'].items() if name != 'sha'}
+    """The entry in the marketplace's own `commit`: only a plugin that stands there is carried as one."""
+    entry = _entry(row, place.marketplace, commit)
     return (json.dumps(entry, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8', 'surrogatepass')
 
 
@@ -140,12 +142,16 @@ def _address(place: _Place) -> str:
 
 
 def _place_at(row: Row, place: _Place, commit: str) -> str:
-    """The repository and folder the marketplace named for `commit`; '' = not known. A plugin's own repository does not
-    say it: only what was settled of that commit does."""
+    """The repository and folder the version in use was settled in; '' = not known, so all of it counts as new. Never from
+    a list found at the commit: one of the plugin's own repository can hold a list and a folder its author made up."""
     if row.channel != 'plugin':
         return _address(place)
-    if not place.is_inside:
-        return row.places.get(commit, '')
+    settled = row.places.get(commit, '')
+    return '' if place.is_inside and settled == _address(place) != _listed_at(row, place, commit) else settled
+
+
+def _listed_at(row: Row, place: _Place, commit: str) -> str:
+    """The folder the marketplace's list names at `commit`; '' = none that can be read."""
     if not place.repository.bring(commit):
         return ''
     try:
@@ -216,9 +222,9 @@ def trees(row: Row, old: str, take: Candidate, get: Get, work: Path, old_hash: s
     found = place.repository
     whole = _inside(place, take.version)
     new = _listing(row, place, take.version)
-    if place.is_inside and _place_at(row, place, take.version) != _address(place):
+    if place.is_inside and _listed_at(row, place, take.version) != _address(place):
         raise Refusal('its marketplace names another folder since that version')
-    refuse_unsafe(new if row.carried == 'copy' else whole)
+    refuse_unsafe(found.files(take.version))  # of the whole commit: on a disk a file can land in a folder it does not name
     known = found.bring(old)
     _refuse_rewritten(found, (old, take.version) if known else (take.version,))
     # A pin upstream no longer has: everything counts as new.

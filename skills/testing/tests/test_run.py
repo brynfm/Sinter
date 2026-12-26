@@ -6,16 +6,15 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
 import testing
 import testing_records
 import testing_argv
+import testing_peak
 
 WINDOWS = os.name == 'nt'
 T0 = '2026-10-01T12:00:00Z'
@@ -71,13 +70,16 @@ def project(repo, simple_map, tmp_path, monkeypatch):
     data = simple_map()
     for target in data['targets']:
         target['command'] = ['{python}', f'{target["name"]}/t.py']
-    repo.write_map(data)
-    repo.write('a/t.py', script('a'))
-    repo.write('b/t.py', script('b'))
-    repo.write('a/x.py')
-    repo.write('b/y.py')
-    repo.write('docs/x.md')
-    repo.commit()
+
+    def build() -> None:
+        repo.write_map(data)
+        repo.write('a/t.py', script('a'))
+        repo.write('b/t.py', script('b'))
+        repo.write('a/x.py')
+        repo.write('b/y.py')
+        repo.write('docs/x.md')
+        repo.commit()
+    repo.start_from('project', build)
     return Project(repo, data, tmp_path, monkeypatch)
 
 
@@ -447,36 +449,38 @@ def test_a_failure_prints_the_failing_tests_names_before_the_tail(project):
     assert 'pass line 39' in result.out and 'pass line 05' not in result.out  # the tail stays 20 lines
 
 
-def test_timeout_records_fail_reason_timeout(project, tmp_path):
-    # No clock bound tight enough to fail on a loaded machine: flaked 5.47 s vs 4.5 s, 2026-10-30.
-    heartbeat, beats = tmp_path / 'heartbeat.py', tmp_path / 'beats'
-    heartbeat.write_text("import sys, time\n"
-                         "for _ in range(300):\n"
-                         "    with open(sys.argv[1], 'a') as beats:\n"
-                         "        beats.write('x')\n"
-                         "    time.sleep(0.1)\n", encoding='utf-8')
-    body = ("import subprocess\n"
-            f"subprocess.Popen([sys.executable, {str(heartbeat)!r}, {str(beats)!r}],"
-            " creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
-            "time.sleep(60)")
-    project.repo.write('a/t.py', script('a', body=body))
-    project.data['targets'][0]['timeout_seconds'] = 3
+def test_one_timeout_leaves_the_other_targets_to_run_and_a_second_stops_the_rest(project, tmp_path):
+    """Faults: one tight limit throws away what every later target would have said; on a starved machine every target
+    runs into its limit, one after the other; a timed out target's own children live on, or the run waits for them."""
+    child = tmp_path / 'child.txt'
+    sleeper = ("import subprocess\n"
+               "child = subprocess.Popen([sys.executable, '-S', '-c', 'import time; time.sleep(60)'],"
+               " creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
+               f"open({str(child)!r}, 'w').write(str(child.pid))\n"
+               "time.sleep(60)")
+    for name in 'cd':
+        project.data['targets'].append({'name': name, 'paths': [f'{name}/**'], 'command': ['{python}', f'{name}/t.py']})
+    for index, seconds in ((0, 4), (2, 1)):  # a: Python and its child both start in it, c
+        project.data['targets'][index]['timeout_seconds'] = seconds
+    project.repo.write('a/t.py', script('a', body=sleeper))
+    project.repo.write('c/t.py', script('c', body='time.sleep(60)'))
+    project.repo.write('d/t.py', script('d'))
     project.set_map()
-    started = time.monotonic()
-    result = project.run('--since', 'HEAD')
-    elapsed = time.monotonic() - started
-    assert result.code == 1, result.out
-    failed = line_of('FAIL', 'a', result.out)
+    began = time.monotonic()
+    result = project.run('--files', 'a/x.py', 'b/y.py', 'c/z.py', 'd/z.py')
+    assert time.monotonic() - began < 35  # both sleep 60
+    assert result.code == 1 and 'STOPPED: a, c timed out; not run: d' in result.out, result.out
     # The cause is named: a timeout on a loaded machine must not read as a test failure (final review I2).
-    assert failed and 'timed out after 3 s: raise timeout_seconds if the machine was busy' in failed, result.out
-    assert elapsed < 30  # the run did not wait for the child's 60 s
-    line = project.lines()[-1]
+    assert 'timed out after 4 s: raise timeout_seconds if the machine was busy' in line_of('FAIL', 'a', result.out)
+    assert line_of('PASS', 'b', result.out) and 'd' not in project.ran(), result.out
+    line = next(line for line in project.lines() if line.get('target') == 'a')
     assert line['reason'] == 'timeout' and line['passed'] is False and line['exit'] is None
-    assert beats.exists(), 'the grandchild never started: this run proves nothing'
-    time.sleep(0.3)
-    size = beats.stat().st_size
-    time.sleep(1)
-    assert beats.stat().st_size == size  # the grandchild died with the tree
+    pid = int(child.read_text())  # missing: the child never started, this run proves nothing
+    deadline = time.monotonic() + 10
+    while testing._pid_running(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not testing._pid_running(pid)
+
 
 
 def run_lines(project) -> list[dict]:
@@ -545,7 +549,7 @@ def test_a_junit_report_with_no_test_cases_is_a_failure_never_reused(project):
     assert ok.code == 0 and line_of('PASS', 'a', ok.out), ok.out
 
 
-def test_each_target_gets_its_own_basetemp_in_the_temp_folder(project):
+def test_each_target_gets_its_own_basetemp_in_the_temp_folder(project, own_temp):
     # j304: pytest's shared temp cleanup was billed to whichever target ran next; each target now owns one folder.
     # pytest makes --basetemp without parents: the runner must have made <folder>/tmp before the command starts.
     body = ("open(os.environ['RAN_LOG'] + '.' + sys.argv[1], 'w', encoding='utf-8')"
@@ -559,7 +563,7 @@ def test_each_target_gets_its_own_basetemp_in_the_temp_folder(project):
     assert result.code == 0, result.out + result.err
     seen = {name: (project.tmp / f'ran.txt.{name}').read_text(encoding='utf-8') for name in ('a', 'b')}
     # Under the system temp folder: tests that guard real data (sessions_files) accept only temp paths.
-    base = Path(tempfile.gettempdir()) / 'sinter-tests' / project.folder.name
+    base = own_temp / 'sinter-tests' / project.folder.name
     assert seen == {name: f'{base / name} True' for name in ('a', 'b')}
 
 
@@ -998,6 +1002,8 @@ def test_full_command_edit_ends_cover_reuse(project):
     with_full_command(project, 'all')
     project.repo.write('a/x.py', 'changed\n')
     assert project.run('--full').code == 0
+    [line] = [line for line in project.lines() if line['target'] == 'full']
+    assert line['peak_rss_bytes'] or testing_peak.psutil is None, line  # what lets a later one share the machine
     assert line_of('REUSED', 'a', project.run('--since', 'HEAD').out)
     project.data['full']['command'] = ['{python}', 'ci/full.py', '--edited']
     project.set_map()
@@ -1237,18 +1243,6 @@ def test_a_failing_matched_target_still_exits_1_with_unmatched_paths(project):
     assert project.run('--since', 'HEAD').code == 1
 
 
-def test_a_timeout_stops_the_remaining_targets(project):
-    project.repo.write('a/t.py', script('a', body='time.sleep(60)'))
-    project.data['targets'][0]['timeout_seconds'] = 2
-    project.set_map()
-    project.repo.write('b/y.py', 'changed\n')
-    started = time.monotonic()
-    result = project.run('--files', 'a/x.py', 'b/y.py')
-    assert result.code == 1 and 'timed out' in (line_of('FAIL', 'a', result.out) or ''), result.out
-    assert 'STOPPED' in result.out and 'b' in result.out.split('not run:')[1], result.out
-    assert project.ran() == ['a'] and time.monotonic() - started < 30
-
-
 def test_a_tier_full_target_waits_for_the_full_tier_on_its_inputs_but_its_own_paths_select_it(project):
     project.data['targets'][1].update(tier='full', inputs=['shared/**'])
     project.set_map()
@@ -1323,7 +1317,8 @@ def test_a_lock_with_no_readable_pid_is_judged_by_age_only(project):
     assert result.code == 75 and project.ran() == [], result.out
 
 
-def test_a_lock_still_being_deleted_is_waited_for_not_run_past(tmp_path, monkeypatch):
+@pytest.mark.parametrize('seen', [True, False], ids=['still there', 'gone before the look'])
+def test_a_lock_still_being_deleted_is_waited_for_not_run_past(tmp_path, monkeypatch, seen):
     # j584: Windows answers PermissionError, not FileExistsError, to an exclusive create while the last holder's lock is
     # delete-pending (about 1 in 10 contended opens); that once ran the unit with no lock at all.
     real_open, refused = os.open, []
@@ -1332,7 +1327,8 @@ def test_a_lock_still_being_deleted_is_waited_for_not_run_past(tmp_path, monkeyp
         if str(path).endswith('a.lock') and len(refused) < 3:
             refused.append(1)
             (tmp_path / 'locks').mkdir(exist_ok=True)
-            (tmp_path / 'locks' / 'a.lock').write_text('pid 1', encoding='utf-8')  # still there while pending
+            if seen:
+                (tmp_path / 'locks' / 'a.lock').write_text('pid 1', encoding='utf-8')  # still there while pending
             raise PermissionError(13, 'delete pending')
         return real_open(path, flags, *rest)
 
@@ -1348,6 +1344,7 @@ def test_a_permission_error_with_no_lock_file_runs_without_one(tmp_path, monkeyp
         raise PermissionError(13, 'read-only folder')
 
     monkeypatch.setattr(testing.os, 'open', refuse)
+    monkeypatch.setattr(testing, 'LOCK_PENDING_SECONDS', 0)
     assert testing._take_lock(tmp_path, 'a', 600) is None  # as for any other OSError: the record folder cannot lock
 
 
@@ -1482,12 +1479,6 @@ def test_the_plan_estimate_ignores_partly_reused_full_lines(project):
     assert project.run('--full').code == 0
     records = project.lines()
     assert testing._expected(records, 'full') is None
-
-
-def test_launch_code_lives_in_its_own_module():
-    import testing_launch
-    assert testing.run_command is testing_launch.run_command and testing.Outcome is testing_launch.Outcome
-    assert testing.kill_tree is testing_launch.kill_tree
 
 
 def test_a_failing_target_that_says_it_cannot_run_is_unverified_not_broken(project):

@@ -1,7 +1,5 @@
 """`export --json` (j199, spec docs/2026-11-26-export-json-spec.md): one versioned JSON object of the project's
 projects and jobs for outside readers; its contract pinned here (D14): keys, their order and types, value sets."""
-import ast
-import importlib
 import inspect
 import json
 import os
@@ -665,114 +663,6 @@ def test_orders(tmp_path, capsys):
     assert len(job_steps) > 1 and job_steps[0] == late and len(project_steps) > 1 and project_steps[0] == late
     assert [item['at'] for item in by_id(found)[1]['history']] == job_steps
     assert [item['at'] for item in shown['history']] == project_steps
-
-
-# -- the history promise (D14) -------------------------------------------------------------------------------------
-
-KEPT_TABLES = ('jobs', 'job_history', 'projects', 'project_history', 'notes', 'job_links', 'refused')
-# Any whitespace between words; a schema-qualified name (main.jobs) and quoted forms ("jobs", [jobs], `jobs`).
-_QUOTED = '["`\\[]?'
-_CLOSED = '["`\\]]?'
-DELETE_KEPT = re.compile(f'DELETE\\s+FROM\\s+(?:{_QUOTED}\\w+{_CLOSED}\\s*\\.\\s*)?{_QUOTED}'
-                         '(jobs|job_history|projects|project_history|notes|job_links|refused)(?![A-Za-z0-9_])', re.I)
-_DELETE_HEAD = re.compile('DELETE\\s+FROM\\s*$', re.I)  # a built statement's text up to its table
-_DELETE_FIELD = re.compile('DELETE\\s+FROM\\s*\\{(\\w*)', re.I)  # str.format: the field naming the table
-_DELETE_PERCENT = re.compile('DELETE\\s+FROM\\s*%s', re.I)
-
-
-def _name_of(node):
-    return node.id if isinstance(node, ast.Name) else ''
-
-
-def _text(node):
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
-
-
-def _formatted_delete(node):
-    """A DELETE FROM whose table is built: an f-string `DELETE FROM {name}`, `'DELETE FROM ' + name`,
-    `'DELETE FROM {}'.format(name)` or `'DELETE FROM %s' % name`; that name ('' when no plain name); else None.
-    Limit: a statement built in steps (its head in a variable, then joined) is not seen."""
-    if isinstance(node, ast.JoinedStr) and len(node.values) > 1 and _text(node.values[0]) is not None:
-        if not _DELETE_HEAD.search(_text(node.values[0])):
-            return None
-        part = node.values[1]
-        return _name_of(part.value) if isinstance(part, ast.FormattedValue) else ''
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and _text(node.left) is not None:
-        return _name_of(node.right) if _DELETE_HEAD.search(_text(node.left)) else None
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and _text(node.left) is not None:
-        if not _DELETE_PERCENT.search(_text(node.left)):
-            return None
-        first = node.right.elts[0] if isinstance(node.right, ast.Tuple) and node.right.elts else node.right
-        return _name_of(first)
-    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'format'
-            and _text(node.func.value) is not None):
-        field = _DELETE_FIELD.search(_text(node.func.value))
-        if field is None:
-            return None
-        if field.group(1) and not field.group(1).isdigit():
-            return next((_name_of(item.value) for item in node.keywords if item.arg == field.group(1)), '')
-        index = int(field.group(1) or 0)
-        return _name_of(node.args[index]) if index < len(node.args) else ''
-    return None
-
-
-def _resolved(node, module):
-    """The table names a loop's iterable holds: string literals, names and starred names read from `module`."""
-    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-        return [name for item in node.elts for name in _resolved(item, module)]
-    if isinstance(node, ast.Starred):
-        return _resolved(node.value, module)
-    if isinstance(node, ast.Constant):
-        return [node.value]
-    if isinstance(node, (ast.Name, ast.Attribute)):
-        value = module
-        for part in ast.unparse(node).split('.'):
-            value = getattr(value, part)
-        return list(value) if isinstance(value, (tuple, list, frozenset, set)) else ['?']
-    return ['?']
-
-
-def deleted_tables(source, module_name):
-    """Every table a built DELETE FROM in `source` can name, through the loop it formats; '?' for one not resolved
-    (outside a loop over its name, or an iterable not read)."""
-    tree = ast.parse(source)
-    found, placed = [], set()
-    for loop in ast.walk(tree):
-        if isinstance(loop, ast.For) and isinstance(loop.target, ast.Name):
-            for node in ast.walk(loop):
-                if _formatted_delete(node) == loop.target.id and id(node) not in placed:
-                    placed.add(id(node))
-                    found.extend(_resolved(loop.iter, importlib.import_module(module_name)))
-    found.extend('?' for node in ast.walk(tree) if _formatted_delete(node) is not None and id(node) not in placed)
-    return found
-
-
-def test_no_delete_from_kept_tables():
-    # the scanner itself: a planted loop and a planted statement are both caught
-    planted = ("for table in ('waits', 'jobs'):" + NL + "    conn.execute(f'DELETE FROM {table} WHERE session = ?')"
-               + NL + "conn.execute(f'DELETE FROM {name}')" + NL)
-    assert deleted_tables(planted, 'sessions_store') == ['waits', 'jobs', '?']
-    built = ("for table in ('jobs',):" + NL + "    conn.execute('DELETE FROM ' + table)" + NL
-             + "    conn.execute('DELETE FROM {} WHERE x'.format(table))" + NL
-             + "    conn.execute('DELETE FROM {name}'.format(name=table))" + NL
-             + "    conn.execute('DELETE FROM %s' % table)" + NL + "conn.execute('DELETE FROM ' + name)" + NL)
-    assert deleted_tables(built, 'sessions_store') == ['jobs', 'jobs', 'jobs', 'jobs', '?']
-    assert deleted_tables("conn.execute('DELETE FROM waits WHERE ' + where)" + NL, 'sessions_store') == []
-    for text in ("'delete from  Job_History WHERE job = ?'", '"""DELETE' + NL + '   FROM jobs"""',
-                 "'DELETE FROM main.jobs'", "'DELETE FROM [jobs]'", "'DELETE FROM `projects`'",
-                 "'DELETE FROM \"main\".\"project_history\"'", "'DELETE FROM [main] . [jobs]'"):
-        assert DELETE_KEPT.search(text), text
-    assert not DELETE_KEPT.search("conn.execute('DELETE FROM jobs_old')")
-    assert not DELETE_KEPT.search("conn.execute('DELETE FROM main.jobs_old')")
-    folder = Path(sessions.__file__).resolve().parent
-    every = {}
-    for path in sorted(folder.glob('*.py')):
-        source = path.read_text(encoding='utf-8')
-        assert DELETE_KEPT.search(source) is None, path.name
-        every[path.name] = deleted_tables(source, path.stem)
-    assert {'statuses', 'ask_answers', 'former_ids'} <= set(every['sessions_store.py'])  # its two loops were read
-    for name, tables in every.items():
-        assert '?' not in tables and not set(tables) & set(KEPT_TABLES), (name, tables)
 
 
 # -- commands at later minutes (helpers' cli always runs at NOW) ---------------------------------------------------

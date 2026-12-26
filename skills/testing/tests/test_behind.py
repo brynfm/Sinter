@@ -4,10 +4,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import testing_behind
+import testing_covered
 import testing_turn
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -152,7 +154,6 @@ def test_a_rebased_landing_is_covered_by_its_branchs_passed_job_run(repo, tmp_pa
 
 def test_a_subject_with_a_note_beside_the_job_counts_for_that_job_alone(repo, tmp_path):
     from testing_records import read_records
-    import testing_covered
     base = commit(repo, 'ok', 'base')
     commit(repo, 'ok 2', 'Verbs keep their check (j7 review M1)')
     commit(repo, 'ok 3', 'Front page (j7, draft)')
@@ -168,7 +169,6 @@ def test_a_subject_with_a_note_beside_the_job_counts_for_that_job_alone(repo, tm
 
 def test_a_git_that_gives_no_patch_id_still_covers_the_runs_own_commits(repo, tmp_path, monkeypatch):
     from testing_records import read_records
-    import testing_covered
     monkeypatch.setattr(testing_covered, '_patch_ids', lambda *args: {})
     base = commit(repo, 'ok', 'base')
     git(repo, 'checkout', '-q', '-b', 'j7')
@@ -186,9 +186,25 @@ def test_a_git_that_gives_no_patch_id_still_covers_the_runs_own_commits(repo, tm
     assert testing_covered.untested(repo, start, landed, records) == [landed]
 
 
+def test_a_listing_git_broke_off_covers_nothing(repo, tmp_path, monkeypatch):
+    """Catches: names printed before git failed taken for the commits a passed run held."""
+    from testing_records import read_records
+    base = commit(repo, 'ok', 'base')
+    ran = commit(repo, 'ok 2', 'j7: change')
+    job_run(tmp_path, 'j7', ran, base)
+    real = testing_covered._git
+
+    def broken(folder, *args, **options):
+        done = real(folder, *args, **options)
+        return subprocess.CompletedProcess(done.args, 128, done.stdout, b'') if args[0] == 'rev-list' else done
+
+    monkeypatch.setattr(testing_covered, '_patch_ids', lambda *args: {})
+    monkeypatch.setattr(testing_covered, '_git', broken)
+    assert testing_covered.untested(repo, base, ran, read_records(tmp_path / 'records')) == [ran]
+
+
 def test_a_change_of_indent_is_not_the_change_the_run_held(repo, tmp_path):
     from testing_records import read_records
-    import testing_covered
     base = commit(repo, 'if x:\n    a()\nb()\n', 'base')
     git(repo, 'checkout', '-q', '-b', 'j7')
     ran = commit(repo, 'if x:\n    a()\n    b()\n    c()\n', 'j7: c')
@@ -205,13 +221,11 @@ def test_a_run_that_was_not_clean_or_a_commit_made_after_it_is_not_covered(repo,
     commit(repo, 'ok 3', 'j8: after its run')
     job_run(tmp_path, 'j8', first, base)  # the run's head predates the commit
     from testing_records import read_records
-    import testing_covered
     missing = testing_covered.untested(repo, base, git(repo, 'rev-parse', 'HEAD'), read_records(tmp_path / 'records'))
     assert len(missing) == 2
 
 
 def test_a_commit_touching_only_paths_the_map_says_need_no_test_is_covered(repo, tmp_path):
-    import testing_covered
     base = commit(repo, 'ok', 'base')
     (repo / 'docs').mkdir()
     (repo / 'docs' / 'note.md').write_text('words')
@@ -229,7 +243,6 @@ def test_a_commit_touching_only_paths_the_map_says_need_no_test_is_covered(repo,
 def test_the_covered_command_exits_by_whether_every_commit_had_a_passed_run(repo, tmp_path, monkeypatch, capsys):
     import argparse
     import testing
-    import testing_covered
     base = commit(repo, 'ok', 'base')
     head = commit(repo, 'ok 2', 'j7: first')
     monkeypatch.chdir(repo)
@@ -240,6 +253,34 @@ def test_the_covered_command_exits_by_whether_every_commit_had_a_passed_run(repo
     job_run(tmp_path, 'j7', head, base)
     assert testing_covered.command(args) == 0
     assert testing_covered.command(argparse.Namespace(start='0' * 40, to=head)) == 2
+
+
+def test_a_long_range_is_covered_to_its_first_commit_and_a_cut_one_is_said(repo, tmp_path, monkeypatch, capsys):
+    """2026-12-23: a run of 151 commits proved only the newest 80, the others read as never run."""
+    import argparse
+    import testing
+    before = commit(repo, 'ok', 'j7: made before the range')
+    base = commit(repo, 'ok 0', 'base')
+    chain = ''.join(f'commit refs/heads/main\ncommitter t <t@example.invalid> {n} +0000\ndata 5\nj7: x\n{parent}'
+                    f'M 100644 inline n.txt\ndata 3\n{n}\n' for n, parent in
+                    ((n, f'from {base}\n' if n == 100 else '') for n in range(100, 200)))
+    done = subprocess.run(['git', 'fast-import', '--quiet'], cwd=repo, input=chain.encode(), capture_output=True,
+                          creationflags=NO_WINDOW)
+    assert done.returncode == 0, done.stderr
+    head = git(repo, 'rev-parse', 'main')
+    assert git(repo, 'rev-list', '--count', f'{base}..{head}') == '100'
+    job_run(tmp_path, 'j7', head, base)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(testing, 'record_dir', lambda root, env: tmp_path / 'records')
+    assert testing_covered.command(argparse.Namespace(start=base, to=head)) == 0
+    from testing_records import read_records
+    assert testing_covered.untested(repo, git(repo, 'commit-tree', f'{before}^{{tree}}', '-m', 'empty'), before,
+                                    read_records(tmp_path / 'records')) == [before]
+    capsys.readouterr()
+    monkeypatch.setattr(testing_covered, 'RANGE_COMMITS', 5)
+    assert testing_covered.command(argparse.Namespace(start=base, to=head)) == 1
+    said = capsys.readouterr().out
+    assert 'cannot tell for 95 commit(s)' in said and head[:10] in said and 'no passed job run' not in said
 
 
 def test_one_commit_without_a_passed_job_run_makes_behind_run_the_range(repo, tmp_path):
@@ -379,6 +420,69 @@ def test_a_selected_unit_with_no_result_keeps_from(repo, tmp_path):
     assert stored_from(tmp_path) == base
 
 
+@pytest.mark.parametrize('dies', ['--plan', 'no list'])
+def test_a_plan_that_dies_or_lists_nothing_keeps_from_and_says_why(repo, tmp_path, dies):
+    base = commit(repo, 'ok', 'base')
+    head = commit(repo, 'ok 2', 'next')
+    start_at(tmp_path, base)
+    said, fake = [], Fake(tmp_path / 'a.log')
+
+    def dying(tree, words):
+        if dies in words:
+            return testing_behind.parsed('', 'Traceback:\nMemoryError\n', 1)
+        return {'exit': 0} if dies == 'no list' and '--plan' in words else fake(tree, words)
+    records = tmp_path / 'records'
+    assert testing_behind.behind(repo, records, 'main', os.environ, dying, said.append, lambda s: None) == 3, said
+    why = 'the plan lists no targets' if dies == 'no list' else 'exit 1, no report: MemoryError'
+    assert stored_from(tmp_path) == base and any(why in line for line in said), said
+    assert run(repo, tmp_path, fake, said) == 0 and stored_from(tmp_path) == head  # the same range, tried again
+
+
+def test_a_rerun_that_dies_names_no_culprit_and_the_next_pass_does_beside_a_dead_target(repo, tmp_path):
+    base = commit(repo, 'ok', 'base')
+    commit(repo, 'ok 2', 'j7: first')
+    breaking = commit(repo, 'broken', 'j8: second')
+    commit(repo, 'broken 3', 'j9: third')
+    start_at(tmp_path, base)
+    said, fake = [], Fake(tmp_path / 'a.log', extra=[{'name': 'z', 'outcome': 'PASS'}])
+
+    def dying(tree, words):  # while it looks for the culprit, at a commit that is good
+        good = 'broken' not in (tree / 'state.txt').read_text()
+        return testing_behind.parsed('', 'Killed', 0) if '--one' in words and good else fake(tree, words)
+
+    def dead_z(tree, words):
+        return testing_behind.parsed('', 'Killed', 1) if '--only' in words and 'z' in words else fake(tree, words)
+    records = tmp_path / 'records'
+    assert testing_behind.behind(repo, records, 'main', os.environ, dying, said.append, lambda s: None) == 3, said
+    assert testing_behind.open_failures(records) == [] and stored_from(tmp_path) == base, said
+    assert testing_behind.behind(repo, records, 'main', os.environ, dead_z, said.append, lambda s: None) == 1, said
+    assert [line['culprit'] for line in testing_behind.open_failures(records)] == [breaking], said
+    assert stored_from(tmp_path) == base and 'behind: z: no result (exit 1, no report: Killed)' in said, said
+
+
+@pytest.mark.parametrize('lacking', ['ok', 'ok 2'])  # the range's start; a commit the bisect asks
+def test_failures_whose_recheck_cannot_run_are_all_recorded_with_the_reason(repo, tmp_path, lacking):
+    (repo / 'tests' / 'test_a.py').write_text('def test_x():\n    pass\n\n\ndef test_y():\n    pass\n')
+    base = commit(repo, 'ok', 'base')
+    middle = commit(repo, 'ok 2', 'j7: first')
+    commit(repo, 'broken', 'j8: second')
+    head = commit(repo, 'broken 3', 'j9: third')
+    start_at(tmp_path, base)
+    said, fake = [], Fake(tmp_path / 'a.log')
+    fake.log.write_text(f'FAILED {TEST} - boom\nFAILED tests/test_a.py::test_y - boom\n')
+
+    def no_tool(tree, words):
+        if '--one' in words and (tree / 'state.txt').read_text() == lacking:
+            return {'exit': 3, 'results': [{'name': 'a', 'outcome': 'CANNOT RUN', 'reason': 'node not found'}]}
+        return fake(tree, words)
+    records = tmp_path / 'records'
+    assert testing_behind.behind(repo, records, 'main', os.environ, no_tool, said.append, lambda s: None) == 1, said
+    found = testing_behind.open_failures(records)
+    why = f'cannot run at {(base if lacking == "ok" else middle)[:10]}: node not found'
+    assert [(f['test'][-6:], f['culprit'], f['why']) for f in found] == [('test_x', None, why), ('test_y', None, why)]
+    assert not any('fails at' in line for line in said) and stored_from(tmp_path) == head, said
+
+
 def test_a_unit_that_cannot_run_is_unverified_and_the_rest_moves_on(repo, tmp_path):
     base = commit(repo, 'ok', 'base')
     head = commit(repo, 'ok 2', 'next')
@@ -460,7 +564,6 @@ def test_a_report_of_exit_2_with_nothing_run_is_no_error():
 
 def test_a_run_on_a_dirty_tree_or_without_a_base_or_before_its_base_covers_nothing(repo, tmp_path):
     from testing_records import read_records
-    import testing_covered
     base = commit(repo, 'ok', 'base')
     early = commit(repo, 'ok 2', 'j7: made before the run\'s base')
     middle = commit(repo, 'ok 3', 'j8: dirty')
@@ -470,3 +573,59 @@ def test_a_run_on_a_dirty_tree_or_without_a_base_or_before_its_base_covers_nothi
     job_run(tmp_path, 'j9', last, None)  # no base recorded
     missing = testing_covered.untested(repo, base, last, read_records(tmp_path / 'records'))
     assert missing == [early, middle, last]
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='junctions are Windows only')
+def test_a_junction_where_the_checkout_belongs_goes_and_what_it_leads_to_stays(repo, tmp_path):
+    import _winapi
+    main = repo
+    commit(main, 'fine', 'j1: one')
+    kept, tree = tmp_path / 'kept', tmp_path / 'behind' / 'tree'
+    kept.mkdir()
+    (kept / 'file.txt').write_text('mine', encoding='utf-8')
+    tree.parent.mkdir()
+    _winapi.CreateJunction(str(kept), str(tree))
+    testing_behind.checkout(main, tree, git(main, 'rev-parse', 'HEAD'))
+    assert (kept / 'file.txt').is_file() and (tree / '.git').is_file()
+    (tree / '.git').unlink()
+    with pytest.raises(testing_behind.BehindError, match='in the way'):
+        testing_behind.checkout(main, tree, 'HEAD')
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='junctions are Windows only')
+def test_the_next_checkout_deletes_nothing_behind_a_junction_a_test_left(repo, tmp_path):
+    """git enters a junction: at a path the new commit has as a file, over a tracked folder, in a folder that became a
+    file, in an untracked folder when something git ignores lies behind it. An ignored one stays."""
+    import _winapi
+    (repo / 'Over').mkdir()
+    (repo / 'Over' / 'mine.txt').write_text('old', encoding='utf-8')
+    (repo / ' space').mkdir()
+    (repo / ' space' / 'mine.txt').write_text('old', encoding='utf-8')
+    (repo / 'folder').mkdir()
+    (repo / 'folder' / 'a.txt').write_text('a', encoding='utf-8')
+    (repo / '.gitignore').write_text('packages/\nfolder/inner\n*.pyc\n', encoding='utf-8')
+    old = commit(repo, 'one', 'j1: one')
+    shutil.rmtree(repo / 'folder')
+    for name in ('Over', ' space'):
+        shutil.rmtree(repo / name)
+    for name in ('folder', 'becomes'):
+        (repo / name).write_text('a file now', encoding='utf-8')
+    new = commit(repo, 'two', 'j1: two')
+    tree = tmp_path / 'behind' / 'tree'
+    testing_behind.checkout(repo, tree, old)
+    for name in ('Over', ' space'):
+        shutil.rmtree(tree / name)
+    (tree / 'packages').mkdir()
+    (tree / 'loose').mkdir()
+    places = ('becomes', 'over', 'folder/inner', ' space', 'loose/link', 'packages/link')
+    for number, place in enumerate(places):
+        behind = tmp_path / f'kept{number}'  # the test's own folder: a failing run empties nothing else
+        behind.mkdir()
+        for name in ('mine.txt', 'mine.pyc'):
+            (behind / name).write_text('mine', encoding='utf-8')
+        _winapi.CreateJunction(str(behind), str(tree / place))
+    testing_behind.checkout(repo, tree, new)
+    held = [(tmp_path / f'kept{number}' / 'mine.txt') for number in range(len(places))]
+    assert [path.is_file() and path.read_text(encoding='utf-8') for path in held] == ['mine'] * len(places)
+    assert [(tree / name).read_text(encoding='utf-8') for name in ('folder', 'becomes')] == ['a file now'] * 2
+    assert (tree / 'packages' / 'link' / 'mine.txt').is_file() and not (tree / 'loose').exists()

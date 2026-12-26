@@ -20,12 +20,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import git_start
+import sessions_land_hooks
 from outside_hook_process import pid_view
+from push_range import AS_SENT
 from sessions_base import NO_WINDOW, State, process_creation_time, process_state
 from sessions_batch import GIT_SECONDS, _relative, plan_word
 from sessions_land_tests import tests_text
 from sessions_lanes import WINDOWS, LaneRules, _fold, glob_match
-from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_view
+from sessions_links import is_linked
+from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, has_own_config, owner_in_view
 
 RECORD_VERSION = 1
 STATE_FOLDER = 'sinter'  # under the git common dir: every worktree of the repo sees the one record and lock
@@ -102,23 +106,123 @@ class _Holder:
 LONG_PATHS = ('-c', 'core.longpaths=true')
 
 
-def run_git(folder: Path, *args: str, mutating: bool = False,
-            data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+NO_RECORD = ('Nothing was started in {folder}: {why}. Land reads a work tree by its record in {main} alone. Look at it '
+             'by hand (`git worktree list` in {main} shows what git knows), then again.')
+WORKTREE_CONFIG = ('Nothing was started in {folder}: {main} gives its work trees settings of their own '
+                   '(extensions.worktreeConfig, set by git sparse-checkout), and one could then name programs for git '
+                   'to start. Turn it off: `git sparse-checkout '
+                   'disable` in each work tree that uses it, `git config --unset extensions.worktreeConfig` in {main}, '
+                   'delete each {main}/.git/worktrees/<name>/config.worktree, then again.')
+NO_STORE = ('Nothing was started in {folder}: {main}/.git is no plain folder (a submodule, a store kept elsewhere, a '
+            'link), so main holds no record land could read the work tree by. Merge it by hand.')
+LED_AWAY = ('{who}: {file} does not lead to its record in {main}, so nothing was started there. Look by hand: commits '
+            'may lie where it leads. Once it is a file with the one line `gitdir: {record}`, again.')
+
+
+def run_git(folder: Path, *args: str, mutating: bool = False, data: bytes | None = None,
+            tree: git_start.Tree | None = None) -> subprocess.CompletedProcess[bytes]:
     """git in `folder`, output as bytes; the land modules start git only here. A read is killed after GIT_SECONDS; a
     mutating run (rebase, its abort, merge) has no timeout (killed mid-way it leaves the tree half done) and auto gc
     off. stdin closed unless `data`: Git for Windows asks y/n on a held file only when it can read an answer. Replace
-    refs off (j581): diff/log/merge-base would read a refs/replace stand-in while merge and push carry real objects."""
-    command = ['git', *LONG_PATHS, *(('-c', 'gc.auto=0') if mutating else ()), *args]
-    env = {**os.environ, 'GIT_NO_REPLACE_OBJECTS': '1'}
+    refs and grafts off: diff/log/merge-base would read a stand-in while merge and push carry real objects. A
+    question goes by git_start: no hook, filter or fetch of the folder's runs for it. `tree`: `folder` is that worktree
+    of main's, judged by main's record, whatever its own `.git` says; a status of main itself is asked so too. A merge,
+    a rebase and a `worktree add` run no hook a commit could have brought (sessions_land_hooks)."""
+    env = {**os.environ, **AS_SENT}
+    hooks: tuple[str, ...] = ()
+    if mutating and (_verb(args)[:1] in (('merge',), ('rebase',)) or _verb(args)[:2] == ('worktree', 'add')):
+        made = [arg for arg in args if os.path.isabs(arg)] if _verb(args)[:1] == ('worktree',) else []
+        chosen = sessions_land_hooks.choice(folder, *made, tree=tree, env=env)
+        chosen.tell()
+        hooks = chosen.options
+    command = [*LONG_PATHS, *(('-c', 'gc.auto=0') if mutating else ()), *hooks, *args]
+    own = False
+    if tree is None and not mutating and _verb(args)[:1] == ('status',):
+        tree = _itself(folder)
+        own = tree is None
     try:
-        return subprocess.run(command, cwd=folder, capture_output=True, input=data, env=env,
+        if tree is not None or own or args[0] in git_start.QUESTIONS and not mutating:
+            return git_start.git(folder, *command, data=data, seconds=None if mutating else GIT_SECONDS, env=env,
+                                 tree=tree, own=own)
+        return subprocess.run(['git', *command], cwd=folder, capture_output=True, input=data, env=env,
                               stdin=None if data is not None else subprocess.DEVNULL,
                               timeout=None if mutating else GIT_SECONDS,
                               creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
-    except OSError as error:
+    except git_start.NoRecord as error:
+        raise _no_record(tree or git_start.Tree(folder, folder), error) from None
+    except (OSError, ValueError) as error:  # ValueError: a form git_start does not start
         raise LandError(2, f'Cannot run git in {folder}: {error}') from None
     except subprocess.TimeoutExpired:
         raise LandError(2, f'git {" ".join(args[:1])} ran past {GIT_SECONDS} s in {folder}.') from None
+
+
+def ask_git(where: Path | git_start.Tree, *args: str, **more: Any) -> subprocess.CompletedProcess[bytes]:
+    """run_git in main (a Path), or in a worktree of it (a Tree)."""
+    if isinstance(where, git_start.Tree):
+        return run_git(Path(where.folder), *args, tree=where, **more)
+    return run_git(where, *args, **more)
+
+
+def _verb(args: tuple[str, ...]) -> tuple[str, ...]:
+    """`args` from git's verb on."""
+    at = 0
+    while at < len(args) and args[at].startswith('-'):
+        at += 2 if args[at] == '-c' else 1
+    return args[at:]
+
+
+def _itself(folder: Path) -> git_start.Tree | None:
+    """`folder` as the main tree it is; None: its `.git` is no plain folder (a submodule, a store kept elsewhere)."""
+    tree = git_start.Tree(folder, folder)
+    try:
+        tree.place()
+    except git_start.NoRecord:
+        return None
+    return tree
+
+
+def _no_record(tree: git_start.Tree, error: git_start.NoRecord) -> LandError:
+    if _itself(Path(tree.main)) is None:
+        words = NO_STORE
+    else:
+        words = WORKTREE_CONFIG if 'extensions.worktreeConfig' in str(error) or has_own_config(tree) else NO_RECORD
+    return LandError(1, words.format(folder=tree.folder, main=tree.main, why=error))
+
+
+def own_tree(main: Path, folder: Path, who: str) -> git_start.Tree:
+    """`folder` as main's record knows it; LandError 1 when it has none, or the folder's own `.git` file leads
+    elsewhere: the test run and its counter, started in there, ask git by that file."""
+    tree = git_start.Tree(main, folder)
+    try:
+        tree.place()
+        record = tree.record()
+    except git_start.NoRecord as error:
+        raise _no_record(tree, error) from None
+    if not _leads_to(folder, record):
+        raise LandError(1, LED_AWAY.format(who=who, file=folder / '.git', main=main,
+                                             record=Path(record).as_posix()))
+    return tree
+
+
+def _leads_to(folder: Path, record: str) -> bool:
+    file = folder / '.git'
+    try:
+        if is_linked(file) or not file.is_file():
+            return False
+        pointer = file.read_text(encoding='utf-8', errors='surrogateescape')
+    except OSError:
+        return False
+    if not pointer.startswith('gitdir: '):
+        return False
+    told = os.path.join(folder, pointer[len('gitdir: '):].rstrip('\r\n'))
+    if os.path.normcase(os.path.normpath(told)) == os.path.normcase(os.path.normpath(record)):
+        return True
+    if told.replace('\\', '/').startswith('//'):  # looking there sends the user's login to that machine
+        return False
+    try:
+        return os.path.normcase(os.path.realpath(told)) == os.path.normcase(os.path.realpath(record))
+    except (OSError, ValueError):
+        return False
 
 
 def _text(raw: bytes) -> str:
@@ -128,28 +232,28 @@ def _text(raw: bytes) -> str:
 def main_tree(cwd: Path) -> Path:
     """The main tree, resolved: the first block of `git worktree list --porcelain`. cwd in a linked worktree ->
     LandError 2: land moves the main branch, checked out in the main tree only."""
-    top = run_git(cwd, 'rev-parse', '--show-toplevel')
-    if top.returncode != 0 or not _text(top.stdout):
-        raise LandError(2, f'Not a git repository: {cwd}')
+    found = _place(cwd)
     listed = run_git(cwd, 'worktree', 'list', '--porcelain')
     blocks = _blocks(_text(listed.stdout)) if listed.returncode == 0 else []
     if not blocks or 'worktree' not in blocks[0]:
         raise LandError(2, f'Not a git repository: {cwd}')
     main = Path(blocks[0]['worktree']).resolve()
-    if _fold(str(Path(_text(top.stdout)).resolve())) != _fold(str(main)):
+    if _fold(str(found.top)) != _fold(str(main)):
         raise LandError(2, f'Run land from the main tree {main}, not a linked worktree.')
     return main
 
 
 def common_dir(main: Path) -> Path:
-    """The repo's git common dir, resolved: one for every worktree. A relative answer is joined to `main`; no
-    --path-format (git 2.31+)."""
-    ran = run_git(main, 'rev-parse', '--git-common-dir')
-    answer = _text(ran.stdout)
-    if ran.returncode != 0 or not answer:
-        raise LandError(2, f'Not a git repository: {main}')
-    path = Path(answer)
-    return (path if path.is_absolute() else main / path).resolve()
+    """The repo's git common dir, resolved: one for every worktree, asked once per command."""
+    return _place(main).common
+
+
+def _place(folder: Path) -> git_start.Place:
+    found = git_start.place(folder)
+    if found is None:
+        run_git(folder, 'rev-parse', '--show-toplevel')  # no git, or one that hangs: refused here, by its own cause
+        raise LandError(2, f'Not a git repository: {folder}')
+    return found
 
 
 def plan_key(plan: Path) -> str:
@@ -251,6 +355,9 @@ def _digest(path: Path, is_link: Callable[[str], bool] = os.path.islink,
 
 def _state_folder(common: Path) -> Path:
     folder = common / STATE_FOLDER
+    if is_linked(folder):
+        raise LandError(2, f'{folder} is a link: a landing keeps its record in a folder of its own there. Remove the '
+                           'link, then again.')
     try:
         folder.mkdir(exist_ok=True)
     except OSError as error:
@@ -272,8 +379,10 @@ def read_record(common: Path) -> BatchRecord | None:
 
 
 def _record_paths(common: Path) -> list[Path]:
-    """Where a record may sit, best first: the state folder, then an earlier product name's (never both when equal)."""
-    return [common / folder / RECORD_NAME for folder in dict.fromkeys((STATE_FOLDER, OLD_STATE_FOLDER))]
+    """Where a record may sit, best first: the state folder, then an earlier product name's (never both when equal;
+    never through a link: a close deletes it there)."""
+    return [common / folder / RECORD_NAME for folder in dict.fromkeys((STATE_FOLDER, OLD_STATE_FOLDER))
+            if folder == STATE_FOLDER or not is_linked(common / folder)]
 
 
 def _parse_record(path: Path, raw: bytes) -> BatchRecord:
@@ -342,8 +451,10 @@ def _record(data: dict[str, Any]) -> BatchRecord:
     if isinstance(number, bool) or not isinstance(number, int):
         raise ValueError(f'{where} "number" is not an integer')
     lanes = _list(data, 'lanes', where)
-    return BatchRecord(_string(data, 'plan', where), number, _string(data, 'ref', where),
-                       _string(data, 'base', where), _string(data, 'head', where), _string(data, 'snapshot', where),
+    ref, base, head = (_string(data, key, where) for key in ('ref', 'base', 'head'))
+    if any(word.startswith('-') for word in (ref, base, head)):  # git gets them as arguments
+        raise ValueError(f'{where} "ref", "base" or "head" begins with a dash')
+    return BatchRecord(_string(data, 'plan', where), number, ref, base, head, _string(data, 'snapshot', where),
                        [_lane(lane, f'lanes[{index}]') for index, lane in enumerate(lanes)])
 
 
@@ -378,7 +489,8 @@ def write_whole(path: Path, text: str) -> None:
     temps."""
     temp = path.parent / f'{path.name}.{os.getpid()}.tmp'
     try:
-        with open(temp, 'wb') as handle:
+        temp.unlink(missing_ok=True)
+        with open(temp, 'xb') as handle:  # its name can be guessed: a link waiting there is not followed
             handle.write(text.encode('utf-8'))
             handle.flush()
             os.fsync(handle.fileno())  # the bytes on disk before the name points at them
@@ -485,6 +597,7 @@ def _take(path: Path, mine: _Holder) -> None:
     retried = False
     taken: _Holder | None = None  # the ended holder this run removed: said once this run holds the lock
     pending_until: float | None = None
+    was_there = False  # a holder's: the wait ends busy
     while True:
         try:
             handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -495,12 +608,13 @@ def _take(path: Path, mine: _Holder) -> None:
             taken = _free(path, mine)
             retried = True
         except PermissionError as error:
-            # Windows: the last holder's lock still being deleted (delete pending). No file there: refused (sandbox).
-            if not (WINDOWS and os.path.lexists(path)):
-                raise LandError(2, f'Cannot create the landing lock {path}: {error}') from None
+            # Windows: a holder's lock is being deleted. None there at the end of the wait: refused (sandbox).
             pending_until = time.monotonic() + LOCK_PENDING_SECONDS if pending_until is None else pending_until
-            if time.monotonic() >= pending_until:
-                raise LandError(75, _broken(path)) from None
+            was_there = was_there or os.path.lexists(path)
+            if not WINDOWS or time.monotonic() >= pending_until:
+                if WINDOWS and was_there:
+                    raise LandError(75, _broken(path)) from None
+                raise LandError(2, f'Cannot create the landing lock {path}: {error}') from None
             time.sleep(LOCK_PAUSE_SECONDS)
         except OSError as error:
             raise LandError(2, f'Cannot create the landing lock {path}: {error}') from None

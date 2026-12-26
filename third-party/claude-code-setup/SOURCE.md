@@ -4,8 +4,8 @@ Origin: plugin `claude-code-setup@claude-plugins-official`, version 1.0.0, copie
 `sinter.py copy-plugins`: its skills and its licence only (no hooks, commands, agents or MCP servers).
 Upstream commit fc49e6815f5562bbfd692e65ab6a9b4d7edb0a5f
 Licence: LICENSE beside this file.
-For machines that cannot reach the marketplace (their `third_party` lists this pack); elsewhere the plugin itself
-stays current. `claude-code-setup:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
+A machine whose list names this pack in `third_party` runs this copy, with the plugin turned off.
+`claude-code-setup:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
 Skills: claude-automation-recommender.
 
 ## Modified files

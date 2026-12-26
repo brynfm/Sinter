@@ -9,7 +9,7 @@ import { parse, SHELL_TOOLS, type Shell } from './shell.ts'
 import { absolute, judgeCommand, judgeWalk, type GuardFs, type Owner, type Readings } from './command.ts'
 import { consume, ownerState, ownerTurnEnded, registerOwner, TYPED_TAKEN } from './owner.ts'
 import { registerCap } from './cap.ts'
-import { registerWorktrees } from './worktrees.ts'
+import { registerWorktrees, sessionsCommand } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { registerBroadTests } from './broadtests.ts'
 import { registerOwnLoad } from './ownload.ts'
@@ -31,6 +31,7 @@ const guardFs = ($: EngineInterface, temp: string | null): GuardFs => ({
     if (landed === undefined) throw new Error(`no real path: ${path}`)
     return landed
   },
+  sessions: () => sessionsCommand($),
 })
 
 // The system temp folder as Node's os.tmpdir() finds it: TEMP or TMP on Windows, TMPDIR else, `/tmp` on a host whose

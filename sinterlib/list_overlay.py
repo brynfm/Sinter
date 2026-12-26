@@ -6,6 +6,7 @@ import json
 from sinterlib.config import SETTINGS_REMOVE, Refusal, base_list, deep_merge, list_path, read_json
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.placeholders import expand
+from sinterlib.plugin_copies import PACKS
 
 LIST_SUFFIXES = ('_add', '_remove')
 DENY_REMOVE = 'deny_remove'  # settings.permissions.deny_remove: the one way a local list drops a kind's deny entry
@@ -62,6 +63,20 @@ def apply_list_suffixes(kind: dict, own: dict, label: str) -> dict:
             else:
                 out[target] = [item for item in out[target] if item not in items]
     return _with_kind_deny(kind, own, out, label)
+
+
+
+def with_plugin_packs(machine: dict, kind_packs: list, own: dict, shared: dict) -> tuple[dict, tuple[str, ...]]:
+    """An own `third_party` replaces the kind's, while the kind's plugin `false` still merges in: each pack the kind
+    pairs with a plugin that ends up off, and the own list neither names nor drops (`third_party_remove`), comes along."""
+    if 'third_party' not in own:
+        return machine, ()
+    enabled = deep_merge(shared, machine.get('settings', {})).get('enabledPlugins', {})
+    dropped = [*own.get('third_party_remove', []), *machine['third_party']]
+    added = tuple(pack for pack in kind_packs if pack in PACKS and pack not in dropped
+                  and enabled.get(PACKS[pack]) is False
+                  and f'enabledPlugins.{PACKS[pack]}' not in machine.get(SETTINGS_REMOVE, []))
+    return ({**machine, 'third_party': [*machine['third_party'], *added]}, added) if added else (machine, ())
 
 
 def _refuse_odd_settings(own: dict, label: str) -> None:

@@ -595,9 +595,9 @@ def test_a_linked_worktree_with_a_tracked_library_writes_there(git_repo, monkeyp
 
 
 def test_git_absent_or_timing_out_is_not_an_ignored_worktree(project, monkeypatch):  # review T2-m8
-    monkeypatch.setattr(knowledge_decide.shutil, 'which', lambda name: None)
-    assert knowledge_decide.ignored_worktree_main(project) is None
-    monkeypatch.setattr(knowledge_decide.shutil, 'which', lambda name: 'git')
+    with monkeypatch.context() as absent:
+        absent.setenv('PATH', str(project))
+        assert knowledge_decide.ignored_worktree_main(project) is None
 
     def slow(*args, **kwargs):
         raise subprocess.TimeoutExpired('git', knowledge_decide.GIT_SECONDS)

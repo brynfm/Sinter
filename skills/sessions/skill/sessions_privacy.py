@@ -1,10 +1,9 @@
 """`privacy` (j277 T7; spec D3, D6, D8, D10, D13, D16, D18, D20, D24): privacy mode for the git repo this command
 runs in (its top level). `on` / `off` show a plan; `--apply` does it. `on`: privacy.json (mode true, project id,
 public identity), D10 gitignore lines, the local git identity, the hooks (privacy_hooks), the empty project list,
-the CLAUDE.md privacy and private-paths blocks. `off`: mode false, our hooks and the privacy block out (the
-private-paths block too when no mark holds); lists, gitignore lines and identity kept; an autonomous project keeps
-its pre-push. `check`: the `privacy:` line
-`sessions.py check` shows. `scan`, `history`, `share`: sessions_privacy_report; `mark`, `unmark`:
+the privacy and private-paths blocks in the project's instruction file (AGENTS.md or CLAUDE.md). `off`: mode false,
+our hooks and the privacy block out (the private-paths block too when no mark holds); lists, gitignore lines and
+identity kept; an autonomous project keeps its pre-push. `check`: the `privacy:` line `sessions.py check` shows. `scan`, `history`, `share`: sessions_privacy_report; `mark`, `unmark`:
 sessions_privacy_mark. No verb prints a listed name, identity value or run-time term (D20); list paths are shown
 where the user must edit them (D3).
 Part of sessions.py, one module per area (j207)."""
@@ -20,6 +19,7 @@ from typing import Any
 import privacy_hooks
 import privacy_scan
 import sessions_privacy_mark as marks  # a cycle: it reads this module's attributes at call time
+import git_start
 import sessions_privacy_report as report
 import sessions_store as store
 from outside_hook_privacy import CONFIG, ConfigUnreadable, read_config
@@ -28,11 +28,14 @@ from privacy_config import identity_ok, identity_refused, set_identity, write_co
 from privacy_hooks_install import ASKED
 from privacy_scan import GENERIC_TERMS, ListsMissing, ListsProblem, Matcher, load_lists, mask_path, matcher_of, \
     run_time_terms, term_forms
+from instruction_files import section_read
 from sessions_base import Refusal
-from sessions_claude_md import CLAUDE_MD, HEADING, remove_section, section_hash, section_state, write_section, \
-    _written_hash
+from sessions_claude_md import HEADING, block_problem, both_refusals, file_label, project_file, project_state, \
+    remove_section, section_hash, skipped_text, write_section, _written_hash
 from sessions_files import _reading, _writing
 from sessions_mode import AUTONOMOUS, read_mode
+from sessions_own_folder import is_linked, refuse_outside
+from sessions_own_store import refuse_foreign_store
 
 PRIVACY_HEADING = '## Privacy mode'
 # D24: `on`, `mark` write it; `off` keeps it while a mark holds (final-b M3); `unmark` of the last mark (mode off)
@@ -102,7 +105,12 @@ def run_privacy(root: Path, env: Mapping[str, str], now: datetime, args: argpars
     if verb in ('mark', 'unmark'):  # unmark checks the terminal before anything else
         return (marks.run_mark if verb == 'mark' else marks.run_unmark)(root, env, args)
     top = repo_top(Path.cwd())
+    if verb in ('on', 'off', 'share'):
+        refuse_foreign_store(Path.cwd())
+        for name in (CONFIG, '.gitignore', '.gitattributes'):
+            refuse_outside(top, top / name, replaced=True)
     if verb == 'on':
+        _refuse_linked_config(top)
         return _on(top, env, args.apply, args.name)
     if verb == 'off':
         return _off(top, env, args.apply)
@@ -209,8 +217,9 @@ def _mode_lines(top: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
         state = 'missing or empty' if isinstance(problem, ListsMissing) else 'unreadable'
         problems.append(f'a names list is {state}, names not checked; fix: create or repair it (sessions.py privacy '
                         f'on shows its path)')
-    if section_state(top / CLAUDE_MD, privacy_block_text(), heading=PRIVACY_HEADING) == 'missing':
-        problems.append(f'the privacy block is gone from CLAUDE.md; fix: {ON_FIX}')
+    block = block_problem(top, PRIVACY_HEADING, 'the privacy block')
+    if block is not None:
+        problems.append(f'{block}; fix: {ON_FIX}')
     if problems or lists is None:
         return [(False, 'privacy: ' + '; '.join(problems))]  # lists None only with a problem said
     return [(True, f'privacy: hooks active, identity set, lists user {len(lists.user)} + project {len(lists.project)}')]
@@ -222,8 +231,7 @@ def _leftover(top: Path) -> list[tuple[bool, str]]:
         hooks = any(privacy_hooks.hook_state(top, name) == 'ours' for name in ('pre-commit', 'commit-msg'))
     except Exception:  # git cannot say where hooks live: the block decides
         hooks = False
-    block = section_state(top / CLAUDE_MD, privacy_block_text(), heading=PRIVACY_HEADING) != 'missing'
-    return [(False, GONE)] if hooks or block else []
+    return [(False, GONE)] if hooks or section_read(top, PRIVACY_HEADING) else []
 
 
 # -- on / off ------------------------------------------------------------------------------------------------------
@@ -273,20 +281,46 @@ def _store_hashes(top: Path, values: Mapping[str, str]) -> None:
     write_config(top, config)
 
 
+def _block_lines(top: Path, headings: tuple[str, ...]) -> list[str]:
+    """The plan's words for the blocks, one line per file they live in."""
+    held: dict[str, list[str]] = {}
+    for heading in headings:
+        held.setdefault(file_label(top, heading), []).append(heading)
+    return [f'  {name}: the {" and ".join(named)} block' + ('s' if len(named) > 1 else '') for name, named in held.items()]
+
+
 def _write_blocks(top: Path) -> bool:
-    """The privacy and private-paths blocks into CLAUDE.md; False when one was edited by hand (kept)."""
+    """The privacy and private-paths blocks into the instruction file each lives in (project_file); False when one
+    was edited by hand (kept) or both files hold it (refused, neither written)."""
     stored, complete = {}, True
     for heading, key, text in ((PRIVACY_HEADING, PRIVACY_KEY, privacy_block_text()),
                                (PRIVATE_HEADING, PRIVATE_KEY, private_block_text())):
-        result = write_section(top / CLAUDE_MD, text, written=_block_hash(top, key), heading=heading)
+        try:
+            path = project_file(top, heading)
+        except Refusal as refusal:  # both files came to hold it since the check: neither written
+            complete = False
+            print(f'  {refusal}')
+            continue
+        result = write_section(path, text, written=_block_hash(top, key), heading=heading)
         if result == 'refused-edited':
             complete = False
-            print(f'  CLAUDE.md {heading}: edited by hand, kept; remove it by hand to have it written again')
+            print(f'  {path.name} {heading}: edited by hand, kept; remove it by hand to have it written again')
         else:
             stored[key] = section_hash(text)
-            print(f'  CLAUDE.md {heading}: {result}')
+            print(f'  {path.name} {heading}: {result}')
+            skipped = skipped_text(top, heading, f'the {heading} block')
+            if skipped is not None:
+                complete = False
+                print(f'  {skipped}; fix: {ON_FIX}')
     _store_hashes(top, stored)
     return complete
+
+
+def _refuse_linked_config(top: Path) -> None:
+    common = git_start.text(top, 'rev-parse', '--git-common-dir')
+    if common is not None and is_linked(top / common / 'config'):
+        raise Refusal("the config in this project's git folder is a link, so git would write the identity elsewhere. "
+                      'Put a real file there with the contents copied into it, then again.')
 
 
 def _on(top: Path, env: Mapping[str, str], apply: bool, name: str | None) -> int:
@@ -313,6 +347,9 @@ def _on(top: Path, env: Mapping[str, str], apply: bool, name: str | None) -> int
         raise Refusal(f'the privacy hooks cannot be installed here: {why}') from None
     ignore = report.missing_lines(top / '.gitignore', GITIGNORE_LINES)
     user_path = privacy_scan.LISTS_DIR_OF(env) / privacy_scan.USER_LIST
+    both = both_refusals(top, (PRIVACY_HEADING, PRIVATE_HEADING))
+    if both and apply:  # before any write: a block in both files is never picked for
+        raise Refusal('; '.join(both))
     if not apply:
         print('privacy on: plan (nothing written; run again with --apply to do it):')
         what = 'create it' if config is None else 'mode on' + (', public identity from --name' if name else '')
@@ -325,13 +362,16 @@ def _on(top: Path, env: Mapping[str, str], apply: bool, name: str | None) -> int
                 print(_shown(top, privacy_hooks.diff_text(change), masker) if masker else f'  (the diff is {UNMASKED})')
         if not changes:
             print('  hooks: installed already')
-        print(f'  CLAUDE.md: the {PRIVACY_HEADING} and {PRIVATE_HEADING} blocks')
+        for line in _block_lines(top, (PRIVACY_HEADING, PRIVATE_HEADING)):
+            print(line)
+        for line in both:
+            print(f'  refused: {line}')
         print(f'  user list: {report.home_shown(user_path, env)} ({_list_state(user_path)}; you fill it, '
               f'{USER_LIST_HELP})')
         listed = report.project_list_path(env, data) if data and config else None
         shown = f'{report.home_shown(listed, env)} ({_list_state(listed)})' if listed else 'created empty'
         print(f'  project list: {shown}')
-        return 0
+        return 1 if both else 0
     assert data is not None
     # Hooks first (M6): a hook changed under the plan or a failed write leaves mode off, nothing else written.
     failed = False
@@ -363,8 +403,9 @@ def _on(top: Path, env: Mapping[str, str], apply: bool, name: str | None) -> int
 
 
 def _autonomous(top: Path) -> bool:
-    """The autonomous section in CLAUDE.md, or the switch on: its pre-push scan stays (sessions_claude_md)."""
-    return section_state(top / CLAUDE_MD, '', heading=HEADING) != 'missing' or read_mode(top) == AUTONOMOUS
+    """The autonomous section in an instruction file (both: present), or the switch on: its pre-push scan stays
+    (sessions_claude_md)."""
+    return project_state(top, '', heading=HEADING) != 'missing' or read_mode(top) == AUTONOMOUS
 
 
 def _off(top: Path, env: Mapping[str, str], apply: bool) -> int:
@@ -378,14 +419,19 @@ def _off(top: Path, env: Mapping[str, str], apply: bool) -> int:
             + ('; the pre-push scan (this autonomous project relies on it)' if keep_push else ''))
     blocks = [(PRIVACY_HEADING, PRIVACY_KEY, privacy_block_text())] + (
         [] if marked else [(PRIVATE_HEADING, PRIVATE_KEY, private_block_text())])  # final-b M3: no mark, no block
+    both = both_refusals(top, tuple(heading for heading, _, _ in blocks))
+    if both and apply:  # before any write: privacy stays on while a block is in both files
+        raise Refusal('; '.join(both))
     if not apply:
         print('privacy off: plan (nothing written; run again with --apply to do it):')
         print(f'  {CONFIG}: mode off' if config else f'  {CONFIG}: none')
         print(f'  hooks: our {", ".join(names)} removed (a foreign hook keeps its own lines)')
-        headings = ' and '.join(heading for heading, _, _ in blocks)
-        print(f'  CLAUDE.md: the {headings} block' + ('s' if len(blocks) > 1 else '') + ' removed')
+        for line in _block_lines(top, tuple(heading for heading, _, _ in blocks)):
+            print(f'{line} removed')
+        for line in both:
+            print(f'  refused: {line}')
         print(f'  {kept}')
-        return 0
+        return 1 if both else 0
     complete = True
     if config is not None and config.get('mode') is not False:
         config['mode'] = False
@@ -399,11 +445,17 @@ def _off(top: Path, env: Mapping[str, str], apply: bool) -> int:
     for line in _hook_lines(top, said, masker):
         print(f'  hooks: {line}')
     for heading, key, text in blocks:
-        removed = remove_section(top / CLAUDE_MD, text, written=_block_hash(top, key), heading=heading)
+        try:
+            path = project_file(top, heading)
+        except Refusal as refusal:  # both files came to hold it since the check: both kept
+            complete = False
+            print(f'  {refusal}')
+            continue
+        removed = remove_section(path, text, written=_block_hash(top, key), heading=heading)
         if removed == 'edited-kept':
             complete = False
-            print(f'  CLAUDE.md {heading}: edited by hand, kept; remove it yourself')
+            print(f'  {path.name} {heading}: edited by hand, kept; remove it yourself')
         else:
-            print(f'  CLAUDE.md {heading}: {removed}')
+            print(f'  {path.name} {heading}: {removed}')
     print(f'  {kept}')
     return 0 if complete else 1

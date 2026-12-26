@@ -5,23 +5,22 @@ from __future__ import annotations
 
 import fnmatch
 import math
+import os
 import posixpath
 import re
-import shutil
 import subprocess
-import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+import git_start
 from knowledge_notes import GLOSSARY, Note, is_decision, load_glossary, load_notes, load_rules
 
 STALE_DAYS = 180
 FIND_LIMIT = 8
 DECISION_LIMIT = 3  # a start-of-task lookup: few lines, each pointing at one note to `show`
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: a console child must not flash a window over a full-screen program
 GIT_SECONDS = 15
 CAMEL_BOUNDARY = re.compile(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 NON_WORD = re.compile(r'[\W_]+')
@@ -240,14 +239,12 @@ def source_changes(root: Path, paths: Iterable[str]) -> dict[str, date]:
     limited), the changed files of each commit come out, and Python matches the two. Empty without git, a repository
     or history."""
     wanted = list(dict.fromkeys(paths))
-    git = shutil.which('git')
-    if git is None or not wanted:
+    if not wanted:
         return {}
     request = ('HEAD\n--\n' + '\n'.join(wanted) + '\n').encode('utf-8')
     try:
-        ran = subprocess.run([git, 'log', '--stdin', '-z', '--no-renames', '--name-only', '--format=%x01%cs'],
-                             cwd=root, input=request, capture_output=True, timeout=GIT_SECONDS,
-                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        ran = git_start.git(root, 'log', '--stdin', '-z', '--no-renames', '--name-only', '--format=%x01%cs',
+                            data=request, seconds=GIT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return {}
     if ran.returncode != 0:

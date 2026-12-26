@@ -452,6 +452,7 @@ def test_pi_cli_version_gate(tmp_path, monkeypatch):
                                                           'version': version}), encoding='utf-8')
         if good:
             assert runner.pi_cli() == cli
+            assert (runner.newer_line() is not None) == (version == '1.12.3')
         else:
             with pytest.raises(Refusal):
                 runner.pi_cli()
@@ -693,6 +694,7 @@ def test_plan_runner_contradictory_answer(tmp_path, monkeypatch, code, provider)
     worker.record = {'provider': 'openai', 'model': 'plan', 'brief': str(tmp_path / 'brief.md')}
     worker.billing = 'plan'
     answer = json.dumps({'status': 'ready', 'provider': provider, 'authType': 'oauth'})
+    monkeypatch.setattr(worker, 'guard_private', lambda: None)  # it asks for pi_cwd before the login check
     monkeypatch.setattr(worker, 'pi_files', lambda: ())
     monkeypatch.setattr(worker, 'auth_probe', lambda argv: (code, answer))
     monkeypatch.setattr(worker, 'pi_cwd', lambda: pytest.fail('continued after contradictory evidence'))

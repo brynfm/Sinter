@@ -12,7 +12,7 @@ import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from sinterlib import config, migrate_view
+from sinterlib import config, main_tool, migrate_view
 from sinterlib import apply as applying
 from sinterlib import plan as planning
 from sinterlib import status as statusing
@@ -76,9 +76,11 @@ def _pruned(backups: Path, keys: Iterable[str]) -> list[Path]:
 
 def written(ctx, made: Path | None, end_keys: Iterable[str]) -> list[Path]:
     """The paths this install wrote (M9 (b)): each item of its manifest (a file under the write root, settings.json
-    for a setting, the machine list under the data parent), its record, the backup folder it made (files under it),
-    and each backup folder its prune removed."""
+    for a setting, the machine list under the data parent), its record, the main tool's file, the backup
+    folder it made (files under it), and each backup folder its prune removed."""
     paths = [planning.record_path(ctx.data)]
+    if (main_file := paths[0].with_name(main_tool.MAIN_FILE)).is_file():
+        paths.append(main_file)
     manifest = applying.read_manifest(made) if made is not None else None
     items = manifest.get('items') if isinstance(manifest, dict) else None
     for item in items if isinstance(items, list) else []:

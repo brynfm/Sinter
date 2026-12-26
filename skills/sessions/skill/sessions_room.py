@@ -1,20 +1,20 @@
 """Tree room (Pi sessions plan R7): may a new worktree of a revision be checked out: its checkout estimate under the
 cap, the disk left above the free floor. One check for the WorktreeCreate hook (hooks/worktree-create.py loads this file
 as it loads sessions code; missing -> it refuses: install incomplete) and a Pi session's join (plan T4b). Cap and floor
-stay the hook's MAX_TREE_MB and MIN_FREE_GB: callers pass them. Stdlib only, no sessions import: the hook loads it
-without sessions.py. Part of sessions.py, one module per area."""
+stay the hook's MAX_TREE_MB and MIN_FREE_GB: callers pass them. Of the skill it imports git_start.py
+alone: the hook loads it without sessions.py. Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from collections.abc import Callable
 from typing import Any
 
+import git_start
+
 MB = 1024 * 1024
 GB = 1024 * MB
-NO_LAZY_FETCH = {'GIT_NO_LAZY_FETCH': '1'}  # git 2.44+: the estimate never fetches a missing blob
 SOURCE = 'hooks/worktree-create.py'  # where MAX_TREE_MB and MIN_FREE_GB are defined
 LFS_POINTER = b'version https://git-lfs.github.com/spec/v1\n'  # an LFS pointer's first line (git-lfs spec v1)
 LFS_POINTER_MAX = 1024  # git-lfs takes a blob as a pointer only below this size (its blobSizeCutoff)
@@ -25,12 +25,10 @@ class RoomRefused(Exception):
     """Why no tree can be sized or fits: the message."""
 
 
-def _git(root: str, *args: str) -> subprocess.CompletedProcess[str]:
-    """A git read in `root`, stdin closed (Git for Windows asks y/n on a held file only when it can read an answer)."""
+def _git(root: str, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """A git question in `root`. The estimate never fetches a missing blob: git_start turns that off for every read."""
     try:
-        return subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL, env={**os.environ, **NO_LAZY_FETCH},
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return git_start.git(root, *args, data=data, seconds=None)
     except OSError as error:  # no git on PATH, or root gone
         raise RoomRefused(f'git could not run in {root}: {error}') from error
 
@@ -45,10 +43,11 @@ def checkout_bytes(root: str, rev: str, fix: str, lfs: bool = False) -> int:
     fetched to size it; any such blob refuses (`fix` ends that text)."""
     listed = _git(root, 'ls-tree', '-r', '-l', '-z', rev)
     if listed.returncode != 0:
-        raise RoomRefused(f'git ls-tree {rev} failed in {root}: {listed.stderr.strip()}')
+        raise RoomRefused(f'git ls-tree {rev} failed in {root}: '
+                          f'{listed.stderr.decode("utf-8", "replace").strip()}')
     total = unknown = 0
     small: list[tuple[str, int]] = []  # (object, size) of each blob small enough to be an LFS pointer
-    for entry in listed.stdout.split('\0'):
+    for entry in listed.stdout.decode('utf-8', 'replace').split('\0'):
         fields = entry.partition('\t')[0].split()  # mode, type, object, size (not local: BAD)
         if len(fields) != 4 or fields[1] != 'blob':
             continue  # a submodule (commit), or the empty tail
@@ -67,13 +66,7 @@ def checkout_bytes(root: str, rev: str, fix: str, lfs: bool = False) -> int:
 
 def lfs_sizes(root: str, objects: list[str]) -> dict[str, int]:
     """Object id -> the file size its LFS pointer names, for each of `objects` (local blobs) that is a pointer."""
-    try:
-        read = subprocess.run(['git', 'cat-file', '--batch'], cwd=root, capture_output=True,
-                              input=''.join(item + '\n' for item in objects).encode('ascii'),
-                              env={**os.environ, **NO_LAZY_FETCH},
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    except OSError as error:
-        raise RoomRefused(f'git could not run in {root}: {error}') from error
+    read = _git(root, 'cat-file', '--batch', data=''.join(item + '\n' for item in objects).encode('ascii'))
     if read.returncode != 0:
         raise RoomRefused(f'git cat-file failed in {root}: {read.stderr.decode("utf-8", "replace").strip()}')
     data, at = read.stdout, 0

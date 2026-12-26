@@ -24,11 +24,13 @@ REASONS = {
                               "your own value in your list's `settings` `env`",
     'env.CLAUDE_CODE_SUBAGENT_EFFORT': 'the effort a subagent runs at when its caller names none',
     'attribution': 'no AI credit line or session link in commits and pull requests',
-    'permissions.allow': 'sessions write their handoff notes without a prompt',
+    'permissions.allow': 'sessions write their handoff notes and record decision notes (knowledge.py decide) without a '
+                         'prompt',
     'permissions.additionalDirectories': 'sessions may edit the Claude config folder, where handoff notes and '
                                          "Sinter's state live",
-    'permissions.deny': 'protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. '
-                        "Windows also denies high-water reads and edits to privacy metadata and the guard's path list",
+    'permissions.deny': 'protect login files, prompt history (account folders too), Pi sessions, private runs, handoffs '
+                        "and high-water records. Windows also denies reads of other tools' logins and chat records and "
+                        "of high-water records, and edits to privacy metadata and the guard's path list",
     'modelSettings': 'the conversation size at which a session compacts, per model',
     'outputStyle': 'shorter answers, so fewer output tokens',
     'skillOverrides': 'off: a skill another installed skill duplicates; name-only: a skill used now and then, listed '
@@ -126,6 +128,8 @@ def _files(sinter: Path, lists: dict) -> list[str]:
         f'- `{config.CLAUDE_MD}`: the rules the machine list names (`rules/<name>.md`), joined. The part you write '
         f'yourself lives in `sinter/{config.OWN_RULES_FILE}` and is kept. On a contribute yes it also takes '
         '`rules/contribute.md`.',
+        '- `sinter/rules/`: the full text of the rules that `CLAUDE.md` holds in short form '
+        '(`rules/on-demand/<name>.md`). Claude reads one when it needs it.',
         '- `skills/<name>/`: the Sinter skills the list names (`skills/<name>/skill/`) and the skills in its '
         'third-party packs (`third-party/<pack>/`).',
         f'- `hooks/`: {", ".join(f"`{name}`" for name in hooks)}. They run only from the hook entries below.',

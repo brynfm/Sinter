@@ -59,8 +59,24 @@ test('an agent not heard from in two hours stops counting; its tool calls are he
   await $.turn.start(agentStart('new'))
   await $.turn.start(agentStart('new2'))
   await w.clock.advance(1_500)
-  // quiet, silent 121 minutes, is gone; busy, heard 31 minutes ago, stays: busy, new and new2.
-  expect(w.agentRuns()).toEqual([['agents', '--running', '2'], ['agents', '--running', '3']])
+  // quiet, silent 121 minutes, is gone, saved by the look with nothing else happening; busy, heard 31 minutes ago,
+  // stays: busy, new and new2.
+  expect(w.agentRuns().map(run => run[2])).toEqual(['2', '1', '3'])
+})
+
+test('a save that failed, by its exit or a timeout, is tried again a minute later, until one works', async ($, on) => {
+  const w = engine(on, { board: () => board([], false), agentsAnswers: [0, 2, 'timed out'] })
+  await $.session.start(START)
+  await $.turn.start(agentStart('a1'))
+  await w.clock.advance(1_500)
+  await $.turn.complete(agentEnd('a1')) // the chat's last event: no other change brings a save
+  await w.clock.advance(50_000)
+  const [one, none] = [['agents', '--running', '1'], ['agents', '--running', '0']]
+  expect(w.agentRuns()).toEqual([one, none])
+  await w.clock.advance(25_000)
+  expect(w.agentRuns()).toEqual([one, none, none])
+  await w.clock.advance(5 * MIN)
+  expect(w.agentRuns()).toEqual([one, none, none, none])
 })
 
 // The engine's model step beneath the mod: each answers `tokens.now` as its usage.

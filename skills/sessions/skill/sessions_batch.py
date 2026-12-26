@@ -9,12 +9,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from sessions_base import NO_WINDOW
+import git_start
+from sessions_command_words import printed_word
 from sessions_lanes import (Batch, LaneRules, PlanTask, _fold, batch_problems, glob_match, has_mark, is_glob,
                             load_lane_rules, parse_plan, with_derived)
 
@@ -162,8 +162,8 @@ def run_lane_paths(folder: Path, plan: Path, task_id: str, range_text: str, repo
 def _changed(top: Path, range_text: str) -> set[str]:
     """Paths touched in the range: the union of its commits' names and the two-dot diff, renames as delete + add."""
     changed: set[str] = set()
-    for args in (('log', '-z', '--name-only', '--no-renames', '--format=', range_text, '--'),
-                 ('diff', '-z', '--name-only', '--no-renames', range_text, '--')):
+    every = ('-z', '--name-only', '--no-renames', '--ignore-submodules=none')
+    for args in (('log', *every, '--format=', range_text, '--'), ('diff', *every, range_text, '--')):
         ran = _git(top, *args)
         if ran.returncode != 0:
             raise _Stop(f'Bad range {range_text}: {_text(ran.stderr)}')
@@ -232,7 +232,7 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'waits for the owner; 3 = tests could not prove it (unverified, reported); 75 = hold (tell the user once). '
         f"With the tests on, run it with the tool's longest timeout; a run that cannot fit -> background command, "
         f'wait for its notice. `land` is safe to kill and rerun at any step.',
-        "4. Review: a task review only for a risky lane (controller's call, rules/agents.md Review rounds) on the "
+        "4. Review: a task review only for a risky lane (controller's call, the agents rule's Review rounds) on the "
         "landing line's `<land_base>..<tip>`; its fix rounds resume the lane's builder in its tree, each landing "
         'again by step 3. Else the feature review follows by that rule.',
         f'5. Close the batch in the main tree once every lane is landed or given up: `sessions.py land --close '
@@ -248,9 +248,10 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'`testing.py run --failed --job j<id>`. Only after the combined run passed and no review fix will resume the '
         f'builder, per lane `sessions.py worktrees '
         f'--clean agent-<agent id>`. The next task or batch starts once every member is closed; never two batches at '
-        f'once (B2 reads one batch). A lane given up: its task is rebuilt in order after the batch; then `git worktree '
-        f'unlock` and `remove`, and `git branch -D worktree-agent-<agent id>` after `git log main..worktree-agent-'
-        f'<agent id>` shows only the given-up commits (a progress.md line names the lane and why it was given up). '
+        f'once (B2 reads one batch). A lane given up: its task is rebuilt in order after the batch; then any link or '
+        f'junction in its tree is taken away (git empties what one leads to), `git worktree unlock` and `remove`, and '
+        f'`git branch -D worktree-agent-<agent id>` after `git log main..worktree-agent-<agent id>` '
+        f'shows only the given-up commits (a progress.md line names the lane and why it was given up). '
         f'Builder gone without a report: resume it (usage-limit rule); else a fresh builder in the same tree. After '
         f"the combined run passed: the project's push step.",
         '6. After a controller compaction, `sessions.py land --status` shows the open batch and its lanes: never '
@@ -260,10 +261,10 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
 
 def plan_word(plan: Path, main_tree: Path | None) -> str:
     """The plan as a printed command names it, run in the main tree: posix (the Bash tool eats backslashes), relative
-    to the main tree when inside it, quoted on a space. Every printed `sessions.py land` command uses it."""
+    to the main tree when inside it, one literal word. Every printed `sessions.py land` command uses it."""
     inside = _relative(plan, main_tree)
     shown = inside if inside is not None else plan.as_posix()
-    return f'"{shown}"' if ' ' in shown else shown
+    return printed_word(f'./{shown}' if shown.startswith('-') else shown, '<plan>')
 
 
 def _relative(plan: Path, main_tree: Path | None) -> str | None:
@@ -284,9 +285,7 @@ def _plan_order(batch: Batch, tasks: list[PlanTask]) -> Batch:
 
 def _git(folder: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     try:
-        return subprocess.run(['git', *args], cwd=folder, capture_output=True, input=data, timeout=GIT_SECONDS,
-                              stdin=None if data is not None else subprocess.DEVNULL,
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        return git_start.git(folder, *args, data=data, seconds=GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise _Stop(f'git {args[0]} failed: {error}') from None
 

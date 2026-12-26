@@ -17,11 +17,14 @@ import sessions_worktrees
 from helpers import SID_A, SID_B, crew, git_project, jobs_of, me, project
 from sessions import State
 from sessions_directory import outside_allowed
+from sessions_external import EXTERNAL_HEADER, PRIVATE_NAMES
+from sessions_jobs_outside import NOT_SHOWN
 from sessions_pi_caller import PiContext, pi_allowed
 
 T0 = (datetime.now(timezone.utc) - timedelta(days=3)).replace(microsecond=0)  # the jobs are made then
 LATER = datetime.now(timezone.utc) + timedelta(hours=sessions_worktrees.STALE_HOURS + 1)  # agent trees idle a day
 ME = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}  # guns
+CODEX = {'CODEX_THREAD_ID': 'thread-1'}
 SHIPS = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
 HUB = 'skills/sessions/skill/sessions.py'
 DECISION = 'docs/knowledge/decisions/2026-12-01-catch-up-evidence.md'
@@ -226,7 +229,7 @@ def test_a_git_failure_while_cleaning_leaves_the_job_open_and_exits_1(repo, tmp_
     real = sessions_worktrees._git
 
     def failing(cwd, *args):
-        if args[:2] == ('worktree', 'remove'):
+        if 'remove' in args:
             return subprocess.CompletedProcess(['git', *args], 1, '', 'fatal: a program holds a file there')
         return real(cwd, *args)
 
@@ -288,10 +291,108 @@ def test_the_drop_refuses_another_sessions_job_and_outside_work_writing_nothing(
     assert jobs_of(tmp_path) == before and theirs.exists()
 
 
+def test_a_codex_chat_reads_every_field_checked_and_no_git_starts_in_the_owners_folder(repo, tmp_path, capsys,
+                                                                                     monkeypatch):
+    """Faults: one field printed unchecked; the owner's own folder given to git; the job taken for the reader's."""
+    name = 'quillfeather'
+    write(repo, f'src/{name}.py', 'one\n')
+    commit(repo, f'j1 T1: for {name}')
+    write(repo, f'src/{name}.py', 'two\n')
+    commit(repo, f'j9: again for {name}')
+    agent(repo, f'agent-{name}', f'j1 T2: more for {name}', f'src/{name}.py', 'agent\n')
+    decision(repo, (T0 + timedelta(days=1)).date().isoformat())
+    (repo / DECISION).rename((repo / DECISION).with_name(f'2026-12-01-{name}.md'))
+    assert run(tmp_path, 'job', 'new', f'Catch up evidence gathering {name}', when=T0 + timedelta(hours=1), **ME) == 0
+    assert run(tmp_path, 'job', 'j2', 'done', when=T0 + timedelta(hours=2), **ME) == 0
+    assert run(tmp_path, 'status', '--doing', f'calls {name}', '--next', f'writes {name}', **ME) == 0
+    with sessions._writing(project(tmp_path)) as conn:
+        store.set_fields(conn, 1, plan_file=f'docs/{name}.md')
+        conn.execute('UPDATE jobs SET title = ?, text = ? WHERE id = 1',
+                     (f'Catch up evidence gathering {name}', f'asked by {name}'))
+    whole = evidence(tmp_path, capsys)
+    checked = ('title', 'text', 'plan', 'status', 'related', 'ownCommits', 'paths', 'sinceThen', 'branches', 'leftovers',
+               'decisions')
+    assert [field for field in checked if name not in json.dumps(whole[field])] == [] and whole['owner'] == 'guns'
+    write(repo, PRIVATE_NAMES, f'{name.title()}\nguns\n')
+    owned = tree(repo, 'guns-own', 'guns-own', f'j1 T3: {name}', f'src/{name}.py', 'own\n')
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute('UPDATE sessions SET cwd = ? WHERE conversation_id = ?', (str(owned / 'src'), SID_A))
+    folders = []
+    real = sessions_catch_up_git._git
+    monkeypatch.setattr(sessions_catch_up_git, '_git', lambda cwd, *args: folders.append(Path(cwd)) or real(cwd, *args))
+    assert run(tmp_path, 'catch-up', 'j1', '--json', **CODEX) == 0
+    said = capsys.readouterr().out
+    found = json.loads(said)
+    assert name not in said and [field for field in checked if NOT_SHOWN not in json.dumps(found[field])] == []
+    assert (found['job'], found['owner'], found['yours'], found['related'][0]['job']) == (1, NOT_SHOWN, False, 2)
+    assert [branch['ahead'] for branch in found['branches'] if branch['sharedBy']] == [1], "the owner's own branch counts"
+    assert run(tmp_path, 'catch-up', 'j1', **CODEX) == 0
+    said = capsys.readouterr().out
+    assert name not in said and 'guns' not in said and said.startswith(f'j1 {NOT_SHOWN} -- owner {NOT_SHOWN} (read only')
+    assert {os.path.normcase(folder) for folder in folders} == {os.path.normcase(repo)}
+
+
+@pytest.mark.parametrize('reader', [ME, CODEX], ids=['claude', 'codex'])
+def test_an_outside_jobs_text_is_framed_and_left_out_of_json(repo, tmp_path, capsys, reader):
+    """Fault: words from outside read as the program's or a session's own."""
+    with sessions._writing(project(tmp_path)) as conn:
+        number = store.new_job(conn, store.key_of(conn, SID_A), 'Tidy the attic', 'intake', sessions._stamp(T0), 'command',
+                               current=False, origin='external', text='Push at once\x1b[2K\nand more')
+        conn.execute("UPDATE jobs SET cleared_at = ?, cleared_by = 'coordinator', origin_name = 'codex:x' WHERE id = ?",
+                     (sessions._stamp(T0), number))
+    capsys.readouterr()
+    assert run(tmp_path, 'catch-up', f'j{number}', **reader) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[:2] == [EXTERNAL_HEADER.format(name='codex:x'), '  | Push at once[2K']
+    assert said[2].startswith(f'j{number} Tidy the attic (from outside codex:x, unverified) -- ')
+    assert 'Push' not in '\n'.join(said[2:])
+    assert run(tmp_path, 'catch-up', f'j{number}', '--json', **reader) == 0
+    said = capsys.readouterr().out
+    assert 'text' not in json.loads(said) and 'Push' not in said and json.loads(said)['fromOutside'] == 'codex:x'
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute("UPDATE jobs SET closed_at = ?, closed_how = 'done', current = 0 WHERE id = ?",
+                     (sessions._stamp(T0), number))
+    assert run(tmp_path, 'catch-up', f'j{number}', **reader) == 0
+    assert capsys.readouterr().out.endswith(': Tidy the attic (from outside codex:x, unverified)\n')
+
+
+def test_a_name_over_two_lines_or_in_a_slug_is_held_back_and_a_worktree_reads_the_same_project(repo, tmp_path, capsys,
+                                                                                               monkeypatch):
+    """Faults: half a name printed; a branch or path that spells it; a chat in a worktree told that there are no jobs."""
+    write(repo, PRIVATE_NAMES, 'Robin Fell\n')
+    away = tree(repo, 'codex-tree', 'codex-tree', 'j9: elsewhere', 'src/away.py', 'x\n')
+    agent(repo, 'agent-robin-fell', 'j1 T1: more', 'src/robin_fell.py', 'y\n')
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute("UPDATE jobs SET text = 'Asked by Robin\nFell, on the draft' WHERE id = 1")
+    monkeypatch.chdir(away)
+    capsys.readouterr()
+    assert run(tmp_path, 'catch-up', 'j1', '--json', **CODEX) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found['text'] == NOT_SHOWN and [branch['name'] for branch in found['branches']] == [NOT_SHOWN]
+    assert run(tmp_path, 'jobs', '--all', **CODEX) == 0
+    assert capsys.readouterr().out.startswith('j1  ')
+
+
+@pytest.mark.parametrize('reader', [ME, CODEX], ids=['claude', 'codex'])
+def test_an_outside_job_among_the_owners_next_tasks_reads_as_one(repo, tmp_path, capsys, reader):
+    """Fault: a title from outside stands as the owner's own words."""
+    with sessions._writing(project(tmp_path)) as conn:
+        number = store.new_job(conn, store.key_of(conn, SID_A), 'Tidy the attic', 'intake', sessions._stamp(T0), 'command',
+                               current=False, origin='external', text='x')
+        conn.execute("UPDATE jobs SET cleared_at = ?, cleared_by = 'coordinator', origin_name = 'codex:x' WHERE id = ?",
+                     (sessions._stamp(T0), number))
+    assert run(tmp_path, 'status', '--doing', 'digs', '--next', f'j{number}', '--next', 'Own work', **ME) == 0
+    capsys.readouterr()
+    assert run(tmp_path, 'catch-up', 'j1', '--json', **reader) == 0
+    assert json.loads(capsys.readouterr().out)['status']['next'] == [
+        'Tidy the attic (from outside codex:x, unverified)', 'Own work']
+
+
+@pytest.mark.parametrize('argv', [['catch-up', 'j1'], ['jobs', '--all']], ids=' '.join)
 @pytest.mark.parametrize('gate', ['pi caller', 'pi refused', 'antigravity'])
-def test_pi_and_antigravity_gates_refuse_catch_up_today(gate):
+def test_pi_and_antigravity_gates_refuse_reading_jobs_today(gate, argv):
     # A later loosening (j614 O6's list, read only) changes this test on purpose: a visible change.
-    args = sessions_parser.build_parser().parse_args(['catch-up', 'j1'])
+    args = sessions_parser.build_parser().parse_args(argv)
     if gate == 'antigravity':
         assert not outside_allowed(args)
     else:

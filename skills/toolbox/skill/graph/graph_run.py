@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+import git_start
+
 HERE = Path(__file__).resolve().parent
 LOCK_FILE = HERE / 'graphify.lock'  # the pin: its `graphifyy==<version>` line names the venv folder
 STATE_ENV = 'SINTER_GRAPH_STATE'
@@ -31,6 +33,11 @@ FORCED_ENV = {
     'GRAPHIFY_NO_CTA': '1',
     'PYTHONHASHSEED': '0',  # else upstream's `update` starts itself again: a second process a timeout misses
     'NoDefaultCurrentDirectoryInExePath': '1',  # Windows: a bare `rg` or `git` never resolves to the child's cwd
+    # Graphify asks git for its file list: nothing the repository's config names starts there either
+    **git_start.QUIET,
+    'GIT_CONFIG_COUNT': str(len(git_start.OFF)),
+    **{f'GIT_CONFIG_{part}_{at}': word for at, setting in enumerate(git_start.OFF)
+       for part, word in zip(('KEY', 'VALUE'), setting.split('=', 1))},
 }
 
 NAME_LOOKUPS = ('def', 'callers', 'callees', 'tests', 'affected')

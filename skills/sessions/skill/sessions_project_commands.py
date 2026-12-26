@@ -12,6 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
+import sessions_role_standby as standby  # beside this script: no work for a chat whose role moved on
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     JOB_HANDLE, _line, LINE_MAX, LINK_BY, LINK_PHASE, LINK_PHASE_SET, LINK_PROJECT, _one_line, _parse_stamp,
@@ -19,6 +20,7 @@ from sessions_base import (
 from sessions_files import load_session_files, _own_key, project_gates, _reading, SessionFile, _writing
 from sessions_coordination import (
     coordinator_process, holder_record, project_coordinator, say_unavailable, _today_start)
+from sessions_seat import project_seat
 from sessions_directory import build_directory, Caller, Directory, _mine, _owner_name, _session_caller
 from sessions_resolve import resolve_session
 
@@ -250,14 +252,19 @@ def _may_change_project(row, key: int | None, coordinator: bool, root: Path, dir
     raise Refusal(f"p{row['id']} is led by {lead}: only {lead} or the coordinator changes it.")
 
 
-def _lead_of(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, text: str,
+def _lead_of(conn, root: Path, env: Mapping[str, str], now: datetime, caller: Caller, text: str,
              state_of: Callable[[int, int | None], State]) -> Who:
-    """`--lead`: a session of this project, never the coordinator (it does no project work: P3)."""
-    who = resolve_session(build_directory(root, env, now, state_of, caller=caller), text,
-                          files=load_session_files(caller.root))
-    holder = _role_holder(caller, state_of)
-    if holder is not None and who.session_id == holder.session_id:
+    """`--lead`: a session of this project, never the coordinator (it does no project work: P3) or another chat whose
+    role moved on (the caller naming itself: as without --lead)."""
+    directory, files = build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root)
+    who = resolve_session(directory, text, files=files)
+    holder, seated = _role_holder(caller, state_of), project_seat(caller.root)
+    if (holder is not None and who.session_id == holder.session_id) or (
+            seated is not None and who.session_id == seated.seat.chat):
         raise Refusal('The coordinator does no project work: the lead is another session.')
+    if directory.aliases.get(who.session_id, who.session_id) != directory.aliases.get(caller.session_id,
+                                                                                      caller.session_id):
+        standby.refuse_named(conn, directory, who, files)
     return who
 
 
@@ -364,7 +371,7 @@ def _note_text(note: str) -> str:
 def _due_flags(due: str | None, why: str | None) -> tuple[bool, date | None, str]:
     """--due and --why, checked: (given, the date or None for none, the reason)."""
     if why is not None and due is None:
-        raise Refusal('--why goes with --due: give the date with its reason.')
+        raise Refusal('--why goes with --due: give the date with its reason; a reason alone: --note "<line>".')
     if due is None:
         return False, None, ''
     if why is None:
@@ -377,7 +384,8 @@ def _new_project(root: Path, env: Mapping[str, str], now: datetime, text: str, d
                  docs: str | None = None) -> int:
     name = _project_name(text)
     folder = _docs_value(docs) if docs is not None else None
-    _, due_date, reason = _due_flags(due, why) if due is not None or why is not None else (False, None, '')
+    _, due_date, reason = _due_flags(due, why) if due is not None else (False, None, '')
+    purpose = _line('--why', why) if due is None and why is not None else ''  # why the project, no date yet
     start_date = _date('--start', start) if start is not None else _today_start(now).date()
     if due_date is not None and due_date < start_date:
         raise Refusal(f'The due date {due_date} is before the start {start_date}.')
@@ -389,13 +397,15 @@ def _new_project(root: Path, env: Mapping[str, str], now: datetime, text: str, d
         if lead is None and _is_coordinator(caller, state_of):
             raise Refusal('The coordinator does no project work: name its lead, project new "<name>" --lead '
                           '<session>.')
-        who = _lead_of(root, env, now, caller, lead, state_of) if lead is not None else None
+        who = _lead_of(conn, root, env, now, caller, lead, state_of) if lead is not None else None
         key = store.party(conn, who.session_id, who.name) if who is not None else _own_key(conn, caller, mine)
         lead_name = who.name if who is not None else _owner_name(
             root, build_directory(root, env, now, state_of, caller=caller), caller.session_id)
         number = store.new_project(conn, name, key, start_date.isoformat(),
                                    due_date.isoformat() if due_date is not None else None, reason, _stamp(now),
                                    'session', docs=folder)
+        if purpose:
+            store.change_project(conn, number, _stamp(now), 'session', f'why: {purpose}')
     print(f'p{number} {name}: lead {lead_name}, '
           + (f'due {due_date} ({reason}).' if due_date is not None else 'no due date yet.'))
     return 0
@@ -433,7 +443,7 @@ def _change_project(root: Path, env: Mapping[str, str], now: datetime, number: i
         final_due = due_date if due_given else (date.fromisoformat(row['due']) if row['due'] else None)
         if final_due is not None and final_due < final_start:
             raise Refusal(f'The due date {final_due} is before the start {final_start}.')
-        who = _lead_of(root, env, now, caller, lead, state_of) if lead is not None else None
+        who = _lead_of(conn, root, env, now, caller, lead, state_of) if lead is not None else None
         before = _owner_name(root, directory, row['lead_id']) if row['lead_id'] else 'none'
         key = store.party(conn, who.session_id, who.name) if who is not None else None  # after every refusal
         if who is not None and key != row['lead']:  # by row: an id from before a /clear is the same session

@@ -3,10 +3,11 @@
 Static scan, no coverage: edges = Python imports (bare module names resolve to the closest file of that name, so a
 skill folder's own module wins) + mentions (a file's text names another file's basename: tests run scripts and read
 files by name). Per selected pytest target, from each changed path that selected it: the target's test files that
-import or mention it; none -> one level up (the modules that import or mention it), on until a level holds tests; a
+import or mention it + the one named after it; none -> one level up (their importers), on until a level holds tests; a
 conftest.py met on the way (or changed) -> its folder's tests; for a Python file outside the target's own `paths` only
 the near and the entry tests (ENTRY_TEST), when it has both. A changed test file selects itself. A non-Python file
-also picks the tests that glob its folder for its suffix, a Python file those that glob it by part of its name.
+also picks the tests that glob its folder for its suffix, a Python file those that glob it by part of its name. A
+test file whose READS line names the path is added to whatever else is picked.
 Doubt runs more, never nothing (owner rule). Runs whole: a non-pytest command, a command or pytest ini this cannot
 read, -k/-m filters, a path glob of `**` (reads every file), a changed path that no longer exists, a non-Python file
 no test reaches, a repo whose files cannot be listed, an empty test set, an argv past Windows' length.
@@ -20,6 +21,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Collection, Mapping, Sequence
+
+import git_start
 
 WARN_TEST_FILES = 40   # a targeted run choosing more test files than this prints a WARNING naming what picked them
 WARN_SECONDS = 120     # same for an expected time above this; warn only, never blocks
@@ -49,6 +52,8 @@ GLOB_CALL = re.compile(r'\b(?:r?glob|iterdir|walk|listdir|scandir)\(')
 NAMED_GLOB = re.compile(r'[\'"](?:[^\'"\n]*/)?([^\'"\n*/]+\*[^\'"\n/]*\.py)[\'"]')  # 'part*.py', never a bare '*.py'
 # Marks a test file that goes through the program's own main, or reads every file: any Python input may break it.
 ENTRY_TEST = re.compile(r'^# testing-select: entry test$', re.MULTILINE)
+# `# testing-select: reads <globs>` (the map's globs, commas between): a test file that reads a whole folder unnamed.
+READS = re.compile(r'^# testing-select: reads (.+)$', re.MULTILINE)
 DYNAMIC_IMPORT = re.compile(r'(?:import_module|__import__)\(\s*[\'"]([\w.]+)[\'"]')
 
 
@@ -177,9 +182,7 @@ def narrow_argv(argv: Sequence[str], files: Sequence[str], root: Path) -> tuple[
 def _repo_files(root: Path) -> list[str] | None:
     """Tracked and untracked (not ignored) files; None when git cannot list them (no repo, error, timeout)."""
     try:
-        done = subprocess.run(['git', '-C', str(root), 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-                              capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        done = git_start.git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
     except (OSError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
@@ -291,20 +294,32 @@ class Graph:
     def _entry_tests(self, tests: set[str]) -> set[str]:
         return {test for test in tests if ENTRY_TEST.search(self.texts.get(test, ''))}
 
+    def _marked_readers(self, path: str, tests: set[str]) -> set[str]:
+        import testing  # noqa: PLC0415  testing.py imports this module: imported when called, never at load
+        return {test for test in tests for globs in READS.findall(self.texts.get(test, ''))
+                if testing.matches([glob.strip() for glob in globs.split(',') if glob.strip()], path)}
+
     def _conftest_tests(self, conftest: str, tests: set[str], near: set[str]) -> set[str]:
         folder = _folder_tests(conftest, tests)
         return near & folder and self._entry_tests(folder) or folder
 
-    def tests_for(self, path: str, tests: set[str], outside: bool = False) -> set[str] | None:
+    def tests_for(self, path: str, tests: set[str], outside: bool = False, named: bool = True) -> set[str] | None:
         """The tests (of `tests`) nearest to `path`: itself, its folder's (conftest), the first level of
-        importers or mentioners holding any (a conftest on that level: its folder's). `outside`: not in the target's
-        paths. None: a non-Python file no test reaches, so the whole target runs."""
+        importers or mentioners holding any (a conftest on that level: its folder's), and those whose READS line names
+        it. `outside`: not in the target's paths; `named`: by a like name or a READS line too. None: a non-Python file
+        no test reaches by itself, so the whole target runs."""
+        found = self._nearest(path, tests, outside, named)
+        return found if found is None or not named else found | self._marked_readers(path, tests)
+
+    def _nearest(self, path: str, tests: set[str], outside: bool, named: bool) -> set[str] | None:
         if path in tests:
             return {path}
         if PurePosixPath(path).name == 'conftest.py':
             return _folder_tests(path, tests)
         python = path.endswith('.py')
         hits = self._named_glob_readers(path, tests) if python else self._glob_readers(path, tests)
+        if python and named and not outside:
+            hits |= _named_after(path, tests)
         frontier, seen = {path}, {path}
         while frontier:
             level = set().union(*(self.dependents.get(f, set()) for f in frontier)) - seen
@@ -317,6 +332,14 @@ class Graph:
             seen |= level
             frontier = {f for f in level if not TEST_NAME.match(PurePosixPath(f).name)}
         return hits if hits or python else None
+
+
+def _named_after(path: str, tests: set[str]) -> set[str]:
+    """test_x.py, beside or above, for x.py or app_x.py: it may reach the module through the program alone."""
+    module = PurePosixPath(path)
+    names = {f'test_{module.stem}.py', f'test_{module.stem.partition("_")[2]}.py'}
+    return {test for test in tests
+            if (own := PurePosixPath(test)).name in names and own.parent.parent in module.parents}
 
 
 def _folder_tests(conftest: str, tests: set[str]) -> set[str]:
@@ -373,12 +396,12 @@ def narrow(root: Path, targets: Mapping[str, tuple[Sequence[str], Sequence[str]]
 
 
 def reached(root: Path, paths: Sequence[str], tests: Collection[str]) -> set[str]:
-    """Those of `paths` that a test file of `tests` is, imports or mentions, at any depth (tests_for's own reach)."""
+    """Those of `paths` that a test file of `tests` is, imports or mentions, at any depth (never by name alone)."""
     files = _repo_files(root)
     if files is None or not tests:
         return set()
     graph = Graph(root, list(dict.fromkeys([*files, *paths])))  # a deleted path too: its name still has readers
-    return {path for path in paths if graph.tests_for(path, set(tests))}
+    return {path for path in paths if graph.tests_for(path, set(tests), named=False)}
 
 
 def warning(narrowed: Mapping[str, Narrowed], picks: Mapping[str, Sequence[str]], units: Sequence[str],

@@ -2,11 +2,18 @@
 `worktrees --clean` the ones kept then; the branch always stays, anything git could lose keeps the tree. Real git
 repositories under tmp_path (test_land_branch's repo), session records under its config folder."""
 import json
+import os
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
+import chat_hook
 import sessions
+import sessions_rename  # its testing_module by name here would be collected as a test
+import sessions_worktrees
+import sessions_worktrees_holds
 import sessions_worktrees_landed as landed_trees
 from helpers import NOW
 from land_helpers import commit, edit, git_ok
@@ -25,10 +32,12 @@ def git_in_tmp(tmp_path, monkeypatch):
     real = landed_trees._git
 
     def guarded(cwd, *args):
-        assert Path(cwd).resolve().is_relative_to(root), cwd  # strict: no "unsure counts as inside" (review B-3)
+        place = getattr(cwd, 'folder', cwd)
+        assert Path(place).resolve().is_relative_to(root), place  # strict: no "unsure counts as inside" (review B-3)
         return real(cwd, *args)
 
-    monkeypatch.setattr(landed_trees, '_git', guarded)
+    for module in (landed_trees, sessions_worktrees):
+        monkeypatch.setattr(module, '_git', guarded)
 
 
 @pytest.fixture
@@ -123,6 +132,73 @@ def test_an_untracked_or_ignored_file_that_is_not_build_output_keeps_it(ready, c
     assert (tree / path).exists() and why in out, out
 
 
+def chat_files(repo, tree, days, *others):
+    """What a Codex chat leaves in the tree it worked in, last written `days` ago: an unread note, a used one, records."""
+    note = chat_hook.handoff_path(tree, chat_hook.thread_hash('a chat'))
+    tests = tree / '.claude' / 'session-roles' / 'tests'
+    run = {'kind': 'run', 'time': f'{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}', 'target': 'boats', 'passed': True}
+    git_ok(repo.main, 'config', 'core.longpaths', 'true')  # these names under a runner's temp folder
+    with (common(repo) / 'info' / 'exclude').open('ab') as exclude:
+        exclude.write(b'/.claude/session-roles/\n')
+    old = (time.time() - days * 86400,) * 2
+    for path, text in ((note, 'next: sails'), (note.with_name('handoff.used-20260104-000000.md'), 'next: hull'),
+                       (tests / 'runs.jsonl', json.dumps(run) + '\n'), (tests / 'records.lock', ''),
+                       *((tree / other, 'mine') for other in others)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        os.utime(path, old)
+    for folder in (note.parent, note.parent.parent, tests, tests.parent, tests.parent.parent):
+        os.utime(folder, old)
+    return note
+
+
+OLD = sessions_worktrees_holds.CHAT_IDLE_DAYS + 1
+
+
+def test_a_codex_chats_notes_and_records_go_with_it_once_old_the_records_kept_in_the_project(ready, capsys):
+    tree, (sha,) = job_tree(ready, 'j7', 'one')
+    chat_files(ready, tree, OLD)
+    out = land(ready, 'j7', sha, capsys)
+    assert f'{tree.name} removed (branch j7 kept)' in out and not tree.exists(), out
+    kept, = Path(ready.env['CLAUDE_CONFIG_DIR']).glob('sinter/tests/*/runs.jsonl')
+    assert '"boats"' in kept.read_text(encoding='utf-8')
+
+
+def test_a_file_of_no_codex_chat_beside_its_notes_keeps_it(ready, capsys):
+    tree, (sha,) = job_tree(ready, 'j7', 'one')
+    chat_files(ready, tree, OLD, '.claude/session-roles/handoffs/plan.md')
+    out = land(ready, 'j7', sha, capsys)
+    assert (tree / '.claude').is_dir() and 'ignored files that are not build output: .claude/' in out, out
+
+
+@pytest.mark.parametrize('when', ['one note written today', 'its old note given back today', 'a note during the copy'])
+def test_a_codex_chat_there_lately_keeps_it(ready, capsys, monkeypatch, when):
+    """Fault: a chat still at work loses its folder; no session record shows it."""
+    tree, (sha,) = job_tree(ready, 'j7', 'one')
+    note = chat_files(ready, tree, OLD)
+    copied = landed_trees.keep_chat_records
+    if when == 'one note written today':
+        os.utime(note)
+    elif when == 'its old note given back today':
+        assert 'next: sails' in ''.join(chat_hook.feed_handoff(tree, note)) and not note.exists()
+    else:
+        monkeypatch.setattr(landed_trees, 'keep_chat_records', lambda *args: copied(*args) or os.utime(note) or '')
+    out = land(ready, 'j7', sha, capsys)
+    assert note.parent.is_dir() and "a Codex chat's handoff note or test records, written in the last" in out, out
+
+
+def test_a_codex_chats_records_that_cannot_be_copied_keep_it(ready, capsys):
+    tree, (sha,) = job_tree(ready, 'j7', 'one')
+    chat_files(ready, tree, OLD)
+    testing = sessions_rename.testing_module(ready.env)
+    (testing.record_dir(ready.main, ready.env) / 'runs.jsonl').mkdir(parents=True)  # nothing can be written there
+    out = land(ready, 'j7', sha, capsys)
+    assert tree.exists() and "test records could not be copied into the project's" in out, out
+    fold = sessions_worktrees_holds.folding_module(testing)
+    assert fold.TREE_PARTS == sessions_worktrees_holds.CHAT_RECORDS
+    assert {fold.RUNS_FILE, fold.WRITE_LOCK} == {'runs.jsonl', 'records.lock'}
+
+
 def test_ignored_build_output_alone_goes_with_it(ready, capsys):
     tree, (sha,) = job_tree(ready, 'j7', 'one')
     (tree / 'tools' / '__pycache__').mkdir()
@@ -168,6 +244,61 @@ def test_a_tree_rebased_then_squash_landed_goes(ready, capsys):
     squash = squash_branch(ready, 'j7', 'j7-land')
     out = land(ready, 'j7-land', squash, capsys)
     assert f'{tree.name} removed (branch j7 kept)' in out and not tree.exists(), out
+
+
+def test_a_tree_whose_commits_are_on_main_as_copies_another_branch_landed_goes(ready, capsys):
+    """Its first commit was another job's, landed in a rebased copy; its last landed from a rebased branch too."""
+    tree, (first, second, third) = job_tree(ready, 'j7', 'one', 'two', 'three')
+    folder = common(ready) / 'sinter-land'
+    folder.mkdir(exist_ok=True)
+    (folder / 'wt-j7.json').write_text(json.dumps({'landed': [first], 'pending': None}), encoding='utf-8')
+    main_commit(ready)
+    git_ok(ready.main, 'cherry-pick', first, second)
+    git_ok(tree, 'reset', '-q', '--hard', second)  # the third only in the reflogs
+    out = clean(ready, capsys, 'j7')
+    assert tree.exists() and '1 commit only in its reflogs' in out, out
+    git_ok(tree, 'reset', '-q', '--hard', third)
+    out = clean(ready, capsys, 'j7')
+    assert tree.exists() and "its files are not a landed commit's" in out, out
+    git_ok(ready.main, 'cherry-pick', third)
+    out = clean(ready, capsys, 'j7')
+    assert f'{tree.name} removed (branch j7 kept)' in out and not tree.exists(), out
+
+
+def test_a_tree_with_no_work_yet_goes_only_by_its_name(ready, capsys):
+    """Part one of the job lands from `j7-docs`; `j7`, made for part two, holds nothing but main's commits."""
+    tree, _ = job_tree(ready, 'j7')
+    docs, (sha,) = job_tree(ready, 'j7-docs', 'one')
+    main_commit(ready)
+    out = land(ready, 'j7-docs', sha, capsys)
+    assert tree.exists() and not docs.exists() and 'goes only by name' in out, out
+    out = clean(ready, capsys)
+    assert tree.exists() and 'goes only by name' in out, out
+    git_ok(tree, 'reset', '-q', '--hard', sha)  # its files are the landed commit's now, the work still not begun
+    out = clean(ready, capsys)
+    assert tree.exists() and 'goes only by name' in out, out
+    out = clean(ready, capsys, 'j7')
+    assert f'{tree.name} removed (branch j7 kept)' in out and not tree.exists(), out
+
+
+@pytest.mark.parametrize('config, lost, twin', [
+    (('diff.context', '0'), 'a\nb\nX\nc\nd\ne\nf\ng\nh\n', 'a\nb\nc\nd\ne\nf\nX\ng\nh\n'),
+    (('core.attributesFile', '{attributes}'), 'a\nX\0one\n', 'a\nX\0two\n')])
+def test_a_commit_that_only_looks_like_one_on_main_keeps_the_tree(ready, capsys, tmp_path, config, lost, twin):
+    """The repository's config hides the difference between a commit reset away and one on main."""
+    (tmp_path / 'attributes').write_text('*.txt diff\n', encoding='utf-8')
+    edit(ready.main, 'twin.txt', 'a\nb\nc\nd\ne\nf\ng\nh\n')
+    commit(ready.main, 'before')
+    tree, (sha,) = job_tree(ready, 'j7', 'one')
+    edit(tree, 'twin.txt', lost)
+    commit(tree, 'lost')
+    git_ok(tree, 'reset', '-q', '--hard', sha)
+    edit(ready.main, 'twin.txt', twin)
+    commit(ready.main, 'twin')
+    git_ok(ready.main, 'config', config[0], config[1].format(attributes=(tmp_path / 'attributes').as_posix()))
+    land(ready, 'j7', sha, capsys)
+    out = clean(ready, capsys, 'j7')
+    assert tree.exists() and ('only in its reflogs' in out or 'could not be compared' in out), out
 
 
 def test_a_tree_whose_branch_was_deleted_stays(ready, capsys):
@@ -228,11 +359,27 @@ def test_git_refusing_the_removal_says_nothing_was_deleted(ready, capsys, monkey
             return landed_trees.subprocess.CompletedProcess(args, 128, '', 'fatal: refused')
         return real(cwd, *args)
 
-    monkeypatch.setattr(landed_trees, '_git', refusing)
+    monkeypatch.setattr(sessions_worktrees, '_git', refusing)
     out = land(ready, 'j7', sha, capsys)
     assert tree.exists() and 'git worktree remove did not finish (fatal: refused)' in out, out
     assert 'check the folder before anything else' in out and 'nothing deleted' not in out
     assert 'delete the folder' not in out
+
+
+def test_a_file_written_after_the_last_check_keeps_the_tree(ready, capsys, monkeypatch):
+    """Fault: the removal is forced, so git looks at nothing: without a status right before it the file is gone."""
+    tree, (sha,) = job_tree(ready, 'j7', 'one')
+    real, asked = landed_trees._proof, []
+
+    def then_written(*args):
+        asked.append(args)
+        if len(asked) == 2:  # judged, then judged again: the proof is the last question before the removal
+            (tree / 'late.txt').write_text('late\n', encoding='utf-8')
+        return real(*args)
+
+    monkeypatch.setattr(landed_trees, '_proof', then_written)
+    out = land(ready, 'j7', sha, capsys)
+    assert (tree / 'late.txt').is_file() and len(asked) == 2 and 'it contains modified or untracked files' in out, out
 
 
 def test_an_agent_branch_landing_leaves_its_tree_to_the_agent_cleaner(ready, capsys):

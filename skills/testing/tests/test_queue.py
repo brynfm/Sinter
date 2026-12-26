@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import testing_queue
+import testing_turn
 from testing_queue import (ADOPT_RETRY_S, DELETE_RETRY_S, LITTER_S, POLL_SECONDS, RESERVE_S, RETRY_STEP_S, WAITING,
                            Queue)
 from testing_slots import Need
@@ -21,7 +22,7 @@ WINDOWS = sys.platform == 'win32'
 posix_only = pytest.mark.skipif(WINDOWS, reason='POSIX flock and inode semantics')
 windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows byte-range lock')
 NO_NEED = {'slots': None, 'reserve_bytes': 0, 'record_folder': '', 'units': [], 'urgent': False,
-           'settle': None}  # joined with no need
+           'ranked': 2, 'settle': None, 'project': ''}  # joined with no need
 
 
 def queue(where: Path, at: int = NOW, naps: list | None = None) -> Queue:
@@ -240,7 +241,7 @@ def test_leave_keep_true_leaves_a_reservation(tmp_path):
 def test_partial_json_keeps_its_place(tmp_path):
     write_ticket(tmp_path, NOW - 3 * SECOND, 'aa', '{"key": "k", "touch')
     write_ticket(tmp_path, NOW - 2 * SECOND, 'bb', '')
-    write_ticket(tmp_path, NOW - 1 * SECOND, 'cc', {'key': 'j', 'touched_ns': NOW - SECOND, 'expected_s': 1.0})
+    write_ticket(tmp_path, NOW - 1 * SECOND, 'cc', {'key': 'j', 'touched_ns': NOW - SECOND, 'expected_s': 1200.0})
     waiting = queue(tmp_path)
     assert [(ticket.token, ticket.key, ticket.touched_ns) for ticket in waiting.listing()] == [
         ('aa', '', NOW - 3 * SECOND), ('bb', '', NOW - 2 * SECOND), ('cc', 'j', NOW - SECOND)]
@@ -494,6 +495,56 @@ def test_order_gives_head_place_and_count_with_one_probe_per_ticket(tmp_path, mo
     assert (head.token, place, count) == (waiter.token, 2, 2)
     assert sorted(probes) == ['lapsed', 'waiter'], probes  # own is fresh: no probe; the rest once each
     close(waiter, own)
+
+
+def test_the_longest_wait_against_its_own_length_goes_first(tmp_path):
+    def waits(name, minutes, length, **more):
+        body = {'key': name, 'touched_ns': NOW, 'expected_s': length, 'slots': 1, 'ranked': 2, **more}
+        write_ticket(tmp_path, NOW - minutes * 60 * SECOND, name, body)
+    waits('10', 10, 1200.0)      # 1.5
+    waits('20', 2, 60.0)         # 3: a short run passes a long one that came long before
+    waits('30', 30, 0.0)         # 2.5: no estimate counts as long
+    waits('40', 1, 1200.0, urgent=True)
+    waits('50', 9, 1200.0, slots=2)   # 1.45: needs two slots, not yet out of patience
+    waits('60', 11, 3600.0, slots=2)  # out of it: a short run let by takes one of its slots each time
+    own = queue(tmp_path).join('own', 5.0)  # a newcomer is below every run that waits, however short
+    ranked = [ticket.token for ticket in queue(tmp_path)._ordered(own, NOW)]
+    assert ranked == ['40', '60', '20', '30', '10', '50', own.token]
+    assert queue(tmp_path).head(own).token == '40' and queue(tmp_path).place(own) == (7, 7)
+    close(own)
+
+
+def test_a_project_with_a_run_under_way_waits_behind_the_others(tmp_path):
+    """Fault: one project's waiting runs take every slot that frees while another project's run waits."""
+    slots, turn = tmp_path / 'queue', testing_turn.Turn()
+    assert turn.try_take(slots, 'mine', 60.0, Need(1), slots=2) is None
+    here = Queue(slots, lambda: NOW)
+    for name, minutes, project in (('aa', 20, 'mine'), ('bb', 15, 'mine')):
+        write_ticket(slots, NOW - minutes * 60 * SECOND, name, {
+            'key': name, 'touched_ns': NOW, 'expected_s': 60.0, 'slots': 1, 'ranked': 2, 'project': project})
+    own = here.join('own', 1200.0, Need(1), project='other')
+    try:
+        assert here.head(own) is own and here.place(own) == (1, 3)
+        turn.release()
+        assert here.head(own).token == 'aa'  # none of it runs: the longest wait
+        assert turn.try_take(slots, 'other', 60.0, Need(1), slots=2) is None
+        assert here.head(own).token == 'aa'
+    finally:
+        turn.release()
+        close(own)
+
+
+def test_beside_an_older_runners_ticket_every_run_goes_by_name(tmp_path):
+    """An older runner's order is another, and beside ours it goes by name: with two each run waits for the other."""
+    older = {'key': 'old', 'touched_ns': NOW, 'expected_s': 60.0, 'slots': 1}
+    write_ticket(tmp_path, NOW - 600 * SECOND, 'aa', {**older, 'key': 'new', 'expected_s': 1200.0, 'ranked': 2})
+    late = write_ticket(tmp_path, NOW - 500 * SECOND, 'bb', {**older, 'ranked': True})
+    own = queue(tmp_path).join('own', 5.0)
+    assert queue(tmp_path).head(own).token == 'aa'
+    late.write_text(json.dumps({**older, 'touched_ns': NOW - RESERVE_S * SECOND}), encoding='utf-8')  # it gave up
+    write_ticket(tmp_path, NOW - 400 * SECOND, 'cc', {**older, 'ranked': 2})
+    assert queue(tmp_path).head(own).token == 'cc'
+    close(own)
 
 
 @posix_only

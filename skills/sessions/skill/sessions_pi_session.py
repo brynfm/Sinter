@@ -15,23 +15,32 @@ import subprocess
 import sys
 from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import outside_hook_core as core
 import sessions_fold
+import sessions_land_hooks
+import sessions_links
+import sessions_opened_store as opened
 import sessions_outside as outside
 import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
+import sessions_pi_git as pi_git
 import sessions_pi_join_intent as join_intent
 import sessions_pi_spend
 import sessions_pi_roles_migrate as pi_roles
 import sessions_pi_seat as pi_seat
 import sessions_role_store as roles
+import sessions_role_work as work
 import sessions_room
 import sessions_store as store
 import sessions_wake_file as wake_file
-from sessions_base import NO_WINDOW, Refusal, _stamp
+from sessions_base import Refusal, _stamp
 from sessions_coordination import Coordinator, _coordinator_from
+from sessions_seat import outside_seat, seat_of, Seated
+from sessions_seat_tell import tell_coordinator, why_untold, WITHHELD
 from sessions_external import NAMES_FULL, NAMES_MAX, PI_RUN_SHAPED, RUN_SHAPED
 from sessions_files import _payload, _reading, _writing
 from sessions_outside_takeover import NameBound  # the takeover raises it too (review M5)
@@ -39,28 +48,50 @@ from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB, SKIP_LFS  # parity-teste
 from sessions_pi_caller import PI_NO_COORDINATOR, require_extension
 from sessions_pi_state import pid_lock
 from sessions_worktrees import _blocks, _unquote
+from sessions_worktrees_remove import LINK_STAYS, delete_folder, remove_worktree
+
+if TYPE_CHECKING:
+    from sessions_offer import Offer
 
 PREFIX_FILE = outside.PI.prefix_file  # the seam tests replace: each verb reads it at call time (harness())
 TREE_GIT_SECONDS = 600  # a worktree add on a large repository; past it -> refused, what it made removed
+TREE_IN_PART = ('{tree}: {count} of its tracked files are not there, maybe a removal stopped part way. Look before a '
+                '`git commit -a`, which would delete them. `git ls-files --deleted` in it names them, `git restore -- '
+                '<file>` brings one back; never `git restore .`, which undoes your own edits too.')
+TREE_CUT = ('{tree} has no `.git` file any more: a removal stopped part way, and git would work on the main tree from '
+            'there. Ask the user to look in it for work; if nothing there is wanted, delete the folder, then sessions.py '
+            'worktrees --remove it, then join again. What was committed is on branch {branch}.')
+TREE_NOT_LISTED = 'git lists no worktree there, so it is not one this join made'
 TREE_FIX = 'free disk space, or ask the coordinator for another way; the role stays unjoined'
 TREE_GIT_FAILED = 'Cannot make the tree {tree}: git {step} failed ({error}).'
 TREE_TAKEN = '{tree} is there but is no worktree of branch {branch}: ask the user to move it, then join again.'
+TREE_LINKED = ('{folder} links out of the project, or cannot be looked at: no worktree is made there. Ask the user to take '
+               'the link away, then join again.')
 TREE_LOCKED = ('{tree} is locked ({reason}), maybe an add stopped part way: ask the user to look in it; if nothing there '
-               'is wanted, git worktree unlock "{tree}", then git worktree remove "{tree}"; then join again.')
-TREE_GONE = ('{tree} is a registered worktree with its folder gone: ask the user to run git worktree prune, then join '
-             'again.')
+               'is wanted, delete the folder, git worktree unlock it, then sessions.py worktrees --remove it; then join '
+               'again.')
+TREE_GONE = ('{tree} is a registered worktree with its folder gone: ask the user whether it is only away; if not, '
+             'sessions.py worktrees --remove it, then join again.')
 BRANCH_ELSEWHERE = 'Branch {branch} is checked out in {where}: a joined Pi session needs it in {tree}.'
 JOIN_WAIT_SECONDS = 2.0  # a join of the same role holding its lock: waited this long, then JOIN_BUSY
 JOINS_FOLDER = 'joins'  # under the Pi state folder: the join locks
 JOIN_BUSY = 'Another join of {name} is under way ({holder}): join again when it ends. Its lock: {path}.'
 JOIN_NOT_LISTED_EXIT = 4  # role not on the externals list, no --add: the extension may offer the add (j403 spec D1)
 PROJECT_LINE = 'project: {project}'  # printed after the not-listed refusal: the extension's confirm names it (I5)
+ADD_UNTOLD = 'Nothing was added: {reason}'
 ADD_REFUSED = 'This add needs /sinter-join typed in the Pi terminal.'
 SEAT_CHANGED = 'The seat of {role} moved while this join ran: nothing changed; join again.'
 JOINED_HOW = 'extension'  # role_members.joined_how of a Pi chat's own join
 ADD_TITLE = '{name} added through /sinter-join'
-ADD_NOTICE = ('{name} added through /sinter-join, confirmed in a Pi terminal, in {project}; external release {name}, '
-              'then external remove {name}, undoes it.')  # remove alone is refused while bound (REMOVE_BOUND_PI)
+# Remove alone is refused while bound (REMOVE_BOUND_PI).
+WAY_BACK = ('external release {name}, then external remove {name}, takes the chat and the role off again (a role that a '
+            'chat of another tool joined since stays).')
+ADD_NOTICE = '{name} added through /sinter-join, confirmed in a Pi terminal, in {project}; ' + WAY_BACK
+ADD_PLAIN = 'A Pi chat, {row}, added its role to this project, confirmed by the user.' + WITHHELD
+PRESS_TITLE = "{name} added by the user's press on {handle} ({offer})"
+PRESS_NOTICE = PRESS_TITLE + ', in {project}; ' + WAY_BACK
+NOT_ADDED = ('{name} is not a role of this project any more, and {handle} may not add it: ask the coordinator to offer it '
+             'again.')
 
 
 class NotListed(Refusal):
@@ -162,20 +193,24 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     after the tree removes what this join made, unless another row won the name (its tree) or the row reads as
     committed (an error after the commit, T4b-M3). A takeover: the holder's `bound` put back too; after the commit its
     wake file deleted. `add`: the intent taken first (review M5),
-    then the add's checks on the read (plan review I2), all before the tree."""
+    then the add's checks on the read (plan review I2), all before the tree. A chat started by the user's press on an
+    offer: that press stands in for the intent of a plain join, asked again in the write, which then closes the offer."""
     taken = join_intent.take_intent(folder, caller.row_id, role, nonce, now) if add else False
     with _reading(caller.project) as conn:
         listed, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
         kept = known_roles(conn, listed)
         seen = pi_seat.read(conn, role, caller.row_id, env) if conn is not None else None
-        present = add and conn is not None and _coordinator_from(store.read_coordinator(conn)) is not None
-    adding = add and name not in kept  # a known role: a plain join, whatever the intent
+        pressed = _pressed_offer(conn, caller.project, env, role, now)
+        by_press = not add and pressed is not None and pressed.press_adds(name)
+        present = (add or by_press) and conn is not None and seat_of(conn) is not None
+    adding = (add or by_press) and name not in kept  # a known role: a plain join, whatever the intent
     if adding:
-        _add_checks(taken, name, listed, present)
+        _add_checks(taken or by_press, name, listed, present)
     elif name not in kept:  # plain join, unknown: exit 4 only when an add could pass on this read (final review M1)
         _list_rules(name, listed)
         _join_checks(caller.row_id, name, [*kept, name], payloads, harness, folder, caller.project, seen)
-        raise NotListed(outside.UNKNOWN_ROLE.format(name=name))
+        raise NotListed(outside.UNKNOWN_ROLE.format(name=name) if pressed is None else
+                        NOT_ADDED.format(name=name, handle=pressed.handle))
     _join_checks(caller.row_id, name, [*kept, name] if adding else kept, payloads, harness, folder, caller.project,
                  seen)
     if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
@@ -187,6 +222,7 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     holder: dict | None = None
     cleared: outside_rows.Bound | None = None  # the holder's `bound` the takeover removed
     picked: list[str] = []
+    untold: str | None = None
     try:
         if caller.name == name and not adding and seen is not None and seen.seat is not None \
                 and seen.seat.holder == caller.row_id:
@@ -197,6 +233,7 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                 listed = store.externals(conn)  # the externals row follows the binding; the holder never refused here
                 if name not in listed and len(listed) < NAMES_MAX:
                     store.add_external(conn, name, _stamp(now))
+                untold = _close_offer(conn, caller, _pressed_offer(conn, caller.project, env, role, now), name, now)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
                 written = True
         else:
@@ -204,7 +241,10 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
             with _writing(caller.project) as conn:
                 payloads, listed = store.read_sessions(conn), store.externals(conn)
                 kept, seen = known_roles(conn, listed), pi_seat.read(conn, role, caller.row_id, env, judged=seen)
-                coordinator = _add_external(conn, name, listed, stamp) if adding and name not in kept else None
+                pressed = _pressed_offer(conn, caller.project, env, role, now)
+                adding = adding and (add or pressed is not None and pressed.press_adds(name))  # else unknown: refused
+                coordinator = (_add_external(conn, caller.project, name, listed, stamp)
+                               if adding and name not in kept else None)
                 holder = _join_checks(caller.row_id, name, [*kept, name] if coordinator is not None else kept,
                                       payloads, harness, folder, caller.project, seen)
                 own = outside._own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
@@ -223,7 +263,8 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                     store.add_external(conn, name, stamp)
                 take_seat(conn, role, name, caller.row_id, seen.seat, stamp)
                 if coordinator is not None:  # the last row write: the add, the row and the notice commit together
-                    _queue_notice(conn, coordinator, payloads, caller, name, stamp)
+                    _queue_notice(conn, coordinator, payloads, caller, name, stamp, None if add else pressed)
+                untold = _close_offer(conn, caller, pressed, name, now)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
                 written = True
     except BaseException as error:
@@ -240,12 +281,31 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
         raise
     if holder is not None:
         wake_file.drop_wake(folder, holder['sessionId'])  # after the takeover's commit, its runtime ended
+    if untold is not None:
+        print(untold)
     return tree, picked
 
 
+def _pressed_offer(conn: store.Connection | None, project: Path, env: Mapping[str, str], role: str,
+                   now: datetime) -> Offer | None:
+    """The offer the user pressed to start this chat for `role`; None for every other chat."""
+    if conn is None or not env.get(opened.OFFER_ENV):
+        return None
+    from sessions_offer_outside import pressed_for  # lazy: that module imports this one
+    return pressed_for(conn, project, env, role, now)
+
+
+def _close_offer(conn: store.Connection, caller: outside.OutsideCaller, offer: Offer | None, name: str,
+                 now: datetime) -> str | None:
+    if offer is None:
+        return None
+    from sessions_offer_outside import close_offer  # lazy: that module imports this one
+    return close_offer(conn, caller.project, offer, caller.row_id, name, now)
+
+
 def _add_checks(taken: bool, name: str, kept: Collection[str], coordinator_present: bool) -> None:
-    """An unlisted role's add, on the read (plan review I2): the intent matched, then external add's own rules (not
-    run-shaped, NAMES_MAX), then a coordinator to tell. Refused -> nothing written, no tree."""
+    """An unlisted role's add, on the read (plan review I2): the intent matched or the user's press, then external add's
+    own rules (not run-shaped, NAMES_MAX), then a coordinator to tell. Refused -> nothing written, no tree."""
     if not taken:
         raise Refusal(ADD_REFUSED)
     _list_rules(name, kept)
@@ -264,11 +324,12 @@ def _list_rules(name: str, kept: Collection[str]) -> None:
 
 def known_roles(conn: store.Connection | None, listed: Collection[str]) -> list[str]:
     """The `pi:<role>` names a Pi chat may join: the project's roles (role_bindings, role_members: the truth, j614 S2b)
-    and the externals list (a name `external add` kept before its first join). No database: none."""
+    but those removed again (core.standing_roles), and the externals list (a name `external add` kept before its first
+    join). No database: none."""
     if conn is None:
         return []
     with store.classified(conn.path):
-        found = {row[0] for row in conn.execute('SELECT role FROM role_bindings UNION SELECT role FROM role_members')}
+        found = core.standing_roles(conn)
     named = {outside.PI.name_prefix + role for role in found if isinstance(role, str)
              and pi_roles.ROLE_PATTERN.fullmatch(role)}
     return sorted(named | {name for name in listed if name.startswith(outside.PI.name_prefix)})
@@ -278,7 +339,10 @@ def take_seat(conn: store.Connection, role: str, name: str, row: str, seat: role
     """In the join's write, after the row write (its sessions key exists): the Pi row a member of `role` and the seat
     its own, compare-and-set on `seat` (read in this transaction: SeatChanged rolls the join back). A Pi holder before
     it (a successor's takeover) marked left; another tool's (its process gone: pi_seat.read) stays a member, as after
-    role claim. Already the holder: the member row refreshed, no move, no log line."""
+    role claim. Already the holder: the member row refreshed, no move, no log line. A role that carries work: refused,
+    its seat never moves without it."""
+    if work.carries_work(conn, role):
+        raise Refusal(work.WORK_LATER.format(role=role, harness='Pi'))
     roles.add_member(conn, pi_roles.pi_member(role, row, store.key_of(conn, row), name, stamp, JOINED_HOW))
     before = seat.holder if seat is not None else None
     if before == row:
@@ -296,7 +360,9 @@ def take_seat(conn: store.Connection, role: str, name: str, row: str, seat: role
 
 
 def release_seat(conn: store.Connection, role: str, row: str, stamp: str, how: str = 'pi session leave') -> None:
-    """Leave (sessions_outside.run_leave) and `external release` (sessions_external.run_release), in their write: the seat vacant when this Pi row holds it, the member left."""
+    """Leave (sessions_outside.run_leave) and `external release` (sessions_external.run_release), in their write: the
+    seat vacant when this Pi row holds it, the member left. No work to move: take_seat never seats a Pi chat in a role
+    that carries work."""
     seat = roles.binding(conn, role)
     if seat is not None and seat.holder == row:
         revision = roles.move_seat(conn, role, seat.revision, holder=None, reserved_for=None, fence_hash=None,
@@ -306,28 +372,45 @@ def release_seat(conn: store.Connection, role: str, row: str, stamp: str, how: s
         roles.set_left(conn, role, row, stamp)
 
 
-def _add_external(conn: store.Connection, name: str, kept: Collection[str], stamp: str) -> Coordinator:
+def members_left(conn: store.Connection, role: str, stamp: str) -> None:
+    """`external remove`: one that lost its seat to a move is still a member, and would keep the role joinable."""
+    for member in roles.members(conn, role):
+        if member.left_at is None and pi_seat.is_pi(member.member_id):
+            roles.set_left(conn, role, member.member_id, stamp)
+
+
+def _add_external(conn: store.Connection, project: Path, name: str, kept: Collection[str],
+                  stamp: str) -> Coordinator | Seated:
     """The add in the join's write transaction: NAMES_MAX and the coordinator checked again, then the name kept
     (external add's insert). Returns the coordinator, for the notice; a refusal rolls the whole join back."""
     if len(kept) >= NAMES_MAX:
         raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
-    data = store.read_coordinator(conn)
-    coordinator = _coordinator_from(data) if data is not None else None
+    coordinator = outside_seat(project, conn) or _coordinator_from(store.read_coordinator(conn))
     if coordinator is None:
         raise Refusal(PI_NO_COORDINATOR)
     store.add_external(conn, name, stamp)
     return coordinator
 
 
-def _queue_notice(conn: store.Connection, coordinator: Coordinator, payloads: list[dict], caller: outside.OutsideCaller,
-                  name: str, stamp: str) -> None:
+def _queue_notice(conn: store.Connection, coordinator: Coordinator | Seated, payloads: list[dict],
+                  caller: outside.OutsideCaller, name: str, stamp: str, pressed: Offer | None = None) -> None:
     """The coordinator's backlog item naming the add (spec: the detection control), from this row, keyed by the
-    coordinator's conversation id as read_coordinator keys its queue (plan review I3)."""
+    coordinator's conversation id as read_coordinator keys its queue (plan review I3). `pressed`: the offer whose press
+    added it. A coordinator outside Claude gets it as a message; one that cannot be told refuses the add."""
+    title, notice = (ADD_TITLE, ADD_NOTICE) if pressed is None else (PRESS_TITLE, PRESS_NOTICE)
+    words = {'name': name, 'project': caller.project.name,
+             **({} if pressed is None else {'handle': pressed.handle, 'offer': pressed.name})}
+    if isinstance(coordinator, Seated):
+        if tell_coordinator(conn, caller.project, coordinator, caller.row_id, outside.PI.key, notice.format(**words),
+                            ADD_PLAIN.format(row=caller.row_id), stamp) is None:
+            untold = why_untold(conn, caller.project, coordinator, caller.row_id)
+            raise Refusal(ADD_UNTOLD.format(reason=untold) if untold is not None else PI_NO_COORDINATOR)
+        return
     holder = outside._own_payload(payloads, coordinator.holder) or {}
     found = holder.get('name')
     owner_name = found if isinstance(found, str) and found else 'coordinator'
     store.queue_work(conn, coordinator.holder, owner_name, store.key_of(conn, caller.row_id), caller.row_id, name,
-                     ADD_TITLE.format(name=name), ADD_NOTICE.format(name=name, project=caller.project.name), stamp)
+                     title.format(**words), notice.format(**words), stamp)
 
 
 def _committed_name(project: Path, row: str) -> str | None:
@@ -389,18 +472,47 @@ def drop_stale_bound(caller: outside.OutsideCaller, now: datetime) -> str | None
 # -- the row's own worktree ------------------------------------------------------------------------------------------
 
 
-def _git(folder: Path, *args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _git(folder: Path, *args: str, env: Mapping[str, str] | None = None,
+         timeout: float = TREE_GIT_SECONDS) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True, encoding='utf-8',
-                              errors='replace', stdin=subprocess.DEVNULL, timeout=TREE_GIT_SECONDS,
-                              env={**os.environ, **(env or {}), 'GIT_TERMINAL_PROMPT': '0'},
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        return pi_git.run(folder, *args, seconds=timeout, own=True,  # the project's main tree
+                          env={**os.environ, **(env or {}), 'GIT_TERMINAL_PROMPT': '0'})
     except (OSError, subprocess.TimeoutExpired) as error:
         return subprocess.CompletedProcess(args, 1, '', str(error))
 
 
 def _same(one: Path, other: str) -> bool:
     return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
+
+
+class _GitFailed(Exception):
+    """A git call that failed; the text is git's."""
+
+    def __init__(self, step: str, ran: subprocess.CompletedProcess[str]) -> None:
+        super().__init__((ran.stderr.strip() or f'exit code {ran.returncode}').splitlines()[0])  # hints come after
+        self.step = step
+
+
+def _tree_blocks(top: Path) -> list[dict[str, str]]:
+    listed = _git(top, 'worktree', 'list', '--porcelain')
+    if listed.returncode != 0:
+        raise _GitFailed('worktree list', listed)
+    return _blocks(listed.stdout)
+
+
+def _block_of(blocks: list[dict[str, str]], tree: Path) -> dict[str, str] | None:
+    return next((block for block in blocks if _same(tree, _unquote(block.get('worktree', '')))), None)
+
+
+def _has_branch(top: Path, branch: str) -> bool:
+    asked = _git(top, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')
+    if asked.returncode != 0 and (asked.returncode != 1 or asked.stderr.strip()):  # _git's own failures end in 1 too
+        raise _GitFailed('rev-parse', asked)
+    return asked.returncode == 0
+
+
+def _link_to(tree: Path) -> Path | None:
+    return sessions_links.leaves_project(tree.parent) or (tree if sessions_links.is_linked(tree) else None)
 
 
 def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
@@ -414,9 +526,12 @@ def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
         raise Refusal(TREE_GIT_FAILED.format(tree=project.as_posix(), step='rev-parse', error=top_run.stderr.strip()))
     top = Path(top_run.stdout.strip())
     tree, branch = top / '.claude' / 'worktrees' / outside.PI_TREE.format(role=role), outside.PI_BRANCH.format(role=role)
-    listed = _git(top, 'worktree', 'list', '--porcelain')
-    blocks = _blocks(listed.stdout) if listed.returncode == 0 else []
-    here = next((block for block in blocks if _same(tree, _unquote(block.get('worktree', '')))), None)
+    try:
+        blocks = _tree_blocks(top)
+        here = _block_of(blocks, tree)
+        lone = here is None and _has_branch(top, branch)
+    except _GitFailed as error:  # never read as "none there": what is made and taken away hangs on the answer
+        raise Refusal(TREE_GIT_FAILED.format(tree=tree.as_posix(), step=error.step, error=error)) from None
     if here is not None:
         if 'locked' in here:  # git locks `initializing` during add and leaves it when the add is killed
             raise Refusal(TREE_LOCKED.format(tree=tree.as_posix(), reason=here['locked'] or 'no reason'))
@@ -424,6 +539,10 @@ def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
             raise Refusal(TREE_TAKEN.format(tree=tree.as_posix(), branch=branch))
         if not tree.is_dir():
             raise Refusal(TREE_GONE.format(tree=tree.as_posix()))
+        if not os.path.lexists(tree / '.git'):
+            raise Refusal(TREE_CUT.format(tree=tree.as_posix(), branch=branch))
+        if missing := _missing(tree):
+            print(TREE_IN_PART.format(tree=tree.as_posix(), count=missing), file=sys.stderr)
         return tree
     if tree.exists():
         raise Refusal(TREE_TAKEN.format(tree=tree.as_posix(), branch=branch))
@@ -431,13 +550,16 @@ def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
     if elsewhere is not None:
         raise Refusal(BRANCH_ELSEWHERE.format(branch=branch, where=_unquote(elsewhere.get('worktree', '')),
                                               tree=tree.as_posix()))
-    lone = _git(top, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}').returncode == 0
     refused = sessions_room.check_room(str(top), f'refs/heads/{branch}' if lone else 'HEAD', MAX_TREE_MB, MIN_FREE_GB,
                                        TREE_FIX, shutil.disk_usage)
     if refused is not None:
         raise Refusal(refused)
-    added = _git(top, 'worktree', 'add', *([str(tree), branch] if lone else ['-b', branch, str(tree), 'HEAD']),
-                 env=SKIP_LFS)
+    hooks = sessions_land_hooks.choice(top, tree, env=os.environ, names=sessions_land_hooks.AT_A_TREE)
+    if (linked := _link_to(tree)) is not None:  # last: the checks above take time
+        raise Refusal(TREE_LINKED.format(folder=linked.as_posix()))
+    hooks.tell()
+    added = _git(top, *hooks.options, 'worktree', 'add',
+                 *([str(tree), branch] if lone else ['-b', branch, str(tree), 'HEAD']), env=SKIP_LFS)
     tried = ['tree'] + ([] if lone else ['branch'])
     if added.returncode != 0:
         drop_tree(project, role, tried)  # a half-made tree or branch
@@ -447,22 +569,59 @@ def make_tree(project: Path, role: str, made: list[str] | None = None) -> Path:
     return tree
 
 
+def _missing(tree: Path) -> int:
+    """How many tracked files are not in the tree; 0 when git does not answer."""
+    held = _git(tree, 'ls-files', '--deleted', '-z')
+    return held.stdout.count(chr(0)) if held.returncode == 0 else 0
+
+
 def drop_tree(project: Path, role: str, made: list[str]) -> None:
     """Remove what make_tree made ('tree', 'branch'), best effort: a join that failed after it leaves nothing. Called
-    under the role's join lock only, so the tree is this join's: `--force` twice removes it even locked (an add
-    stopped part way)."""
+    under the role's join lock only, so a tree git lists there on the role's branch is this join's: `--force` twice
+    removes it even locked (an add stopped part way). What git does not answer for stays, with a line why."""
     if not made:
         return
-    top_run = _git(project, 'rev-parse', '--show-toplevel')
-    top = Path(top_run.stdout.strip()) if top_run.returncode == 0 and top_run.stdout.strip() else project
-    tree = top / '.claude' / 'worktrees' / outside.PI_TREE.format(role=role)
-    if 'tree' in made:
-        _git(top, 'worktree', 'remove', '--force', '--force', str(tree))
-        with contextlib.suppress(OSError):
-            shutil.rmtree(tree)
-        _git(top, 'worktree', 'prune')
-    if 'branch' in made:
-        _git(top, 'branch', '-D', outside.PI_BRANCH.format(role=role))
+    name, branch = outside.PI_TREE.format(role=role), outside.PI_BRANCH.format(role=role)
+    try:
+        top_run = _git(project, 'rev-parse', '--show-toplevel')
+        if top_run.returncode != 0 or not top_run.stdout.strip():
+            raise _GitFailed('rev-parse', top_run)
+        top = Path(top_run.stdout.strip())
+        tree = top / '.claude' / 'worktrees' / name
+        if 'tree' in made and (why := _drop_made(top, tree, branch)):
+            print(f'{tree} kept: {why}', file=sys.stderr)
+            return
+        if 'branch' in made and _has_branch(top, branch):
+            options = sessions_land_hooks.choice(top, tree, env=os.environ).options
+            gone = _git(top, *options, 'branch', '-d', branch)  # never -D: work on it, whoever's, stays
+            if gone.returncode != 0:
+                raise _GitFailed('branch -d', gone)
+    except _GitFailed as error:
+        print(f'kept, as far as they are there: the worktree {name} and its branch {branch}: git {error.step} failed '
+              f'({error})', file=sys.stderr)
+
+
+def _drop_made(top: Path, tree: Path, branch: str) -> str:
+    """The tree a join made, away; why it stays whole, else ''."""
+    here = _block_of(_tree_blocks(top), tree)
+    if here is None:
+        return TREE_NOT_LISTED if os.path.lexists(tree) else ''  # git took a failed add away itself
+    if here.get('branch') != f'refs/heads/{branch}' and here.get('HEAD', '').strip('0'):  # all 0: stopped before that
+        return f'it is not on branch {branch}'
+    if (linked := _link_to(tree)) is not None:
+        return f'{linked} links out of the project, or cannot be looked at'
+    removed = remove_worktree(partial(_git, top), tree, '--force', '--force')
+    if removed.returncode == LINK_STAYS:
+        return removed.stderr
+    if removed.returncode != 0 and _block_of(_tree_blocks(top), tree) is not None:
+        part = 'deleted in part, look in it: ' if not os.path.lexists(tree / '.git') or _missing(tree) else ''
+        return f'{part}git worktree remove failed ({removed.stderr.strip()})'
+    if os.path.lexists(tree):  # git dropped its entry and stopped part way through the folder
+        if (linked := _link_to(tree)) is not None:
+            return f'{linked} links out of the project, or cannot be looked at'
+        if why := delete_folder(tree):
+            print(f'{tree} left: {why}', file=sys.stderr)
+    return ''
 
 
 def add_session_parser(verbs: argparse._SubParsersAction) -> None:

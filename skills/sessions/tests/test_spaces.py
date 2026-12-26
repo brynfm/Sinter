@@ -431,7 +431,8 @@ def test_register_says_when_no_space_lists_a_renamed_session(tmp_path, capsys):
 
 def test_register_asks_for_a_name_when_the_session_has_none(tmp_path, capsys):
     assert registered(tmp_path, capsys, None, [GAME])[-1] == (
-        'No space: this session has no name yet; ask the user to /rename it.')
+        'No space: this session has no name yet: name it with the renameSession tool (isAskedFor false), '
+        'else ask the user to /rename it.')
 
 
 def test_register_says_nothing_of_spaces_without_any_or_to_the_coordinator(tmp_path, capsys):
@@ -477,10 +478,31 @@ def test_a_lock_that_stays_refused_past_the_wait_is_busy(tmp_path, monkeypatch):
             pass
 
 
-@pytest.mark.skipif(os.name != 'nt', reason='delete pending is Windows only')
-def test_a_permission_fault_with_no_lock_file_there_is_raised(tmp_path, monkeypatch):
+def test_an_old_lock_that_cannot_be_deleted_is_busy_not_an_endless_loop(tmp_path, monkeypatch):
     import sessions_coordination
-    monkeypatch.setattr(sessions_coordination.os, 'open', _open_refusing(1, pending=False))
+    lock = tmp_path / 'x.lock'
+    lock.write_text('1', encoding='ascii')
+    os.utime(lock, (1, 1))
+    monkeypatch.setattr(sessions_coordination, 'LOCK_WAIT_SECONDS', 0.0)
+    looks = iter(range(100))  # the endless loop ends here
+
+    def refused(path, **how):
+        next(looks)
+        raise PermissionError(13, 'Access is denied', str(path))
+    monkeypatch.setattr(sessions_coordination.Path, 'unlink', refused)
+    with pytest.raises(sessions.Refusal, match='busy'):
+        with sessions_coordination.file_lock(lock, 'busy'):
+            pass
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='delete pending is Windows only')
+def test_a_lock_gone_between_the_refusal_and_the_look_is_taken_and_a_folder_that_takes_no_file_raises(tmp_path, monkeypatch):
+    import sessions_coordination
+    monkeypatch.setattr(sessions_coordination.time, 'sleep', lambda seconds: None)
+    monkeypatch.setattr(sessions_coordination.os, 'open', _open_refusing(2, pending=False))
+    with sessions_coordination.file_lock(tmp_path / 'x.lock', 'busy'):
+        assert (tmp_path / 'x.lock').exists()
+    monkeypatch.setattr(sessions_coordination.os, 'open', _open_refusing(10_000, pending=False))
     with pytest.raises(PermissionError):
         with sessions_coordination.file_lock(tmp_path / 'x.lock', 'busy'):
             pass

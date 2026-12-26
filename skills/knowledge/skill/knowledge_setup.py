@@ -4,9 +4,11 @@ module owns it) and a project part (the project owns it, byte for byte). Part of
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
+from knowledge_budget_place import config_root, own_root
 from knowledge_notes import GLOSSARY, INDEX, RULES, UnsafePath, load_notes, write_inside
 from knowledge_search import render_index
 
@@ -17,6 +19,8 @@ STANDARD_MARKER = (f'<!-- knowledge standard part v{STANDARD_VERSION}: refreshed
                    'edit the project part below -->')
 PROJECT_MARKER = '<!-- knowledge project part -->'
 NEW_PROJECT_PART = '## This project\n\n(no other stores yet)\n'
+RULES_IN_AGENTS = ("no rule file: a chat's rules here are Sinter's block in AGENTS.md, which the user writes from their own "
+                   "terminal (the command: this skill's setup.md)")
 REFUSED = 'refused: '  # a line starting so means setup did not do what was asked: the CLI exits 1
 # group 1: the version; knowledge_check reads it too
 STANDARD_LINE = re.compile(rb'^<!-- knowledge standard part v(\d+):[^\n]*-->[ \t]*\r?$', re.MULTILINE)
@@ -49,6 +53,11 @@ def _refresh(root: Path, dry_run: bool) -> list[str]:
     return [f'{"would refresh" if dry_run else "refreshed"} {KNOWLEDGE_RULE}']
 
 
+def _own_kind() -> bool:
+    """Sinter works from its own root: the tool here reads AGENTS.md, never a rule file."""
+    return own_root(Path.home()) == config_root(os.environ)
+
+
 def setup(root: Path, refresh: bool = False, dry_run: bool = False) -> list[str]:
     """Create what is missing of docs/knowledge/glossary.md, docs/knowledge/INDEX.md and .claude/rules/knowledge.md;
     with `refresh`, bring the standard part of an existing rule file up to date. One line per action, or `nothing to
@@ -56,6 +65,8 @@ def setup(root: Path, refresh: bool = False, dry_run: bool = False) -> list[str]
     done: list[str] = []
     creations = {GLOSSARY: lambda: '# Glossary\n\n', INDEX: lambda: render_index(load_notes(root)),
                  KNOWLEDGE_RULE: lambda: standard_part() + PROJECT_MARKER + '\n' + NEW_PROJECT_PART}
+    if own := _own_kind():
+        del creations[KNOWLEDGE_RULE]
     for relative, text in creations.items():
         path = root / relative
         if path.exists():
@@ -67,6 +78,8 @@ def setup(root: Path, refresh: bool = False, dry_run: bool = False) -> list[str]
                 done.append(f'{REFUSED}{relative} not created: {refused}')
                 continue
         done.append(f'{"would create" if dry_run else "created"} {relative}')
+    if own and done:
+        done.append(RULES_IN_AGENTS)
     if refresh and (root / KNOWLEDGE_RULE).is_file():
         try:
             done += _refresh(root, dry_run)

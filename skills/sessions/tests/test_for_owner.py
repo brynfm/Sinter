@@ -20,6 +20,7 @@ from job_helpers import database, due, history, setup_project, stamped, tags
 
 GUNS, SHIPS, TERRAIN = (SID_A, 100), (SID_B, 101), (SID_C, 102)  # terrain is the coordinator
 OLD = NOW - timedelta(days=40)
+NAMESAKE = 'b7c1f0de-3a52-4c1b-9d0e-6f2a8c4e1d35'
 LONG = CLOSED_LONG_DAYS + 5  # days since the closed owner's last activity: past the window
 
 
@@ -426,6 +427,18 @@ def test_for_owner_redo_after_an_undo_is_a_new_act_move(tmp_path):
         job(tmp_path, [f'j{number}'], for_owner=True, owner='ships', why='redo')
     assert str(refused.value) == refusal('UI', number)
     assert database(tmp_path) == before
+
+
+def test_the_printed_undo_of_a_move_works_when_an_old_chat_shares_the_owners_name(tmp_path):
+    scene(tmp_path)
+    closed_owner(tmp_path, days=LONG + 60, sid=NAMESAKE)
+    number = made(tmp_path, SID_D, 'Dock lamps')
+    assert job(tmp_path, [f'j{number}'], for_owner=True, owner='ships', why='ships builds the docks') == 0
+    with sessions._reading(project(tmp_path)) as conn:
+        told = notes_store.notes_of(conn, [store.key_of(conn, SID_D)])[-1]['title']
+    printed = told.split(f'job j{number} --for-owner --owner ')[1].split(' --why')[0]
+    assert job(tmp_path, [f'j{number}'], for_owner=True, owner=printed, why='undo') == 0
+    assert row(tmp_path, number)['owner_id'] == SID_D
 
 
 def test_coordinator_undo_refused_once_the_job_changed_since(tmp_path):

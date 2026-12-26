@@ -16,7 +16,9 @@ import pytest
 import knowledge
 import knowledge_budget as budget
 import knowledge_budget_cache as cache
+import knowledge_budget_files
 import knowledge_budget_fix as fix
+import knowledge_budget_imports
 import knowledge_budget_place as place
 import knowledge_budget_start as start
 from knowledge_budget import Item, Verdict
@@ -112,6 +114,39 @@ def cli(capsys, *args: str) -> tuple[str, str, int]:
     return captured.out, captured.err, code
 
 
+FOLLOWS = {os: ('stat', 'open', 'scandir', 'listdir'), os.path: ('realpath', 'isfile', 'isdir', 'exists'),
+           Path: ('is_file', 'is_dir', 'exists', 'open', 'read_text')}
+
+
+def linked_to_another_host(monkeypatch, *links: Path) -> list[str]:
+    """`links` read as links to a share of another host (made up at `readlink`: making one needs a right Windows may not
+    give); returns the list that names each later call reaching one."""
+    asked, where = [], [os.path.normcase(str(link)) for link in links]
+
+    def plain(path) -> str:
+        return os.path.normcase(os.path.abspath(str(path).removeprefix(chr(92) * 2 + '?' + chr(92))))
+
+    def text_of(path, **_how):
+        if plain(path) in where:
+            return '//host.invalid/share/x'
+        raise OSError(str(path))
+
+    def watched(real, below_only=False):
+        def call(path='.', *args, **kwargs):
+            if not isinstance(path, int) and any(
+                    (plain(path) + ('' if below_only else os.sep)).startswith(link + os.sep) for link in where):
+                asked.append(f'{real.__name__} {path}')
+            return real(path, *args, **kwargs)
+        return call
+    monkeypatch.setattr(os, 'readlink', text_of)
+    for owner, names in FOLLOWS.items():
+        for name in names:
+            monkeypatch.setattr(owner, name, watched(getattr(owner, name)))
+    for owner, name in ((os, 'lstat'), (os.path, 'lexists')):  # these look at the link, not behind it
+        monkeypatch.setattr(owner, name, watched(getattr(owner, name), below_only=True))
+    return asked
+
+
 # --- the line ----------------------------------------------------------------------------------------------------
 
 def test_a_project_within_budget_prints_nothing(repo):
@@ -151,6 +186,45 @@ def test_always_and_index_items_are_priced_live(repo):
     line, _ = line_of(repo, limit=limits(always=100, index=2))
     assert 'project always-loaded ~4' in line and '(ALWAYS_TOKENS 100)' in line
     assert 'CLAUDE.md index 3 lines (CLAUDE_INDEX_LINES 2)' in line
+
+
+@pytest.mark.parametrize('claude', ['@AGENTS.md\n', None])
+def test_the_index_of_an_agents_md_that_is_the_guide_is_named_after_it(repo, monkeypatch, claude):
+    monkeypatch.setattr(budget, '_no_memory_above', lambda root: True)  # whatever lies above the temp folder
+    rule(repo, '.claude/rules/area.md', ['src/**'])
+    put(repo, 'AGENTS.md', '# Project\n' + '- .claude/rules/area.md\n' * 3)
+    if claude is None:
+        (repo / 'CLAUDE.md').unlink()
+    else:
+        put(repo, 'CLAUDE.md', claude)
+    line, _ = line_of(repo, limit=limits(index=2))
+    assert 'AGENTS.md index 3 lines (CLAUDE_INDEX_LINES 2)' in line
+
+
+def test_a_nested_agents_md_is_a_start_folder_only_under_the_fallback(repo, monkeypatch):
+    monkeypatch.setattr(budget, '_no_memory_above', lambda root: True)
+    put(repo, 'sub/AGENTS.md', TEXT)
+    beside = fix.gate_verdict(repo, limit=limits())
+    assert {item.root for item in beside.items} == {'.'}  # the root CLAUDE.md keeps Claude Code from reading it
+    assert [item.subject for item in beside.items if item.kind == 'guide'] == ['sub/AGENTS.md']
+    (repo / 'CLAUDE.md').unlink()
+    alone = fix.gate_verdict(repo, limit=limits())
+    assert [item.size for item in alone.items if item.kind == 'always' and item.root == 'sub'] == [budget.tokens(TEXT)]
+    assert not [item for item in alone.items if item.kind == 'guide']
+    put(repo, 'sub/deep/AGENTS.md', TEXT)
+    put(repo, 'sub/CLAUDE.md', TEXT)
+    between = fix.gate_verdict(repo, limit=limits())
+    assert {item.root for item in between.items} == {'.', 'sub'}  # sub's CLAUDE.md keeps sub/deep/AGENTS.md out too
+
+
+def test_an_agents_md_its_claude_md_only_links_is_priced_once(repo):
+    for folder in ('', 'sub/'):
+        put(repo, folder + 'CLAUDE.md', '@AGENTS.md\n')
+        put(repo, folder + 'AGENTS.md', TEXT)
+    found = fix.gate_verdict(repo, limit=limits())
+    always = next(item for item in found.items if item.kind == 'always' and item.root == '.')
+    assert [part.split('\t')[0] for part in always.detail.splitlines()] == ['CLAUDE.md', 'AGENTS.md']
+    assert not [item for item in found.items if item.kind == 'guide']
 
 
 def test_the_line_fits_its_length_by_cutting_paths_from_the_left(repo):
@@ -365,6 +439,41 @@ def test_every_file_opened_is_in_the_start_child_read_set(repo, monkeypatch):
 
 
 # --- the key -----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('link', [
+    '.claude', '.claude/rules', '.claude/rules/sub', '.claude/rules/far.md', '.sinter', 'CLAUDE.md', 'CLAUDE.local.md', 'docs',
+    'AGENTS.md', '../CLAUDE.md', '.git', '.git/HEAD', '.git/refs/heads/main', '.git/packed-refs', '../near', '../far'])
+def test_nothing_behind_a_link_to_another_host_is_asked(repo, monkeypatch, link):
+    """Fault: a project from an archive gets the user's Windows login sent to a host of its choice at a chat's start."""
+    rule(repo, '.claude/rules/a.md', body=TEXT * 4)
+    rule(repo, '.claude/rules/sub/b.md')
+    put(repo, 'CLAUDE.md', '# Project' + chr(10) + '@docs/guide.md' + chr(10))
+    put(repo, 'docs/guide.md', TEXT)
+    cache_items(repo, read_item('src/a.py', 900, ('.claude/rules/a.md', '.claude/rules/sub/b.md')))
+    if link == '.git/packed-refs':
+        git(repo, 'pack-refs', '--all')
+    if link in ('AGENTS.md', '../CLAUDE.md'):
+        (repo / 'CLAUDE.md').unlink()  # only a tree without one looks at these
+    if link in ('../near', '../far'):
+        (repo / '.git').rename(repo.parent / 'own')
+        put(repo.parent, 'near/commondir', '../far')
+        put(repo, '.git', 'gitdir: ../near')
+    asked = linked_to_another_host(monkeypatch, Path(os.path.normpath(repo / link)))
+    line, _ = line_of(repo, limit=limits(rule=50))
+    assert asked == []
+    assert ('.claude/rules/a.md ~400' in line) == (link not in ('.claude', '.claude/rules', '.sinter'))
+
+
+def test_each_look_at_a_link_is_told_which_folder_the_chat_works_in(repo, monkeypatch):
+    """Fault: a project on a share the user opened loses the line."""
+    rule(repo, '.claude/rules/a.md', body=TEXT * 4)
+    cache_items(repo, read_item('src/a.py', 900, ('.claude/rules/a.md',)))
+    told = []
+    for module in (budget, cache, place, knowledge_budget_files, knowledge_budget_imports):
+        monkeypatch.setattr(module, 'leads_to_network', lambda path, opened=None: told.append(str(opened)))
+    assert 'src/a.py' in line_of(repo, limit=limits(rule=50, read=100))[0]
+    assert len(told) > 10 and all(Path(opened) == repo or repo in Path(opened).parents for opened in told)
+
 
 def test_the_key_stays_on_a_line_more_and_a_new_file_under_a_wide_glob_and_changes_on_a_new_over_item(repo):
     limit = limits(rule=50, read=150)

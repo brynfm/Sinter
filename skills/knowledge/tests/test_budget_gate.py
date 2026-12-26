@@ -338,7 +338,7 @@ def test_sinter_owns_a_rule_file_only_when_cutting_its_part_alone_brings_the_fil
 def test_sinter_written_standard_parts_stay_within_their_share_of_always_loaded():
     sessions = SKILLS / 'sessions' / 'skill'
     script = '~/.claude/skills/sessions/sessions.py'
-    agreement = '\n'.join((sessions / name).read_text(encoding='utf-8').replace('<user>', 'Owner')
+    agreement = '\n'.join((sessions / name).read_text(encoding='utf-8').partition('<!-- below:')[0].replace('<user>', 'Owner')
                           .replace('<script>', script) for name in ('agreement.md', 'coordinator-rules.md'))
     priced = budget.tokens(standard_part()) + budget.tokens('<!-- /sessions agreement for: Owner -->\n' + agreement)
     assert priced <= budget.SINTER_ALWAYS_SHARE * budget.ALWAYS_TOKENS

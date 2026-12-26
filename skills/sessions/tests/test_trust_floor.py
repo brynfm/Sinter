@@ -311,6 +311,23 @@ def test_confirm_path_never_lowers_a_floor(monkeypatch, tmp_path, capsys):
     assert code == 0 and 'nothing to confirm' in said, said
 
 
+@pytest.mark.parametrize('words', [('confirm',), ('confirm', '/data/'), ('lower', '/data/', '--level', 'personal')])
+def test_a_second_clone_lowers_a_stored_level_only_by_lower(monkeypatch, tmp_path, capsys, words):
+    """The project is pinned at another clone, higher than this one's privacy.json: its own level is no word to lower."""
+    repo = config(new_repo(Path.cwd()), [('/data/', 'own')])
+    clone = tmp_path / 'clone'
+    (clone / '.git').mkdir(parents=True)  # GIT answers the same root commit there
+    machine_store(monkeypatch, tmp_path, floors=[(PROJECT, [clone], {'/data/': 'restricted'})])
+    git_history(monkeypatch)
+    batches = helper(monkeypatch)
+    code, said = run(capsys, *words)
+    assert code == 0, said
+    real = os.path.realpath(repo)
+    pinned = {'kind': 'floor-root', 'project': PROJECT, 'old': [str(clone)], 'new': [str(clone), real]}
+    lowered = {'kind': 'floor', 'project': PROJECT, 'root': real, 'path': '/data/', 'old': 'restricted', 'new': 'personal'}
+    assert batches == [[lowered, pinned] if words[0] == 'lower' else [pinned]]
+
+
 def test_confirm_sends_an_out_of_set_floor_level_as_restricted(monkeypatch, tmp_path, capsys):
     """A hand-edited floor level (`Restricted`) reads restricted; confirm sends that valid level, never the raw text the
     helper refuses (exit 2)."""

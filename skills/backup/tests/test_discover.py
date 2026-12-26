@@ -171,6 +171,8 @@ def test_git_state_remotes_unpushed_no_upstream_and_stashes(tmp_path):
 
 
 def test_no_remote_is_asked_and_git_failing_is_unreadable(tmp_path):
+    unread = backup.git_state(tmp_path, fake_git({'stash': (128, '')}))  # never "no stashes"
+    assert backup.git_lines(unread) == [backup.Unreadable('git', 'git stash list failed (exit 128)')]
     lone = backup.git_state(tmp_path, fake_git({'for-each-ref': (0, 'main\t\t\n')}))
     assert any(isinstance(item, Ask) and 'no remote' in item.text for item in backup.git_lines(lone))
     broken = backup.git_state(tmp_path, fake_git({'remote': (128, '')}))

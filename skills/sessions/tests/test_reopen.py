@@ -239,7 +239,7 @@ def test_the_stand_in_names_the_place_on_the_day_line_and_in_a_grant_refusal(tmp
     ask(tmp_path)
     capsys.readouterr()
     sessions.run_board(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive)
-    assert '1 of 1 places held (UI: reopening)' in capsys.readouterr().out
+    assert '1 of 1 places in use (UI: reopening)' in capsys.readouterr().out
     with pytest.raises(Refusal, match=re.escape('1 sessions hold places (UI: reopening)')):
         sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j3', state_of=alive)
 

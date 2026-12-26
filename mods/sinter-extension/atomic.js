@@ -3,6 +3,8 @@
 'use strict'
 
 const fs                           = require('node:fs')
+const path                             = require('node:path')
+const { isOwnFolder }                                        = require('./ownfolder.js')
 
 const REFUSED_RETRY_MS = 200 // a write refused (Python reading the file, on Windows) is tried once more after this
 
@@ -11,8 +13,10 @@ const REFUSED_RETRY_MS = 200 // a write refused (Python reading the file, on Win
 const atomicTemp = (file        )         => `${file}.${process.pid}.tmp`
 const writeAtomic = (file        , text        )          => {
   const temp = atomicTemp(file)
+  if (!isOwnFolder(path.dirname(file))) return false
   try {
-    fs.writeFileSync(temp, text)
+    fs.rmSync(temp, { force: true }) // a stopped write's; 'wx': a link put there since is not followed
+    fs.writeFileSync(temp, text, { flag: 'wx' })
     fs.renameSync(temp, file)
     return true
   } catch {

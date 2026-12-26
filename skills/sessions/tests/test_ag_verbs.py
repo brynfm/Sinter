@@ -22,7 +22,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, c
                      patch_all, project, request, store, triaged, use_home)
 from sessions_base import LINE_MAX, TEXT_MAX
 from sessions_mode import AUTONOMOUS
-from outside_cases import AG_CASE, go_env, harness  # noqa: F401 -- the fixture
+from outside_cases import AG_CASE, CASES, go_env, harness  # noqa: F401 -- the fixture
 
 STAMP = '2026-10-06T20:00:00Z'
 ROLE = 'orchestrator'
@@ -128,6 +128,7 @@ def test_verbs_refuse_unjoined(harness, board, tmp_path, capsys):
 
 # -- status -----------------------------------------------------------------------------------------------------------
 
+@pytest.mark.parametrize('harness', [AG_CASE], ids=['antigravity'], indirect=True)
 def test_ag_status_framed_capped(harness, joined, tmp_path, capsys):
     loud = f'{ESC}[31m' + 'x' * 500
     assert ag(harness, tmp_path, 'status', '--doing', loud) == 0
@@ -259,7 +260,9 @@ STATES = ['no grant', 'clearance left', 'used up', 'day paused', 'parked', 'gran
           'already started', 'day not open', 'dropped project', 'held job', 'share spent']
 
 
-@pytest.mark.parametrize('state', STATES)
+@pytest.mark.parametrize('harness, state', [(CASES[at % 2], state) for at, state in enumerate(STATES)],
+                         ids=[f'{CASES[at % 2].harness.key}-{state}' for at, state in enumerate(STATES)],
+                         indirect=['harness'])
 def test_go_matches_claude_go(harness, joined, tmp_path, capsys, monkeypatch, state):
     kinds = []
     real = sessions_go.go_decision
@@ -312,10 +315,15 @@ def _guard_claude_records(monkeypatch, env):
 
 def test_go_records_start_and_current(harness, joined, tmp_path, capsys):
     number = ag_job(harness, joined, 'Map the hull')
-    opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 2)})
+    opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 3)})
+    spent = {'day': '2026-10-05T09:00:00Z', 'task': 'Map the keel', 'at': '2026-10-05T10:00:00Z', 'by': 'grant',
+             'grant': GRANTED, **({'piJob': 99} if harness.harness.key == 'pi' else {})}  # a grant a day roll carried
+    with sessions._writing(joined) as conn:
+        store.write_session(conn, {**payload(harness, joined), 'starts': [spent]}, '2026-10-05T10:00:00Z')
     assert ag(harness, tmp_path, 'go', '--entry', f'j{number}') == 0
     assert capsys.readouterr().out.startswith('Go: 1 more cleared after this one')
-    [start] = payload(harness, joined)['starts']
+    [kept, start] = payload(harness, joined)['starts']
+    assert kept['task'] == 'Map the keel'
     assert (start['task'], start['by'], start['grant'], start['day']) == ('Map the hull', 'grant', GRANTED, DAY['id'])
     assert start.get('piJob') == (number if harness.harness.key == 'pi' else None)
     assert payload(harness, joined)['status']['doing'] == 'Map the hull'
@@ -325,7 +333,53 @@ def test_go_records_start_and_current(harness, joined, tmp_path, capsys):
     assert sessions_coordination.clearance(grant, starts) == 1
     assert job_row(joined, number)['current'] == 1
     assert ag(harness, tmp_path, 'go', '--entry', f'j{number}') == 0  # again: spends nothing
-    assert len(payload(harness, joined)['starts']) == 1
+    assert len(payload(harness, joined)['starts']) == 2
+
+
+HALT = {'state': 'stop', 'at': STAMP, 'by': 'guns (aaaaaaaa)', 'session': SID_A, 'relayed': False, 'words': 'stop'}
+
+
+@pytest.mark.parametrize('halt', [{**HALT, 'state': state} for state in ('stop', 'pause', 'wrap-up')]
+                         + [{'state': 'unknown'}, 'no record'])
+def test_the_users_halt_stops_go_whatever_is_cleared(harness, joined, tmp_path, capsys, halt):
+    """j951: go, inbox, done's next line and the hook's work line, each with clearance left."""
+    first, second = ag_job(harness, joined, 'Map the hull'), ag_job(harness, joined, 'Test the hull')
+    opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 2, f'j{first}, j{second}')})
+    assert ag(harness, tmp_path, 'go', '--entry', f'j{first}') == 0
+    before = payload(harness, joined)
+    _put(joined, 'user_halt', halt)
+    for number in (first, second):  # one under way stops too
+        capsys.readouterr()
+        assert ag(harness, tmp_path, 'go', '--entry', f'j{number}') == sessions.STOP
+        assert capsys.readouterr().out.startswith('Stop: ')
+    assert payload(harness, joined) == before
+    assert ag(harness, tmp_path, 'inbox', '--peek') == 0
+    out = capsys.readouterr().out
+    assert out.startswith('Stop: ') and 'go --entry' not in out and 'carry on' not in out
+    with sessions._reading(joined) as conn:
+        bound = core.binding_in(conn, harness.row(CHAT_A), harness.harness.name_prefix)
+        assert 'work' not in [kind for _, kind in core.pending_in(conn, bound, harness.row(CHAT_A), NOW)]
+    assert ag(harness, tmp_path, 'done', f'j{first}') == 0
+    out = capsys.readouterr().out
+    assert 'Stop: ' in out and 'go --entry' not in out
+    _put(joined, 'user_halt', {**HALT, 'state': None})  # resumed
+    assert ag(harness, tmp_path, 'go', '--entry', f'j{second}') == 0
+
+
+def test_a_halt_set_while_go_reads_stops_it(harness, joined, tmp_path, capsys, monkeypatch):
+    number = ag_job(harness, joined, 'Map the hull')
+    opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 1)})
+    before, decide = payload(harness, joined), sessions_go.go_decision
+
+    def halted_meanwhile(*args):
+        _put(joined, 'user_halt', HALT)
+        return decide(*args)
+
+    monkeypatch.setattr(sessions_go, 'go_decision', halted_meanwhile)
+    capsys.readouterr()
+    assert ag(harness, tmp_path, 'go', '--entry', f'j{number}') == sessions.STOP
+    assert capsys.readouterr().out.startswith('Stop: stop since ')
+    assert payload(harness, joined) == before and not job_row(joined, number)['current']
 
 
 def test_go_refuses_another_rows_job(harness, joined, tmp_path, capsys):
@@ -524,7 +578,7 @@ def test_done_a_job_started_on_an_earlier_day(harness, joined, tmp_path, capsys)
 
 def test_names_shown_to_the_chat_hide_private_ones(harness, joined, tmp_path, capsys):
     """Review I2: a session name the project keeps private reaches the chat as its id's start (R32): the inbox
-    sender, a held STOP's owner, the note's owner."""
+    sender, a held STOP's owner, the note's owner; who recorded the user's halt (S122)."""
     number = _handover_started(harness, joined, tmp_path, capsys)  # from guns
     held = ag_job(harness, joined, 'Test the hull')
     assert sessions.run_job(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, ['new', 'VLAN']) == 0
@@ -542,9 +596,14 @@ def test_names_shown_to_the_chat_hide_private_ones(harness, joined, tmp_path, ca
     assert ag(harness, tmp_path, 'go', '--entry', f'j{held}') == 3
     out = capsys.readouterr().out
     assert f'j{target} ({SID_B[:8]}, intake)' in out and 'ships' not in out
+    _put(joined, 'user_halt', HALT)  # by guns
+    for verb, code in ((('inbox',), 0), (('go', '--entry', f'j{held}'), sessions.STOP)):
+        assert ag(harness, tmp_path, *verb) == code
+        out = capsys.readouterr().out
+        assert '(typed in a chat)' in out and 'guns' not in out
     assert ag(harness, tmp_path, 'done', f'j{number}', '--note-file', note_file(tmp_path, 'Done.')) == 0
     out = capsys.readouterr().out
-    assert f'for {SID_A[:8]}:' in out and 'guns' not in out
+    assert f'for {SID_A[:8]}:' in out and '(typed in a chat)' in out and 'guns' not in out
 
 
 def test_stuck_on_another_chat_names_it(harness, joined, tmp_path, capsys):

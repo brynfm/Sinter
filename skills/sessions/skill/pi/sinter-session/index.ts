@@ -12,7 +12,8 @@
 // paths does not fire (spec D5).
 // Command check (command-guard spec D2, D4): bash and powershell calls, a user `!` (as bash) and Pi's find and grep
 // meet the guard mod's rules, from byte-equal copies in guard/ (and joins.ts) loaded by import() at load (a failed
-// load blocks shell commands, never the write fence, and is tried again at each use). Checked only while the command
+// load blocks shell commands and the file tools, and is tried again at each use). The file tools' paths meet the
+// never-read rules G10 and G11 (filetools.ts), after the write fence. Checked only while the command
 // binding is bound: its own cache, set by every hook reply, the fence's `path` answer and `tree` (at before_agent_start
 // when `turn` says bound, else at the run's first woken command); a failed call keeps it; never known -> unchecked. On
 // a turn the board started (woken), each command's folder and git folders must lie in the session's tree or scratch
@@ -27,7 +28,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  closeSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync, watch, writeSync,
+  closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync, watch, writeSync,
   type FSWatcher,
 } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
@@ -36,7 +37,8 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerBoard } from "./board.ts";
-import { BARE_PREFIX, readConfig, setPiEnv, type Config } from "./config.ts";
+import { BARE_PREFIX, INSTALL, readConfig, setPiEnv, type Config } from "./config.ts";
+import { fieldsOf, fileToolRefusal, judgedFields, walkRefusal } from "./filetools.ts";
 import { fold, wokenOutside } from "./woken.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -51,10 +53,10 @@ const UNAVAILABLE = "Sinter session hook unavailable";
 const MARK_ENV = "SINTER_PI_MARK";
 const SELECTION_ENV = "SINTER_PI_SELECTION"; // opaque revision only, never a model or billing decision
 const MARK_BYTES = 32;
-const INSTALL_HINT = "run sinter.py install --apply"; // what mends a hook that cannot run (A-I2)
+const INSTALL_HINT = `run ${INSTALL}`; // what mends a hook that cannot run (A-I2)
 const NO_CONFIG = `no usable session-command.json beside it: ${INSTALL_HINT}`;
 // exit 2 + empty stdout = Python found no hook file (`can't open file`): extension removed under this Pi (N-M2)
-const HOOK_GONE = "Sinter session hook missing: restart Pi; if it stays, run `python sinter.py install --apply`.";
+const HOOK_GONE = `Sinter session hook missing: restart Pi; if it stays, run \`python ${INSTALL}\`.`;
 const NOTICE = "Sinter: write and edit are blocked in this Pi session until its session hook runs: {why}";
 const WAKE_TEXT = "Sinter: new work or a message for you: run `{prefix} pi session inbox`";
 const TAKE_TRIES = 3; // A-M1: an unlink refused for a moment (a writer's handle, an antivirus scan) is tried again
@@ -69,9 +71,11 @@ const WALK_TOOLS = new Set(["find", "grep"]); // G5: a search over a whole drive
 const LINE_BREAK = String.fromCharCode(10);
 const MOVING_VERBS = new Set(["join", "leave"]); // board verbs that can change the tree this session is bound to
 const CHECK_UNLOADED =
-  "Sinter command check could not load: {error}. Shell commands are refused until it loads; it is tried again at each command. If this persists, restart Pi; if it still persists, run `python sinter.py install --apply`.";
+  `Sinter command check could not load: {error}. Shell commands and file tools are refused until it loads; it is tried again at each call. If this persists, restart Pi; if it still persists, run \`python ${INSTALL}\`.`;
+const NO_FILE = "Sinter: no such file: check the path, or make the file with write";
 const NO_COMMAND = "Sinter command check: the tool input holds no command text";
 const COMMAND_HELD = "Sinter command check: another extension holds this command's text, so it cannot be judged";
+const FIELD_HELD = "Sinter command check: another extension holds this call's {field}, so it cannot be judged";
 // crash.ts CRASHED in Pi's words, built from the copy (never a hand copy): Pi keeps no guard log and runs no time
 // budget. A clause crash.ts no longer holds stays as written; the error is then appended (test pins both swaps).
 const CRASH_SWAPS: readonly (readonly [string, string])[] = [
@@ -87,9 +91,10 @@ const RULES_LINE = "Sinter (same command rules as Claude sessions):";
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
 type BroadTests = typeof import("./guard/broadpytest.ts");
+type ToolPath = typeof import("./guard/toolfiles.ts").toolPath;
 type Streaks = ReturnType<typeof import("./guard/crash.ts").crashStreaks>;
 type Joins = typeof import("./joins.ts").joins;
-type Guard = { check: CommandCheck; broad: BroadTests; streaks: Streaks; count: number; crashed: string; joins: Joins };
+type Guard = { check: CommandCheck; broad: BroadTests; toolPath: ToolPath; streaks: Streaks; count: number; crashed: string; joins: Joins };
 type Place = { tree: string; scratch: string };
 type Session = { id: string; cwd: string; file: string };
 type Reply = { bound: boolean; rowId: string; wakePath: string; pending: boolean; lines: string[] };
@@ -419,9 +424,10 @@ export default async function (pi: ExtensionAPI): Promise<void> {
         const check = await import("./guard/command.ts");
         const broad = await import("./guard/broadpytest.ts");
         const crash = await import("./guard/crash.ts");
+        const { toolPath } = await import("./guard/toolfiles.ts");
         const { joins } = await import("./joins.ts");
         const crashed = crashedText(crash.CRASHED);
-        return { check, broad, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed, joins };
+        return { check, broad, toolPath, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed, joins };
       } catch (error) {
         return firstLine(error);
       }
@@ -465,13 +471,31 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     return RULES_LINE + LINE_BREAK + text;
   }
 
-  // One shell command's refusal, or null to run it. A throw in the check refuses it, by crash.ts's counts; on a woken
-  // turn always (counted still): the breaker keeps a person able to mend the guard, and nobody watches that turn.
-  async function judged(tool: string, shell: Shell, command: string, cwd: string | null, woke: boolean) {
+  // One call's refusal by `judge`, or null to run it; text: what it judges. A throw in the check refuses it, by
+  // crash.ts's counts; on a woken turn always (counted still): the breaker keeps a person able to mend the guard, and
+  // nobody watches that turn.
+  async function counted(tool: string, text: string, woke: boolean, judge: (loaded: Guard) => Promise<string | null>) {
     const loaded = await loadGuard();
     if (typeof loaded === "string") return CHECK_UNLOADED.replace("{error}", () => loaded);
     const streak = loaded.streaks(tool);
     try {
+      const refusal = await judge(loaded);
+      streak.judged();
+      opened.delete(tool);
+      return refusal;
+    } catch (error) {
+      if (streak.failed(text) !== null || woke) return loaded.crashed.replace("{error}", () => firstLine(error));
+      if (!opened.has(tool)) {
+        opened.add(tool);
+        say(CHECK_OPENED.replace("{count}", String(loaded.count)).replace("{tool}", tool));
+      }
+      return null;
+    }
+  }
+
+  // One shell command's refusal, or null to run it.
+  function judged(tool: string, shell: Shell, command: string, cwd: string | null, woke: boolean) {
+    return counted(tool, command, woke, async (loaded) => {
       // A broad pytest goes to the test runner (Claude guard broadtests.ts, same rule): judged in this try, so a throw
       // counts as a check failure as above (fail closed); its own disk lookups fail open. Never the user's own `!`:
       // Claude's hooks never see that either (review M2).
@@ -484,24 +508,34 @@ export default async function (pi: ExtensionAPI): Promise<void> {
         located = false;
         place = undefined;
       }
-      streak.judged();
-      opened.delete(tool);
       return refusal;
-    } catch (error) {
-      if (streak.failed(command) !== null || woke) return loaded.crashed.replace("{error}", () => firstLine(error));
-      if (!opened.has(tool)) {
-        opened.add(tool);
-        say(CHECK_OPENED.replace("{count}", String(loaded.count)).replace("{tool}", tool));
-      }
-      return null;
-    }
+    });
   }
 
-  // Holds the judged text: a later extension's rewrite cannot change what runs (handlers share the input object).
-  function hold(input: Record<string, unknown>, command: string): boolean {
+  // A file tool's path against the never-read rules, refused as a shell command is, the check's own failure too.
+  // input: held from here on, the fence's path in it. typed: the path before the fence.
+  async function checkFiles(tool: string, input: unknown, ctx: unknown, typed?: unknown): Promise<Block | undefined> {
+    if (commandBinding !== "bound") return undefined;
+    const fields = fieldsOf(input);
+    for (const field of judgedFields(tool)) {
+      if (!hold(fields, field, fields[field])) return { block: true, reason: FIELD_HELD.replace("{field}", field) };
+    }
+    const inputs = typed === undefined ? [input] : [{ path: typed }, input];
+    const refusal = await counted(tool, JSON.stringify(inputs[0]) ?? "", woken, async ({ toolPath }) => {
+      for (const one of inputs) {
+        const said = fileToolRefusal(toolPath, tool, one, cwdOf(ctx), homedir());
+        if (said !== null) return ruled(said);
+      }
+      return null;
+    });
+    return refusal === null ? undefined : { block: true, reason: refusal };
+  }
+
+  // Holds a judged argument, absent too: a later extension's rewrite cannot change what runs (handlers share the input).
+  function hold(input: Record<string, unknown>, key: string, value: unknown): boolean {
     try {
-      Object.defineProperty(input, "command", { value: command, writable: false, configurable: false, enumerable: true });
-      return input.command === command;
+      Object.defineProperty(input, key, { value, writable: false, configurable: false, enumerable: true });
+      return input[key] === value;
     } catch {
       return false;
     }
@@ -514,7 +548,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     const fields = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
     const command = fields?.command;
     if (fields === undefined || typeof command !== "string") return { block: true, reason: NO_COMMAND };
-    if (!hold(fields, command)) return { block: true, reason: COMMAND_HELD };
+    if (!hold(fields, "command", command)) return { block: true, reason: COMMAND_HELD };
     const refusal = await judged(tool, shell, command, cwdOf(ctx), woken);
     return refusal === null ? undefined : { block: true, reason: refusal };
   }
@@ -523,11 +557,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (commandBinding !== "bound") return undefined;
     const loaded = await loadGuard();
     if (typeof loaded === "string") return undefined; // a search the check cannot judge runs (command.ts judgeWalk)
-    const fields = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
-    const path = typeof fields.path === "string" ? fields.path : undefined;
-    const pattern = tool === "find" && typeof fields.pattern === "string" ? fields.pattern : undefined; // Grep: none
     try {
-      const deny = loaded.check.judgeWalk(cwdOf(ctx), homedir(), tool, path, pattern);
+      const deny = walkRefusal(loaded.check.judgeWalk, tool, input, cwdOf(ctx), homedir());
       return deny === null ? undefined : { block: true, reason: ruled(deny) };
     } catch {
       return undefined; // as judgeWalk: never refused for the check's own failure
@@ -623,7 +654,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
   }
 
-  function fence(input: unknown, ctx: unknown): Block | undefined {
+  function fence(name: string, input: unknown, ctx: unknown): Block | undefined {
     const tool = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const raw = tool.path;
     if (typeof raw !== "string") return unavailable("no path in the tool input");
@@ -643,6 +674,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
     if (/[\r\n]/.test(resolved) || !isAbsolute(resolved)) return unavailable("unparsable answer");
     commandBound(true);
+    // else Pi, from 1.11, tries look-alike names the hook never judged
+    if (name === "edit" && !existsSync(resolved)) return { block: true, reason: NO_FILE };
     tool.path = resolved; // input is mutable and not re-validated (Pi docs, tool_call)
     return undefined;
   }
@@ -746,11 +779,14 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (typeof name !== "string") return undefined;
     if (FENCED_TOOLS.has(name)) {
       if (binding === "unbound") return undefined;
+      const typed = fieldsOf(call?.input).path;
       try {
-        return fence(call?.input, ctx);
+        const blocked = fence(name, call?.input, ctx);
+        if (blocked) return blocked;
       } catch (error) {
         return unavailable(error instanceof Error ? error.message : "error");
       }
+      return checkFiles(name, call?.input, ctx, typed);
     }
     if (!FILE_ONLY_TOOLS.has(name)) forget();
     const shell = SHELL_TOOLS.get(name);
@@ -760,8 +796,9 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       if (!blocked) observe(ctx, before);
       return blocked;
     }
-    if (WALK_TOOLS.has(name)) return checkWalk(name, call?.input, ctx);
-    return undefined;
+    if (!FILE_ONLY_TOOLS.has(name)) return undefined;
+    const refused = await checkFiles(name, call?.input, ctx);
+    return refused ?? (WALK_TOOLS.has(name) ? checkWalk(name, call?.input, ctx) : undefined);
   });
 
   pi.on("tool_result", (event) => {

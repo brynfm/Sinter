@@ -66,7 +66,7 @@ class Row:
     verdict: str
     verdict_version: str
     verdict_date: str
-    last_turn: str  # the day it was last put into packets as a large source
+    last_turn: str  # the day of the last batch a reader answered for it as a large source
     held_since: str
     held_count: int
     files_seen: dict[str, str]  # read by security: path in the escaped form of a batch -> sha256 of its content

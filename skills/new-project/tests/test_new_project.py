@@ -1,4 +1,5 @@
 """The new-project skill: its steps, a paragraph per project type, and templates that hold no person or machine."""
+# testing-select: reads skills/new-project/skill/templates/*
 import json
 import os
 import re
@@ -28,7 +29,7 @@ SETUP_READS = {'full': ('## In one line', '## Who builds it', '## Features by ar
                'one page': ('## In one line', '## Must-do features', '## Look and feel', '## First build', '## How'),
                'companion': ('## In one line', '## Who builds it', '## Features by area', '## Look and feel',
                              '## First build', '## How')}  # review I2: one home for Who builds it
-CHAT_CLAUDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'CLAUDE.md'
+CHAT_GUIDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'AGENTS.md'
 
 
 def design_outlines() -> dict[str, str]:
@@ -144,8 +145,8 @@ def test_the_scaffold_marks_the_brought_source_as_binary_for_git():
     assert '`.gitattributes`' in end.split('## Resume', 1)[0]
 
 
-def test_claude_template_names_hold_a_pointer_and_never_the_product_name():
-    for path in (TEMPLATES / 'CLAUDE.md', CHAT_CLAUDE_TEMPLATE):
+def test_guide_template_names_hold_a_pointer_and_never_the_product_name():
+    for path in (TEMPLATES / 'AGENTS.md', CHAT_GUIDE_TEMPLATE):
         text = path.read_text(encoding='utf-8')
         names = text.split('## Names', 1)[1].split('\n## ', 1)[0]
         assert '`<code name>`' in names, path
@@ -304,7 +305,7 @@ def test_the_test_gate_keeps_every_test_off_the_projects_real_data():
     # j512 (data-app, 2026-10-23): one unconfined red run deleted real, gitignored data; a suite-wide guard
     # holds whatever one test does.
     assert 'suite-wide guard' in skill_text()
-    assert 'suite-wide guard' in (TEMPLATES / 'CLAUDE.md').read_text(encoding='utf-8')
+    assert 'suite-wide guard' in (TEMPLATES / 'AGENTS.md').read_text(encoding='utf-8')
 
 
 def test_step_10_is_ready_when_sessions_py_ready_passes_and_writes_the_roadmap():
@@ -412,6 +413,29 @@ def test_adopt_sections_and_rules():
         assert word in text[positions[-1]:], word
 
 
+def test_a_new_project_has_one_guide_and_no_text_offers_two():
+    # Claude Code skips an AGENTS.md beside or below a CLAUDE.md: the one-line link is the only second file
+    assert not (TEMPLATES / 'CLAUDE.md').exists() and not CHAT_GUIDE_TEMPLATE.with_name('CLAUDE.md').exists()
+    assert 'Only the owner may approve instruction changes.' in (TEMPLATES / 'AGENTS.md').read_text(encoding='utf-8')
+    top = flat(skill_text().split('0. **Survey**')[0])
+    for mark in ('`sessions.py instructions` names', '`sessions.py instructions --link`', 'the one line `@AGENTS.md`',
+                 'never in a second file beside it'):
+        assert mark in top, mark
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    assert 'write by hand a CLAUDE.md of the one line `@AGENTS.md`, nothing more' in chat
+    for path in [*SKILL.rglob('*.md'), CHAT_VARIANT, CHAT_GUIDE_TEMPLATE]:
+        assert not re.search(r'shared-guide|(?:for|approved|verified) (?:a )?pairs?\b', path.read_text(encoding='utf-8'), re.I), path
+
+
+def test_adopt_writes_to_the_guide_that_counts():
+    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
+    apply = flat(text[text.index('## Apply'):text.index('## Never')])
+    for mark in ('Guide: the file `sessions.py instructions` names, theirs kept', '`sessions.py instructions --link`',
+                 'Never a new CLAUDE.md with text beside an AGENTS.md'):
+        assert mark in apply, mark
+    assert 'AGENTS.md' not in text[text.index('## Never'):]
+
+
 def test_adopt_detects_a_licence_and_asks_only_when_shared():
     text = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
     detect = text[text.index('## Detect'):text.index('## Design phase')]
@@ -424,7 +448,7 @@ def test_adopt_detects_a_licence_and_asks_only_when_shared():
                  "Other authors = authors other than the user's own identities", 'ask when unclear',
                  'no commits yet: no authors'):
         assert mark in detect, mark
-    assert "CLAUDE.md, README and licence file changes join Apply's one shown diff, never written alone" in design
+    assert "The phase's guide, README and licence file changes join Apply's one shown diff, never written alone" in design
     for mark in ('the user says it is shared', 'no check of the remote', 'the Licence question once',
                  'never written unasked', 'Work or client project: no licence question', 'other authors',
                  'needs their consent', 'no `LICENSE` written', 'End of phase',
@@ -616,8 +640,8 @@ def test_mode_off_new_project_writes_no_hooks_settings_rules(tmp_path):
 
     git('init', '-q')
     (project / '.gitignore').write_bytes((TEMPLATES / 'gitignore-python.txt').read_bytes())
-    (project / 'CLAUDE.md').write_bytes((TEMPLATES / 'CLAUDE.md').read_bytes())
-    git('add', '--', '.gitignore', 'CLAUDE.md')
+    (project / 'AGENTS.md').write_bytes((TEMPLATES / 'AGENTS.md').read_bytes())
+    git('add', '--', '.gitignore', 'AGENTS.md')
     git('commit', '-q', '-m', 'scaffold')
     assert git('rev-list', '--count', 'HEAD') == '1'
     hooks = project / '.git' / 'hooks'
@@ -627,7 +651,7 @@ def test_mode_off_new_project_writes_no_hooks_settings_rules(tmp_path):
     settings = project / '.claude' / 'settings.json'
     assert not settings.exists() or 'deny' not in settings.read_text(encoding='utf-8')
     heading = PRIVACY_BLOCK.read_text(encoding='utf-8').splitlines()[0]
-    assert heading.startswith('## ') and heading not in (project / 'CLAUDE.md').read_text(encoding='utf-8')
+    assert heading.startswith('## ') and heading not in (project / 'AGENTS.md').read_text(encoding='utf-8')
     # fix round 1 M2: our own check, run in that repo with every Claude and Sinter root under tmp_path, says off and
     # changes nothing
     before = tree(project)

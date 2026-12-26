@@ -8,6 +8,15 @@ import type * as vs from 'vscode'
 import type { DashboardData } from '../coordinator/hooks/board'
 import type { AskRef, BoardApi, SessionRef } from './board'
 import type { ExtensionMessage, PageMessage } from './messages'
+import type { OffersApi } from './offers'
+import type { SeatMoveApi } from './seatMove'
+import type { SeatPressApi } from './seatPress'
+import type { SeatAskApi } from './seatAsk'
+import type { BoardBeatApi } from './boardBeat'
+import type { PressAskApi } from './pressAsk'
+import type { SeatBackupApi } from './seatBackup'
+import type { OlderWindowApi } from './olderWindow'
+import type { ArchiveSettingApi } from './archiveSetting'
 import type { OpenRequestsApi } from './openrequests'
 import type { Ready, Waiting, WaitingApi } from './waiting'
 import type { AsksApi, Listener } from './asks'
@@ -19,11 +28,13 @@ import type { RouteApi } from './route'
 import type { SeenApi } from './seen'
 import type { SinterLevelApi } from './sinterLevel'
 import type { SinterUpdateApi } from './sinterUpdate'
+import type { TerminalEnvApi } from './terminalEnv'
 import type { BoardHost, ViewPlacesApi } from './viewPlaces'
 
 const vscode: typeof import('vscode') = require('vscode')
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
+const { isOwnFolder }: import('./ownfolder.ts').OwnFolderApi = require('./ownfolder.js')
 const crypto: typeof import('node:crypto') = require('node:crypto')
 const os: typeof import('node:os') = require('node:os')
 const childProcess: typeof import('node:child_process') = require('node:child_process') // called through the module, so a test's stand-in is seen
@@ -34,29 +45,46 @@ const {
   capCommand, capWarning, CAP_TERMINAL, chatOpener,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
-const { OpenRequests, runFile }: OpenRequestsApi = require('./openrequests.js')
+const { Offers, recordAsked }: OffersApi = require('./offers.js')
+const { SeatMove }: SeatMoveApi = require('./seatMove.js')
+const { SeatPress, runPress, proveStart, canProve, COMMAND: MOVE_SEAT }: SeatPressApi = require('./seatPress.js')
+const { SeatAsk }: SeatAskApi = require('./seatAsk.js')
+const { BoardBeat, beatCall, pendingCount, withoutMarks }: BoardBeatApi = require('./boardBeat.js')
+const { PressAsk, canPress }: PressAskApi = require('./pressAsk.js')
+const { SeatBackup, COMMAND: PICK_BACKUP }: SeatBackupApi = require('./seatBackup.js')
+const { startOlderWindow }: OlderWindowApi = require('./olderWindow.js')
+const { archiveQuestion }: ArchiveSettingApi = require('./archiveSetting.js')
+const { OpenRequests, runFile, OPEN_DROPPED_ENV }: OpenRequestsApi = require('./openrequests.js')
 const {
-  LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks,
+  LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, OfferNudge, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks,
 }: AsksApi = require('./asks.js')
 const { writeAtomic }: AtomicApi = require('./atomic.js')
 const { BoardTab }: ViewPlacesApi = require('./viewPlaces.js')
 const { appearance }: AppearanceApi = require('./appearance.js')
 const { publishTheme, selection, themeRoots }: PageThemeApi = require('./themeFiles.js')
-const { STATE_TIMEOUT_MS, Reopener }: ReopenApi = require('./reopen.js')
+const { STATE_TIMEOUT_MS, Reopener, pythonNow }: ReopenApi = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }: RouteApi = require('./route.js')
 const { SeenStamp }: SeenApi = require('./seen.js')
 const { installedClone, startSinterUpdates }: SinterUpdateApi = require('./sinterUpdate.js')
 const { levelAsker }: SinterLevelApi = require('./sinterLevel.js')
+const { withoutFolderPrograms }: TerminalEnvApi = require('./terminalEnv.js')
 type OpenRoute = InstanceType<RouteApi['OpenRoute']>
 
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
-const pythonNow = (): string => sessionsScript(process.env, process.platform, os.homedir()).python
+const BEAT_TIMEOUT_MS = 75_000 // sessions.py beat ends itself after 60 s, never in the middle of a write of the store
+const COUNT_AGAIN_MS = 60_000
 const READY_TIMEOUT_MS = 15_000 // sessions.py ready --json reads the same, once per look while no board is found
 const READY_GAP_START_MS = 60_000 // the same answer twice running: the next ask waits this long, then doubles to the cap
 const READY_GAP_MAX_MS = 300_000
 // Close's fresh sessions.py board --json (final review M-d): 0.3 s, 84 kB measured 2026-11-24; can take seconds (git
 // lookups up to 5 s per idle review job), far past state's.
 const CLOSE_CHECK_TIMEOUT_MS = 60_000
+const DECLINED_OFFERS = 'sinter.declinedOffers' // globalState: uuids answered Not now
+const DECLINED_SEAT_MOVES = 'sinter.declinedSeatMoves' // globalState: seatMove.ts keys answered Not now
+const ASKED_SEAT = 'sinter.askedSeat' // globalState: seatAsk.ts questions shown, in any window
+const ASKED_PRESSES = 'sinter.askedPresses' // globalState: pressAsk.ts's, the same way
+const TOLD_BACKUP = 'sinter.toldBackup' // globalState: seatBackup.ts's moves said and asked back, the same way
+const DECLINED_KEPT = 50
 const BOARD_JSON_MAX = 64 * 1024 * 1024 // sessions.py board --json: 84 kB measured 2026-11-24; execFile's default is 1 MB
 const OPEN_ALL_GAP_MS = 1_000 // open all: between two tabs, so each shown loads before the next takes the front
 const ROUTES_SEEN = 'sinter.routesCheckedFor' // globalState: the Claude Code version sessions.py routes last ran for
@@ -87,6 +115,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare hosts: BoardHost[] // j528: the side bar view and the editor tab show the same page
   declare folder: string | null
   declare watched: [string, Listener][]
+  declare countAgain: ReturnType<typeof setTimeout> | null
   declare lookAgain: ReturnType<typeof setTimeout> | null
   declare latest: DashboardData | null
   declare held: { folder: string; project: string } | null
@@ -105,6 +134,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare publicationRoots: () => string[]
   declare updateSinter: () => void // the page's Update Sinter button: activate sets it (sinterUpdate.ts ask)
   declare askLevel: (level: unknown) => void // the page's level buttons: activate sets it (sinterLevel.ts)
+  declare askOffer: (uuid: string, folder: string) => void // an offered session's button: activate sets it (offers.ts)
+  declare requested: (folder: string) => void // a request was written: activate sets it (boardBeat.ts)
 
   constructor(stopAbove: string, preferences: Appearance, roots: () => string[]) {
     super()
@@ -112,6 +143,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     this.publicationRoots = roots
     this.updateSinter = () => {}
     this.askLevel = () => {}
+    this.askOffer = () => {}
+    this.requested = () => {}
     this.painted = false
     this.stopAbove = stopAbove
     this.readyAsk = 0
@@ -202,6 +235,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
       if (message && message.type === 'updateSinter') this.updateSinter()
       if (message && message.type === 'setLevel') this.askLevel(message.level)
+      if (message && message.type === 'offer' && this.folder) this.askOffer(message.uuid, this.folder)
     })
     if (first || !this.folder) this.show()
     else this.paintPage(host.webview, this.folder)
@@ -214,7 +248,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     const found = this.locate()
     // R15: a window on a folder above projects: its one set-up child's board, or the list of several.
     const children = this.searchChildren(roots, found)
-    const folder = found || (children.length === 1 ? boardIn(children[0]) : null)
+    const picked = found || (children.length === 1 ? boardIn(children[0]) : null)
+    const folder = picked && isOwnFolder(picked) ? picked : null // a linked one is no board of Sinter's
     if (!folder || !fs.existsSync(path.join(folder, 'index.html'))) {
       this.folder = null
       for (const host of this.hosts) host.webview.options = { enableScripts: false }
@@ -278,7 +313,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     if (this.lastReady && this.lastReady.project === project && Date.now() < this.readyAfter) return
     const ask = ++this.readyAsk
     this.readyInFlight = project
-    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+    const { script } = sessionsScript(process.env, process.platform, os.homedir())
     const answer = (ready: Ready | null): void => {
       if (ask !== this.readyAsk) return
       this.readyInFlight = null
@@ -289,7 +324,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       this.showWaiting({ ...waiting, ready })
     }
     try {
-      childProcess.execFile(python, [script, 'ready', '--json'], { cwd: project, timeout: READY_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } },
+      childProcess.execFile(pythonNow(), [script, 'ready', '--json'], { cwd: project, timeout: READY_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } },
         (error, stdout) => answer(!error || (error as { code?: unknown }).code === 1 ? parseReady(stdout) : null))
     } catch {
       answer(null) // could not start: today's note
@@ -308,7 +343,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     for (const [file, listener] of this.watched) fs.unwatchFile(file, listener)
     this.watched = []
     clearTimeout(this.lookAgain ?? undefined)
-    this.lookAgain = null
+    clearTimeout(this.countAgain ?? undefined)
+    this.lookAgain = this.countAgain = null
   }
 
   // Post the data in; a file caught half-written is read again a second later, once.
@@ -401,13 +437,14 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     }
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const terminal = vscode.window.terminals.find(t => t.name === CAP_TERMINAL) ||
-      vscode.window.createTerminal({ name: CAP_TERMINAL, cwd: projectFolder(this.folder, roots) })
+      vscode.window.createTerminal(withoutFolderPrograms({ name: CAP_TERMINAL, cwd: projectFolder(this.folder, roots) }))
     terminal.show(true)
     terminal.sendText(clearLineKeys(process.platform, shellOf(terminal)) + command, false)
   }
 
   // A control's click (the day's limit and total, the budget's week): a request file in the board's `requests`
-  // folder, which the coordinator mod gives to `sessions.py requests` within ten seconds. Written whole (a temporary
+  // folder, which the coordinator mod gives to `sessions.py requests` within ten seconds; while a chat outside Claude
+  // coordinates, a beat applies it. Written whole (a temporary
   // name, then renamed), so neither reads half of one.
   request(message: PageMessage): void {
     if (!this.view || !this.folder) return
@@ -416,25 +453,30 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     if (!body) return
     const folder = path.join(this.folder, 'requests')
     try {
-      fs.mkdirSync(folder, { recursive: true })
+      if (isOwnFolder(folder)) fs.mkdirSync(folder, { recursive: true })
     } catch {
       // writeAtomic says so below.
     }
     if (!writeAtomic(path.join(folder, requestName(now)), JSON.stringify(body)))
       vscode.window.setStatusBarMessage('Could not write the request: the board folder is read-only or gone.', 5000)
+    else this.requested(this.folder)
     this.postPending()
   }
 
-  // How many requests wait for the coordinator mod: the page says so under its controls while any do.
+  // How many requests wait to be applied: the page says so under its controls while any do. Counted again
+  // while any do: one that nobody applies lapses with no new data to say so.
   postPending(): void {
     if (!this.view || !this.folder) return
+    clearTimeout(this.countAgain ?? undefined)
     let count = 0
     try {
-      count = fs.readdirSync(path.join(this.folder, 'requests')).filter(name => name.endsWith('.json')).length
+      count = pendingCount(fs.readdirSync(path.join(this.folder, 'requests')), this.latest?.mod?.requests, Date.now())
     } catch {
       // No folder: none ever written.
     }
     this.post({ type: 'pending', count })
+    this.countAgain = count > 0 ? setTimeout(() => this.postPending(), COUNT_AGAIN_MS) : null
+    this.countAgain?.unref?.() // never holds a process open (tests)
   }
 
   // Close (j161 Part 3, user 2026-11-23: an idle tab costs about 1 GB): one click on a canClose row closes that
@@ -488,13 +530,20 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     }
   }
 
-  // The fresh `sessions.py board --json` the closes read (stdout; null: it failed). Throws as execFile does.
-  askBoard(folder: string, done: (stdout: string | null) => void): void {
-    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+  // The fresh `sessions.py board --json` the closes read (stdout; null: it failed), or `words`' answer. Throws as execFile does.
+  askBoard(folder: string, done: (stdout: string | null) => void, words = ['board', '--json']): void {
+    const { script } = sessionsScript(process.env, process.platform, os.homedir())
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const options = { cwd: projectFolder(folder, roots), timeout: CLOSE_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: BOARD_JSON_MAX,
       env: { ...process.env, SINTER_CALLER: 'mod' } }
-    childProcess.execFile(python, [script, 'board', '--json'], options, (error, stdout) => done(error ? null : String(stdout || '')))
+    childProcess.execFile(pythonNow(), [script, ...words], options, (error, stdout) => done(error ? null : String(stdout || '')))
+  }
+
+  // A press only Sinter's own check can take: `line` goes to that run alone (seatPress.ts).
+  pressed(words: string[], line: string, folder: string): ReturnType<typeof runPress> {
+    const { script } = sessionsScript(process.env, process.platform, os.homedir())
+    const cwd = projectFolder(folder, (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath))
+    return runPress(() => ({ python: pythonNow(), script, cwd }), words, line, { ...process.env, SINTER_CALLER: 'mod' })
   }
 
   // j404 review I4: an opened terminal's close re-checks as the tab close does: the fresh row's closeByCoordinator.
@@ -706,7 +755,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     const clone = installedClone(process.env, os.homedir())
     const page = clone ? path.join(clone, 'guide', 'index.html') : null
     if (!page || !fs.existsSync(page)) {
-      void vscode.window.showInformationMessage('No Sinter guide found: run sinter.py install.')
+      void vscode.window.showInformationMessage('No Sinter guide found: run sinter.py install --harness claude.')
       return
     }
     void vscode.env.openExternal(vscode.Uri.file(page))
@@ -720,9 +769,9 @@ function followClaudeCode(context: vs.ExtensionContext, route: OpenRoute): void 
   const version = route.current()
   if (!version || context.globalState.get(ROUTES_SEEN) === version) return
   void context.globalState.update(ROUTES_SEEN, version)
-  const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+  const { script } = sessionsScript(process.env, process.platform, os.homedir())
   try {
-    childProcess.execFile(python, [script, 'routes'], { timeout: STATE_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } }, () => {})
+    childProcess.execFile(pythonNow(), [script, 'routes'], { timeout: STATE_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } }, () => {})
   } catch {
     // Could not start: restore checks again itself when it runs.
   }
@@ -740,7 +789,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
   const opens = new OpenRequests({ // j404 route D: `sessions.py open` requests -> a terminal running `launch`
     fs, now: () => Date.now(), locate: () => board.locateHeld(), window: vscode.window, state: context.workspaceState,
     roots: () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath), env: process.env,
-    platform: process.platform, home: os.homedir(), hasTmux, status: text => vscode.window.setStatusBarMessage(text, 5000),
+    platform: process.platform, home: os.homedir(), python: pythonNow, hasTmux, status: text => vscode.window.setStatusBarMessage(text, 5000),
     recordOpened: (id, folder, at, ownStart) => board.recordOpened(id, folder, at, ownStart),
     forgetOpened: (id, folder) => board.forgetOpened(id, folder),
     exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
@@ -752,10 +801,110 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
   board.askLevel = level => void askLevel(level)
   board.reopenTerminal = (id, name, cwd, folder, asked) =>
     opens.reopen(id, name, cwd, folder, asked, asked ? board.automatic(id, folder).start?.current : undefined)
+  const declinedIn = (kept: string) => ({
+    declined: () => context.globalState.get<string[]>(kept, []),
+    decline: (key: string) => void context.globalState.update(kept,
+      [...context.globalState.get<string[]>(kept, []).filter(each => each !== key), key].slice(-DECLINED_KEPT)),
+  })
+  const heldFolder = () => {
+    const held = board.locateHeld()
+    return held && path.join(held, '.') // as the nudge file's dirname, even with a trailing separator
+  }
+  const inform = (text: string, ...buttons: string[]) => vscode.window.showInformationMessage(text, ...buttons)
+  const pressAsk: InstanceType<PressAskApi['PressAsk']> = new PressAsk({
+    folder: heldFolder, read: folder => offers.now(folder), canPress: seatPress => canPress(seatPress, process.platform),
+    isMoving: () => seatPress.isMoving || seatBackup.isPicking, ask: inform,
+    list: (files, title) => vscode.window.showQuickPick(files, { title }),
+    run: (words, line, folder) => board.pressed(words, line, folder),
+    tell: text => void inform(text),
+    ...declinedIn(ASKED_PRESSES),
+  })
+  const offers = new Offers({
+    read: folder => new Promise(resolve => board.askBoard(folder, resolve, ['offer', '--json'])),
+    ask: pressAsk.counted(inform),
+    asked: recordAsked,
+    start: (offer, project, folder, proved) => opens.startOffer(offer, project, folder, proved),
+    canProve: seatPress => canProve(seatPress, process.platform),
+    prove: (offer, project, folder) => proveStart(offer, project, process.env, process.platform, os.homedir(),
+      (words, line) => board.pressed(words, line, folder)),
+    tell: text => void vscode.window.showInformationMessage(text),
+    status: text => vscode.window.setStatusBarMessage(text, 5000),
+    otherAccount: config => opens.otherAccount(config),
+    ...declinedIn(DECLINED_OFFERS),
+    seat: (folder, offered, began) => {
+      seatMove.look(folder, offered.seat, began)
+      seatAsk.look(folder, offered, began)
+      seatBackup.look(folder, offered)
+      pressAsk.look(folder, offered) // last: the seat's question comes first
+    },
+    unread: folder => seatMove.unread(folder),
+  })
+  const seatMove = new SeatMove({
+    folder: heldFolder,
+    read: folder => offers.seatNow(folder),
+    // Nothing else says it on a local machine: only `never` stops it.
+    says: () => vscode.workspace.getConfiguration('claudeBoard').get<string>('notify', 'remote') !== 'never',
+    tell: text => void vscode.window.showInformationMessage(text),
+    ask: pressAsk.counted(inform),
+    open: (id, label, folder) => board.openForSeat(id, label, folder),
+    status: text => vscode.window.setStatusBarMessage(text, 5000),
+    ...declinedIn(DECLINED_SEAT_MOVES),
+  })
+  const seatPress = new SeatPress({
+    folder: heldFolder, read: folder => offers.now(folder),
+    pick: (items, title, placeHolder) => vscode.window.showQuickPick(items, { title, placeHolder, matchOnDescription: true }),
+    confirm: (text, button) => vscode.window.showWarningMessage(text, { modal: true }, button),
+    run: (words, line, folder) => board.pressed(words, line, folder),
+    start: (offer, project, folder) => offers.startPressed(offer, project, folder),
+    open: (id, label, folder) => board.openForSeat(id, label, folder),
+    type: (line, cwd) => {
+      const terminal = vscode.window.createTerminal(withoutFolderPrograms({ name: 'Sinter: move the seat', cwd,
+        env: Object.fromEntries(OPEN_DROPPED_ENV.map(marker => [marker, null])) })) // a chat's marks: the line would be refused as that chat's
+      terminal.show(true)
+      terminal.sendText(line, false)
+    },
+    tell: text => void vscode.window.showInformationMessage(text),
+  })
+  const seatAsk = new SeatAsk({
+    folder: heldFolder, read: folder => offers.now(folder), readBehind: folder => offers.nowBehind(folder),
+    isInFront: () => vscode.window.state.focused,
+    isMoving: () => seatPress.isMoving || seatBackup.isPicking || pressAsk.isAsking,
+    ask: pressAsk.counted((text: string, ...buttons: string[]) => vscode.window.showWarningMessage(text, ...buttons)),
+    press: (...order) => seatPress.press(...order),
+    open: (id, label, folder) => board.openForSeat(id, label, folder),
+    tell: text => void vscode.window.showInformationMessage(text),
+    ...declinedIn(ASKED_SEAT),
+  })
+  const seatBackup: InstanceType<SeatBackupApi['SeatBackup']> = new SeatBackup({
+    folder: heldFolder, read: folder => offers.now(folder), canPress: seatPress => canPress(seatPress, process.platform),
+    isMoving: () => seatPress.isMoving || pressAsk.isAsking,
+    pick: (items, title, placeHolder) => vscode.window.showQuickPick(items, { title, placeHolder, matchOnDescription: true }),
+    run: (words, line, folder) => board.pressed(words, line, folder),
+    ask: pressAsk.counted(inform),
+    press: (...order) => seatPress.press(...order),
+    tell: text => void inform(text),
+    ...declinedIn(TOLD_BACKUP),
+  })
+  board.askOffer = (uuid, folder) => void offers.again(uuid, folder)
+  const boardBeat = new BoardBeat({
+    folder: heldFolder,
+    changedAt: file => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null,
+    read: file => fs.readFileSync(file, 'utf8'),
+    run: folder => new Promise(resolve => {
+      const { script } = sessionsScript(process.env, process.platform, os.homedir())
+      const { cwd, words } = beatCall(folder, heldFolder())
+      childProcess.execFile(pythonNow(), [script, ...words], { cwd, timeout: BEAT_TIMEOUT_MS, windowsHide: true,
+        env: { ...withoutMarks(process.env), SINTER_CALLER: 'mod' } }, () => resolve())
+    }),
+  })
+  board.requested = folder => boardBeat.pressed(folder)
+  const nudges = new OfferNudge(() => board.locateHeld(), offers)
   const closes = new CloseAsks(() => board.automaticFolder(), board, opens)
   const focuses = new FocusAsks(() => board.locate(), board)
+  const older = startOlderWindow(vscode, context)
+  const archiving = archiveQuestion(vscode, context.globalState, () => board.locateHeld() !== null)
   const seen = new SeenStamp(() => board.locateHeld(), () => board.latest, id => board.frontPending.has(id),
-    () => opens.activeSession())
+    () => opens.activeSession(), () => older.look())
   notices.start()
   asks.start()
   reopens.start()
@@ -763,9 +912,18 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
   focuses.start()
   seen.start()
   opens.start(POLL_MS)
+  nudges.start()
+  seatAsk.turn()
+  boardBeat.start()
+  archiving.look()
   board.writeTheme()
   context.subscriptions.push(
     updates, // Sinter update: status item, toast, the check now and once a day
+    older,
+    seatMove,
+    seatAsk,
+    boardBeat,
+    pressAsk,
     preferences.subscribe(() => board.writeTheme()),
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),
@@ -773,6 +931,8 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     tab.restoring(), // the tab itself is not disposed here: a reload would drop it before VS Code saves it
     vscode.commands.registerCommand('claudeBoard.openRoadmap', () => board.openRoadmap()),
     vscode.commands.registerCommand('claudeBoard.openGuide', () => board.openGuide()),
+    vscode.commands.registerCommand(MOVE_SEAT, () => seatPress.move().finally(() => pressAsk.turn())), // arguments dropped: another extension can run it too
+    vscode.commands.registerCommand(PICK_BACKUP, () => seatBackup.pick().finally(() => pressAsk.turn())), // the same
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('workbench.colorTheme')) board.writeTheme()
       if (!e.affectsConfiguration('claudeBoard')) return
@@ -784,6 +944,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
       closes.start()
       focuses.start()
       seen.start()
+      nudges.start()
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(event => {
       board.automaticFolder(event?.removed)
@@ -795,11 +956,18 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
       closes.start()
       focuses.start()
       seen.start()
+      nudges.start()
     }),
     // j404 review I3: what moves the focus off an opened terminal (a new front tab: in seen's tab listeners, first).
     vscode.window.onDidChangeActiveTextEditor(() => opens.editorFocused()),
     vscode.window.onDidChangeTextEditorSelection(() => opens.editorFocused()),
-    vscode.window.onDidChangeWindowState(state => seen.write(state)),
+    vscode.window.onDidChangeWindowState(state => {
+      seen.write(state)
+      seatAsk.turn()
+      if (!state.focused) return
+      older.look()
+      archiving.look()
+    }),
     vscode.window.tabGroups.onDidChangeTabs(() => { // j209: the tab in front seen
       opens.frontTabChanged(vscode.window.tabGroups.activeTabGroup)
       seen.write(vscode.window.state)
@@ -830,6 +998,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     { dispose: () => clearTimeout(board.focusTimer ?? undefined) },
     { dispose: () => seen.stop() },
     { dispose: () => opens.stop() },
+    { dispose: () => nudges.stop() },
   )
   return chatOpener(board)
 }

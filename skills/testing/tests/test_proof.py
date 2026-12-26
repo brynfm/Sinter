@@ -256,7 +256,7 @@ def test_a_pass_that_missed_a_submodule_is_not_reused_once_it_is_there(repo, job
 
 
 @pytest.mark.parametrize('first_fails', [False, True])
-def test_a_map_corrected_after_the_run_selects_the_whole_range_again(repo, job, first_fails):
+def test_a_map_corrected_after_the_run_asks_the_range_again(repo, job, first_fails):
     def targets(a_inputs):
         both = "import pathlib; raise SystemExit('bad' in pathlib.Path('b/b.txt').read_text())"
         return [{'name': 'a', 'paths': ['a/**'], 'inputs': a_inputs, 'command': ['{python}', '-c', both]},
@@ -273,8 +273,10 @@ def test_a_map_corrected_after_the_run_selects_the_whole_range_again(repo, job, 
     remap(repo, targets=targets(['b/**']))
     repo.git('commit', '-q', '--amend', '-m', 'j7: a reads b')
     if first_fails:
-        assert 'test map changed' in run(repo, '--failed').out and not covered(repo, base)
-    assert run(repo, '--since', base, '--fix').code == 1 and not covered(repo, base)
+        again = run(repo, '--failed')
+        assert again.code == 1 and 'a (the map changed for it)' in again.out and not covered(repo, base)
+    else:
+        assert run(repo, '--since', base, '--fix').code == 1 and not covered(repo, base)
 
 
 def test_a_map_that_changes_while_the_run_waits_is_no_proof(repo, job, monkeypatch):
@@ -347,7 +349,7 @@ def test_a_rerun_says_so_when_another_target_never_started(repo, job):
     write(repo, a='3')
     repo.commit(message='j7: fixed')
     again = run(repo, '--failed')
-    assert again.code == 0 and 'could not start' in again.out and not covered(repo, base)
+    assert again.code == 0 and 'did not run' in again.out and not covered(repo, base)
 
 
 def test_a_part_of_the_range_leaves_the_job_its_run_on_the_same_head(repo, job):

@@ -3,40 +3,45 @@ name: testing
 description: "Use when giving a project its test map, when a test run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE, when checking review findings, done-when lines or subagent models, or as a project's testing role: adopt mode writes .claude/tests.json, check mode keeps tests cheap and the map whole."
 ---
 
-# testing: run what a change can affect; reuse a passed run on identical content
+# testing: run what a change can affect
 
 Runner: `python "${CLAUDE_SKILL_DIR}/testing.py"` (`python3` where `python` is absent), from the project folder.
 Tiers: the `testing` rule.
 
 **Role:** the `tests` session (else the only one) owns `.claude/tests.json`, budgets, slow and flaky tests,
-project guide test lines (adopt.md), CI test rules; feature-test findings go to their owners.
+guide test lines (adopt.md), CI test rules; feature-test findings: their owners.
 
 **Commands:**
-- `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...`, `--full`, `--target NAME...` (exactly these),
+- `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...`, `--full`, `--target NAME...`,
   `--one TARGET TEST` (unrecorded), `--failed`, `--job ID`.
   Low priority (`SINTER_TESTS_NORMAL_PRIORITY=1`: normal). `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
-- `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
-- `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
-- `testing.py checked`: records a check (clears CHECK DUE).
-- `testing.py hold [--slots N] -- CMD ...`: CMD (any heavy job) holds the test turn; 75 = held.
+- `testing.py status`: runs, times, flags (`--json`; `--all`).
+- `testing.py check-map`: every file's category; 1 = one unmatched (`--tracked`).
+- `testing.py checked`: clears CHECK DUE.
+- `testing.py where`: where the time goes.
+- `testing.py hold [--slots N] -- CMD ...`: CMD holds the test turn; 75 = held.
 - `testing.py sizes` / `shape`: `fileLines` / `codeShape` limits; 1 = grown past hard / a FAIL (`--since REF`;
   shape `--job ID`).
-- `testing.py behind`: background task after a landing: tests landed commits in own checkout, names the breaker.
+- `testing.py behind`: in background after a landing: names the breaker.
 
-**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `escapes`: count, exit 0; `--help` each.
+**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `escapes`: count (`--help`).
 
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED.
-3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed;
-heavy runs queue first-come; a job run with `--queue` waits in the background.
+3 = CANNOT RUN: unverified: report it, fix no test. 75 = PAUSED, machine busy: not failed;
+`--queue` waits.
 
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`, `side_by_side` (targets at once; check.md); no `command` = every target), `targets` (name,
 paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`, `alone`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
-(`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime; none -> CANNOT RUN.
+(`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime.
 
 **Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`.
 
+**In a Codex chat** a run is no proof for a push; `checked`, `behind`,
+`worth --judged`, `where --answer` refuse (the user's terminal runs them), `--queue` adds no wait.
+
 **Modes** (read only the job's file):
-1. `${CLAUDE_SKILL_DIR}/adopt.md`: the project has no `.claude/tests.json`.
+1. `${CLAUDE_SKILL_DIR}/adopt.md`: no `.claude/tests.json` yet.
 2. `${CLAUDE_SKILL_DIR}/check.md`: a flag is raised, or CHECK DUE.
+3. `${CLAUDE_SKILL_DIR}/speed.md`: the lead's yes to check.md step 15.

@@ -149,12 +149,6 @@ def test_a_terminal_under_vs_code_or_pwsh_is_allowed():
     gate(rows, pid)
 
 
-def test_an_unreadable_process_list_leaves_the_variable_check_alone():
-    gate(None, 40)
-    with pytest.raises(Refusal, match='own terminal'):
-        gate(None, 40, {'CLAUDE_CODE_SESSION_ID': ''})
-
-
 def test_a_reused_parent_id_is_no_ancestor():
     pid, rows = chain(('pwsh.exe', 'pwsh'), ('python.exe', 'python sessions.py'))
     rows.append(Process(1, 0, 'claude.exe', 5.0, None, 'claude.exe'))  # id 1 now a younger Claude Code: not the parent

@@ -9,7 +9,6 @@ import json
 import os
 import queue
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -18,6 +17,8 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+from program_lookup import find_program
 
 ARGUMENTS = ('-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
              '--no-session-persistence')
@@ -58,7 +59,7 @@ def claude_program(env: Mapping[str, str]) -> Path | None:
                     found.append((tuple(int(part) for part in matched.group(1).split('.')), program))
     if found:
         return max(found, key=lambda item: item[0])[1]
-    on_path = shutil.which('claude', path=env.get('PATH'))
+    on_path = find_program('claude', path=env.get('PATH'))
     return Path(on_path) if on_path else None
 
 

@@ -17,8 +17,8 @@ guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 BACKSLASH = chr(92)  # no backslash in this file's text (tool layers halve them)
 # G10, Codex's plain-read test, the lexer, the POSIX parse (j524): without one guard.py denies every call
-PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
-         'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
+PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_toolfiles.py', 'guard_requests.py', 'guard_lexer.py',
+         'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 
 
 def payload(command):
@@ -45,6 +45,26 @@ def run_copy(tmp_path, names, stdin):
 def test_guard_without_its_windows_module_allows_and_exits_zero(tmp_path):
     done = run_copy(tmp_path, ['guard.py', *PARTS], json.dumps(payload('python')).encode())
     assert (done.returncode, done.stdout, done.stderr) == (0, b'', b'')
+
+
+def test_a_line_not_judged_in_time_is_refused(tmp_path):
+    """Past hooks.json's timeout Antigravity runs the command unchecked."""
+    limit = json.loads((HARNESS / 'hooks.json').read_text(encoding='utf-8'))['sinter-guard']['PreToolUse'][0]['hooks'][0]
+    assert guard.ANSWER_SECONDS <= limit['timeout'] - 1
+    slow = tmp_path / 'slow'
+    slow.mkdir()
+    for name in ('guard.py', 'guard_windows.py', *PARTS):
+        shutil.copyfile(HARNESS / name, slow / name)
+    text = (slow / 'guard.py').read_text(encoding='utf-8')
+    assert text.count(f'ANSWER_SECONDS = {guard.ANSWER_SECONDS}') == 1
+    (slow / 'guard.py').write_text(text.replace(f'ANSWER_SECONDS = {guard.ANSWER_SECONDS}', 'ANSWER_SECONDS = 0.05'),
+                                   encoding='utf-8')
+    env = {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
+    done = subprocess.run([sys.executable, str(slow / 'guard.py')], input=json.dumps(payload('git status;' * 3000)).encode(),
+                          capture_output=True, env=env, cwd=tmp_path, timeout=60)
+    said = json.loads(done.stdout)
+    assert (done.returncode, said['decision'], done.stderr) == (0, 'deny', b''), done
+    assert 'was not checked within' in said['reason'] and 'shorter commands' in said['reason']
 
 
 def test_guard_with_a_broken_windows_module_allows_and_exits_zero(tmp_path):
@@ -258,13 +278,18 @@ def test_g5_windows_mod_parity_allowed(command):
 # drivesearch.test.ts:149-153
 @pytest.mark.parametrize('path', ['/', '//', 'C:', 'c:@', 'C:/', 'D:/', '/d', '/cygdrive/d', '/mnt/d', '~',
                                   'C:/Users/Robin', 'c:/users/robin/', 'C:/Users', '../../..', '$env:SystemDrive',
-                                  '%USERPROFILE%', 'C:/*', '/*'])
+                                  '%USERPROFILE%', 'C:/*', '/*',
+                                  # j870: the home's other spellings
+                                  '//localhost/C$', '//localhost/C$/Users/Robin', '//?/C:/Users/Robin',
+                                  'C:/Documents and Settings/Robin', '/c/Documents and Settings',
+                                  '/c/Users/Robin'])
 def test_windows_drive_path_whole(path):
     assert guard.windows_drive_path(win(path), 'C:/Dev/Sinter', 'C:/Users/Robin')
 
 
 @pytest.mark.parametrize('path', ['', '.', 'src', 'C:/Dev', '/c/Dev', '~/.claude', 'C:/Users/Robin/.claude',
-                                  'C:/Users/Other', '$TEMP', '$HOME/x'])
+                                  'C:/Users/Other', '$TEMP', '$HOME/x', '//localhost/C$/Dev', '//server/share',
+                                  '//?/C:/Dev/*.ts', 'C:/Documents and Settings/Robin/src'])
 def test_windows_drive_path_not_whole(path):
     assert not guard.windows_drive_path(win(path), 'C:/Dev/Sinter', 'C:/Users/Robin')
 

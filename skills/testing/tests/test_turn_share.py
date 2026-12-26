@@ -188,6 +188,51 @@ def test_a_packing_run_takes_both_when_both_are_free(where):
     release(run)
 
 
+FULL = Need(None, 6 * GIB, 'f', ('a', 'b'), Settle(1, 4 * GIB, 600.0))
+
+
+def test_a_full_run_starts_on_the_one_free_slot_and_steps_aside_for_its_own_projects_run(where):
+    first = holding(where, of('f', 'a'))  # runs one of its units: it cannot start beside it
+    full, other = Waiter(where, 'full', FULL), Waiter(where, 'other', of('g', 'z'))
+    assert 'a running in another run' in full.poll()
+    ticket = Queue(where, lambda: NOW).listing()[0]
+    assert (ticket.slots, ticket.units, ticket.settle) == (None, FULL.units, FULL.settle)
+    assert other.poll() is None and other.slots() == [1]  # not held up behind it
+    first.release()
+    assert full.poll() is None and full.slots() == [0], 'one slot free: enough'
+    release(full, other)
+
+
+def test_a_short_run_passes_a_long_one_that_came_first_and_the_long_one_goes_next(where, monkeypatch):
+    first, second = holding(where, of('f', 'a')), holding(where, of('g', 'b'))
+    clock = [NOW]
+    runs = [Waiter(where, name, of(name, name)) for name in ('long', 'short')]
+    for run, length in zip(runs, (1800.0, 60.0)):
+        run.queue.now_ns = lambda: clock[0]
+        run.poll = lambda run=run, length=length: run.turn.poll(run.queue, run.key, clock[0], 'p', length, run.need)
+        assert run.poll() is not None
+        clock[0] += 60 * SECOND_NS
+    long, short = runs
+    first.release()
+    assert long.poll() is not None and short.poll() is None
+    second.release()
+    assert long.poll() is None
+    release(long, short)
+
+
+def test_a_one_command_full_run_that_may_settle_is_passed_only_by_other_projects(where):
+    first = holding(where, of('f', 'a'))
+    full = Waiter(where, 'full', Need(None, 6 * GIB, 'f', ('full',), Settle(1, 6 * GIB, 60.0)))
+    own, other = Waiter(where, 'own', of('f', 'b')), Waiter(where, 'other', of('g', 'z'))
+    assert full.poll() is not None
+    assert own.poll() is not None, 'it runs b too: they would hold each other up'
+    release(own)
+    assert other.poll() is None and other.slots() == [1]
+    first.release()
+    assert full.poll() is None and full.slots() == [0]
+    release(full, other)
+
+
 def test_a_ticket_keeps_its_smaller_share_for_turn_wait(where):
     queue = Queue(where, lambda: NOW)
     own = queue.join('w', 1.0, PACKED)
@@ -268,7 +313,7 @@ def test_an_error_reading_a_holder_leaves_no_slot_locked(where, monkeypatch):
         run.try_take(where, 'p', need=of('g', 'z'))
     with pytest.raises(OSError):
         run.try_short(where, 'p', 1.0, of('g', 'z'))
-    assert testing_turn._lock_free(where, 1) and testing_turn._lock_free(where, testing_turn.SHORT_SLOT)
+    assert testing_turn._lock_free(where, 1) and testing_turn._lock_free(where, testing_turn.SHORT_SLOTS[0])
     first.release()
 
 
@@ -290,9 +335,18 @@ def test_a_holder_over_its_reserve_gives_no_room_away(where, monkeypatch):
 
 
 def test_what_a_holder_holds_is_unknown_unless_its_process_took_the_slots():
-    pytest.importorskip('psutil')
+    psutil = pytest.importorskip('psutil')
     taken = 4e9  # after this process started
-    assert testing_peak.holder_rss({'pid': os.getpid(), 'taken_s': taken}) > 0
+    here = {'pid': os.getpid(), 'taken_s': taken}
+    before = testing_peak.holder_rss(here)
+    child = subprocess.Popen([sys.executable, '-c', 'print(1, flush=True); input()'], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE)
+    try:
+        child.stdout.readline()  # up: its memory no longer grows between two readings
+        runner = psutil.Process().memory_info().rss
+        assert before < testing_peak.holder_rss(here) < testing_peak._tree_rss(os.getpid()) - runner // 2
+    finally:
+        child.communicate(b'x')
     assert testing_peak.holder_rss({'pid': os.getpid(), 'taken_s': 1.0}) == 0  # the id given to a later process
     gone = subprocess.Popen([sys.executable, '-c', ''])
     gone.wait()

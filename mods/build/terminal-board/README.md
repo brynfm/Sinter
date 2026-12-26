@@ -18,6 +18,8 @@ Resizing the terminal keeps the current row and any filter you are typing. When 
 
 In Jobs or Needs you, press **o** to inspect the owner of a job or the sender of a request. **Esc** returns to the same row, filter and detail view. Try **2**, **o** in the demo. The Coordinator sent the first request, even though the job it blocks belongs to Export. The shortcut appears only for an exact match. Reloading, choosing a section or starting another filter clears the return position.
 
+The number after Needs you is the one the board page shows. The list holds only the questions and commands of running chats, so its last line says how many more the board page has, such as `2 more: see the board page`.
+
 In Needs you, **b** opens the job a request blocks when the same snapshot contains that open job. Try **2**, **b**, **o**. You go from the coordinator's request to the publishing job and then to Export. Press **Esc** twice to return to the request. The shortcut can be hidden in a very small filtered pane.
 
 In Sessions, **Enter** shows up to three linked open jobs when space permits, current jobs first. For an editor, add `--links` to `--json` to get a top-level `jobOwners` map from job references to opaque session keys. Only unique matches across the full snapshot are included. A missing link means ownership is unresolved. Use these keys for display within this snapshot only.

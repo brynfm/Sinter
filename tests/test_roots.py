@@ -22,7 +22,9 @@ RESOLVERS = {  # every copy of config_root
     'sessions_base': SESSIONS / 'sessions_base.py', 'role_identity': SESSIONS / 'role_identity.py',
     'privacy_scan': SESSIONS / 'privacy_scan.py', 'testing': SKILLS / 'testing' / 'skill' / 'testing.py',
     'knowledge_budget_place': SKILLS / 'knowledge' / 'skill' / 'knowledge_budget_place.py',
-    'backup': SKILLS / 'backup' / 'skill' / 'backup.py', 'run': ROOT / 'harness' / 'codex' / 'run.py'}
+    'backup': SKILLS / 'backup' / 'skill' / 'backup.py', 'run': ROOT / 'harness' / 'codex' / 'run.py',
+    'launcher': ROOT / 'harness' / 'launcher' / 'run.py',
+    'stacks': SKILLS / 'stacks' / 'skill' / 'stacks.py', 'outside_hook_core': SESSIONS / 'outside_hook_core.py'}
 RECORD = 'installed.json'
 
 
@@ -229,10 +231,12 @@ RAW_READERS = {
     'machine-wide or a comparison, beside the resolver': {
         'skills/sessions/skill/sessions_accounts.py', 'skills/sessions/skill/sessions_level.py',
         'skills/sessions/skill/sessions_privacy_paths.py', 'skills/sessions/skill/sessions_launch.py',
-        'skills/sessions/skill/sessions_restore.py'},
+        'skills/sessions/skill/sessions_restore.py', 'sinterlib/main_tool.py', 'sinterlib/store_move.py',
+        'harness/codex/codex_hook.py',
+        # every Claude folder of the account's home, never the one the caller names: it decides who gets the seat
+        'skills/sessions/skill/sessions_seat_backup.py'},
     'the resolver when its skill or tool ships without Claude': {
-        'skills/design-systems/skill/design_system_core.py', 'skills/stacks/skill/stacks.py',
-        'skills/sessions/skill/outside_hook_paths.py', 'skills/sessions/skill/pi/pi_budget_start.py',
+        'skills/design-systems/skill/design_system_core.py', 'skills/sessions/skill/outside_hook_paths.py',
         'mods/sinter-extension/board.ts', 'mods/sinter-extension/sinterLevel.ts',
         'mods/sinter-extension/sinterUpdate.ts', 'mods/sinter-extension/openrequests.ts'},
     'runs inside Claude Code only': {
@@ -242,7 +246,7 @@ RAW_READERS = {
         'mods/guard/hooks/ownload.ts', 'mods/guard/hooks/worktrees.ts'},
     "Claude's own folder: its install, its windows, rehearsals and probes": {
         'sinterlib/config.py', 'sinterlib/migrate_plan.py', 'sinterlib/migrate_quiet.py', 'project_backup.py',
-        'scripts/sinter_window.py', 'rehearsal/child.py', 'rehearsal/driver_facts.py', 'rehearsal/pass_check.py',
+        'rehearsal/child.py', 'rehearsal/driver_facts.py', 'rehearsal/pass_check.py',
         'rehearsal/probe.py',
         'rehearsal/stage.py', 'rehearsal/witness.py', 'harness/antigravity/probe/install_probe.py',
         'harness/antigravity/probe/sandbox_probe.py'},

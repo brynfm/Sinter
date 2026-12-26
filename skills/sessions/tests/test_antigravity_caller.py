@@ -29,7 +29,6 @@ REFUSED = [
     ['strays'],
     ['worktrees', '--clean'],
     ['backup'],
-    ['migrate'],
     ['rename-project', '--from', 'a', '--to', 'b'],
     ['status', '--doing', 'x'],
     ['go', '--task', 'x'],
@@ -151,8 +150,8 @@ def test_every_busy_option_at_its_default(monkeypatch):
     import sessions_parser
     real = sessions_parser.build_parser
 
-    def with_future_option():
-        parser = real()
+    def with_future_option(verb=None):
+        parser = real(verb)
         busy = next(action.choices['busy'] for action in parser._actions
                     if isinstance(action, argparse._SubParsersAction))
         busy.add_argument('--deep', action='store_true')

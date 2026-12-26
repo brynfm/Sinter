@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+import git_start
+import land_helpers
 import sessions
 import sessions_land_state as land_state
 import sessions_worktrees
@@ -106,7 +108,7 @@ def test_run_git_read_has_timeout(tmp_path, monkeypatch):
     calls = fake_run(monkeypatch, b'abc')
     ran = land_state.run_git(tmp_path, 'rev-parse', 'HEAD')
     [(command, options)] = calls
-    assert command == ['git', '-c', 'core.longpaths=true', 'rev-parse', 'HEAD'] and ran.stdout == b'abc'
+    assert command[1:3] == ['-c', 'core.longpaths=true'] and command[-2:] == ['rev-parse', 'HEAD'] and ran.stdout == b'abc'
     assert options['timeout'] == GIT_SECONDS and options['stdin'] is subprocess.DEVNULL
     assert options['cwd'] == tmp_path and options['capture_output'] is True
 
@@ -121,9 +123,42 @@ def test_run_git_data_goes_to_stdin(tmp_path, monkeypatch):
 def test_run_git_mutating_no_timeout_gc_off(tmp_path, monkeypatch):
     calls = fake_run(monkeypatch)
     land_state.run_git(tmp_path, 'rebase', 'x', mutating=True)
-    [(command, options)] = calls
-    assert command == ['git', '-c', 'core.longpaths=true', '-c', 'gc.auto=0', 'rebase', 'x']
+    command, options = calls[-1]  # before it: whose hooks may run; no repository here, so none
+    assert command == ['git', '-c', 'core.longpaths=true', '-c', 'gc.auto=0', '-c', 'core.fsmonitor=false', '-c',
+                       f'core.hooksPath={git_start.NOWHERE}', 'rebase', 'x']
     assert options['timeout'] is None and options['stdin'] is subprocess.DEVNULL
+
+
+@pytest.mark.parametrize('named, runs', [('.husky', False), ('{main}/.husky', False), ('{lane}/.husky', False),
+                                         ('{main}/../own-hooks', True), ('{main}/.git/hooks', True), (None, True)],
+                         ids=['relative', 'in-main', 'in-the-lane', 'outside', 'in-the-store', 'not-set'])
+def test_a_landing_runs_no_hook_the_branch_brings(tmp_path, monkeypatch, capsys, named, runs):
+    """Fault: with core.hooksPath in the project, the merge ran the post-merge its own branch had just brought, and the
+    rebase the lane's pre-rebase. A user's own hooks, and those in `.git/hooks`, still run."""
+    repo, ran = lane_repo(tmp_path, monkeypatch), tmp_path / 'RAN'
+    main, lane = repo.main, repo.lanes['a1']
+    for folder in (lane / '.husky', main / '.git' / 'hooks', main.parent / 'own-hooks'):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ('pre-rebase', 'post-merge'):
+            (folder / name).write_text(f'#!/bin/sh\necho {name} >> "{ran.as_posix()}"\n', encoding='utf-8',
+                                       newline='\n')
+            (folder / name).chmod(0o755)
+    land_helpers.git_ok(lane, 'add', '-A')
+    land_helpers.git_ok(lane, 'update-index', '--chmod=+x', '.husky/pre-rebase', '.husky/post-merge')
+    land_helpers.commit(lane, 'hooks')
+    land_helpers.edit(main, 'tools/more.py')
+    head = land_helpers.commit(main, 'main moves on')  # else git has nothing to rebase and asks no hook
+    ran.unlink(missing_ok=True)
+    if named is not None:
+        named_folder = named.format(main=main.as_posix(), lane=lane.as_posix())
+        land_helpers.git_ok(main, 'config', 'core.hooksPath', named_folder)
+    own = git_start.Tree(main, lane)
+    assert land_state.run_git(lane, 'rebase', head, mutating=True, tree=own).returncode == 0
+    assert land_state.run_git(main, 'merge', '--ff-only', 'worktree-agent-a1', mutating=True).returncode == 0
+    assert (main / '.husky' / 'post-merge').is_file()
+    assert (ran.read_text(encoding='utf-8') if ran.exists() else '') == ('pre-rebase\npost-merge\n' if runs else '')
+    # `{main}/.husky` is not there before the merge: nothing was left out
+    assert ('left out here' in capsys.readouterr().err) is (named in ('.husky', '{lane}/.husky'))
 
 
 @pytest.mark.parametrize('error', [FileNotFoundError(2, 'no git here'), subprocess.TimeoutExpired(['git'], 60)],
@@ -157,6 +192,7 @@ def test_lane_repo_ignores_an_ambient_git_template(tmp_path, monkeypatch):
     ambient.mkdir()
     (ambient / 'marker').write_bytes(b'foreign template')
     monkeypatch.setenv('GIT_TEMPLATE_DIR', str(ambient))
+    monkeypatch.setattr(land_helpers, '_BUILT', {})  # built here, under that variable: no earlier test's copy
     repo = lane_repo(tmp_path, monkeypatch, agents=())
     assert not (repo.main / '.git' / 'marker').exists()
     assert land_state.run_git(repo.main, 'symbolic-ref', 'HEAD').stdout.strip() == b'refs/heads/main'
@@ -188,14 +224,6 @@ def test_main_tree_outside_a_repo_exit_2(tmp_path):
 def test_common_dir_of_a_repo(tmp_path, monkeypatch):
     repo = lane_repo(tmp_path, monkeypatch, agents=())
     assert land_state.common_dir(repo.main) == (repo.main / '.git').resolve()
-
-
-@pytest.mark.parametrize('relative', [True, False], ids=['relative', 'absolute'])
-def test_common_dir_relative_answer_joined(tmp_path, monkeypatch, relative):
-    answer = '.git' if relative else (tmp_path / 'elsewhere.git').as_posix()
-    answer_git(monkeypatch, answer.encode('utf-8') + NL.encode('ascii'))
-    expected = tmp_path / '.git' if relative else tmp_path / 'elsewhere.git'
-    assert land_state.common_dir(tmp_path) == expected.resolve()
 
 
 @pytest.mark.parametrize('other', [
@@ -452,6 +480,7 @@ def test_lock_create_refused_exit_2(tmp_path, monkeypatch):
         return REAL_OPEN(name, flags, *rest)
 
     monkeypatch.setattr(land_state.os, 'open', refuse)
+    monkeypatch.setattr(land_state, 'LOCK_PENDING_SECONDS', 0.0)
     with pytest.raises(LandError) as raised:
         with land_state.land_lock(tmp_path, 'land plan.md 1', NOW):
             pytest.fail('the lock was taken')
@@ -459,11 +488,15 @@ def test_lock_create_refused_exit_2(tmp_path, monkeypatch):
     assert not path.exists()
 
 
-@pytest.mark.parametrize('clears', [True, False], ids=['delete-completes', 'stays-pending'])
-def test_lock_delete_pending_retried(tmp_path, monkeypatch, clears):
-    """Windows: the last holder's lock still being deleted refuses a create with PermissionError while it is there."""
+@pytest.mark.parametrize('clears, seen', [(True, True), (True, False), (False, True)],
+                         ids=['delete-completes', 'gone-before-the-look', 'stays-pending'])
+def test_lock_delete_pending_retried(tmp_path, monkeypatch, clears, seen):
+    """Windows: the last holder's lock still being deleted refuses a create with PermissionError; by the look for it, it
+    may be gone."""
     monkeypatch.setattr(land_state, 'WINDOWS', True)
     path = plant_lock(tmp_path, os.getpid(), None)
+    if not seen:
+        path.unlink()
     pauses = []
     monkeypatch.setattr(land_state.time, 'sleep', pauses.append)
     if not clears:
@@ -475,7 +508,7 @@ def test_lock_delete_pending_retried(tmp_path, monkeypatch, clears):
             return REAL_OPEN(name, flags, *rest)
         calls.append(name)
         if clears and len(calls) == 2:
-            path.unlink()  # the delete completed
+            path.unlink(missing_ok=True)  # the delete completed
             return REAL_OPEN(name, flags, *rest)
         raise PermissionError(13, 'delete pending')
 

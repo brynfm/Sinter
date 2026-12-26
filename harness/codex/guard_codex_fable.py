@@ -13,6 +13,7 @@ import re
 import sys
 
 guard = sys.modules['guard']
+refs = sys.modules['guard_git_refs']
 dialect = sys.modules['guard_windows']
 forms = sys.modules['guard_codex_forms']
 
@@ -25,7 +26,6 @@ _SUBCOMMANDS = frozenset({
 # Aliases and ids provably not Fable; any other alias (`default`, `best`, unknown) can resolve to Fable.
 _NOT_FABLE_ALIAS = re.compile(r'^(?:opus|sonnet|haiku|opusplan)(?:\[[^\]]*\])?$')
 _NOT_FABLE_ID = re.compile(r'claude-(?:opus|sonnet|haiku)')
-_SUFFIX = re.compile(r'\[[^\]]*\]$')
 _PERSISTING = {'export', 'declare', 'typeset', 'set'}
 _RUNNERS = guard.SHELL_RUNNERS | forms.UNREAD_RUNNERS | {'cmd', 'wsl', 'xargs', 'eval', 'source', '.', 'start-process',
                                                        'start', 'saps'}
@@ -41,7 +41,10 @@ def is_fable(model):
     `fable-...`, or holding `claude-fable`."""
     if not isinstance(model, str):
         return False
-    name = _SUFFIX.sub('', model.strip().lower())
+    name = model.strip().lower()
+    if name.endswith(']'):  # by index: a pattern reads a long run of `[` once per `[`
+        at = name.find('[', name.rfind(']', 0, -1) + 1)
+        name = name if at < 0 else name[:at]
     return name == 'fable' or name.startswith('fable-') or 'claude-fable' in name
 
 
@@ -58,19 +61,24 @@ def _put(env, words):
 
 
 def _line_env(before):
-    """The model variables the line's earlier commands set: persisting forms, and prefixes (safe side)."""
-    env = {}
-    for argv in before:
-        if not argv:
-            continue
-        ps = _PS_ENV.match(''.join(argv))  # `$env:X = 'v'` reads as one word or as `$env:X`, `=`, `v`
-        if ps:
-            _put(env, [f'{ps.group(1)}={ps.group(2)}'])
-        elif forms.stem(argv[0]) in _PERSISTING:
-            _put(env, argv[1:])
-        elif _runs_children(argv):
-            _put(env, [word for word in argv if dialect.ASSIGNMENT.match(word)])
-    return env
+    """The model variables the line's earlier commands set: persisting forms, and prefixes (safe side). A fresh dict."""
+    return dict(refs.folded(before, 'model env', {}, _env_after))
+
+
+def _env_after(env, argv):
+    if not argv:
+        return env
+    words = []
+    ps = _PS_ENV.match(''.join(argv))  # `$env:X = 'v'` reads as one word or as `$env:X`, `=`, `v`
+    if ps:
+        words = [f'{ps.group(1)}={ps.group(2)}']
+    elif forms.stem(argv[0]) in _PERSISTING:
+        words = argv[1:]
+    elif _runs_children(argv):
+        words = [word for word in argv if dialect.ASSIGNMENT.match(word)]
+    after = dict(env)
+    _put(after, words)
+    return after
 
 
 def _runs_children(argv):

@@ -1,4 +1,4 @@
-# Humanizer: more patterns (§12-§26)
+# Humanizer: more patterns (§12-§33)
 
 Part of the humanizer skill: read it with `SKILL.md` beside this file.
 
@@ -244,3 +244,89 @@ A model writes for a reader who shares no context, because that fits the widest 
 > Agreed, this is a workaround. I'd rather keep this PR account-specific and open a separate ticket for the `MergeService` fix and the backfill.
 >
 > `MergeService` is shared code, so fixing it here means checking the merge flow for every account and backfilling the rows that are already wrong.
+
+## G. More tells (Sinter local change)
+
+Patterns §1 to §26 do not name, taken over from FeedHive's ai-slop-detector (MIT; notice in this pack's LICENSE) in Sinter's words. Where a fix needs a fact the text does not give, cut the sentence or ask: never supply one.
+
+### 27. Stock openers and endings
+
+**Watch for:** in today's fast-paced world, in the digital age, now more than ever, when it comes to, in the world of, whether you're a beginner or a pro, look no further, imagine a world where, what if I told you; In conclusion, To sum up, To recap; the ultimate guide, everything you need to know, the possibilities are endless, only time will tell. Marketing verbs beside §12: leverage, utilize, harness, unlock, elevate, empower, supercharge, streamline; seamless, cutting-edge, game changer; realm, journey and embark for an ordinary process.
+
+**Problem:** The phrase fits any text, so it says nothing about this one. Start at the first fact and stop after the last. A closing paragraph that repeats the piece goes.
+
+**Before:**
+> In today's fast-paced digital world, scheduling is key. Whether you're a solo creator or a global brand, our tool unlocks your potential.
+
+**After:**
+> The tool schedules posts to ten platforms.
+
+### 28. Questions the writer answers, and colon reveals
+
+**Watch for:** Why does this matter? Because...; You might be wondering; The best part: it's free; What nobody tells you about; the part most people miss
+
+**Problem:** The question or the colon holds back a plain statement to make it feel like news. Make the statement.
+
+**Before:**
+> The best part? Setup takes no time at all: just five minutes.
+
+**After:**
+> Setup takes five minutes.
+
+### 29. Sentences any company could print
+
+**Watch for:** we're committed to delivering value, transform your business, a leading expert in the field, optimize your strategy, stay consistent; every point followed by a "however" so the text never commits
+
+**Problem:** Move the sentence to another product or topic. If it still fits, it carries no information: replace it with the detail that is only true here, when the source has one, or cut it. Advice says what to do, not that something should be better.
+
+**Before:**
+> Our platform helps teams optimize their workflow and achieve better results.
+
+**After (the source says what it does):**
+> The app sends each team its open invoices every Monday.
+
+### 30. Rotating names and empty ranges
+
+**Watch for:** the agent, the assistant, the tool for one thing in three sentences; from startups to enterprises, from ideation to publication
+
+**Problem:** A new name for the same thing makes the reader look for a second thing: keep one name. A range is only true when there is something between its ends: otherwise name the items.
+
+**Before:**
+> The agent drafts. The assistant reviews. From strategy to execution, the platform has you covered.
+
+**After:**
+> The agent drafts the text and reviews it.
+
+### 31. Objects with a life of their own
+
+**Watch for:** data that whispers, tells a story or lives somewhere; numbers that get honest; growth engine, fuel, flywheel, north star, secret sauce, silver bullet; two such images in one sentence
+
+**Problem:** The picture replaces the statement. Say what happens, to what. A figure of speech the writer chose and can explain stays.
+
+**Before:**
+> Your data is whispering insights that fuel your growth engine.
+
+**After:**
+> The report shows which posts brought in signups.
+
+### 32. Social post templates
+
+**Watch for:** one sentence per line from top to bottom; Unpopular opinion:, Stop doing X; I'm thrilled, humbled or excited to announce; I don't usually post this, but; Here are 7 lessons; Agree? Thoughts?; P.S. Repost if this helped; no fluff, just value; That's the post; ten hashtags; "Great insights!" as a comment; exclamation marks on plain news
+
+**Problem:** The template asks for attention before giving a reason. Open with what happened, in normal paragraphs, and stop when it is told.
+
+**Before:**
+> I'm thrilled to announce something big.
+>
+> I joined Acme!
+>
+> Agree that change is good? 👇
+
+**After:**
+> I joined Acme.
+
+### 33. Unfinished text and pasted markup
+
+**Watch for:** [Your Name], [Company], [insert statistic], XX%; contentReference, oaicite, turn0search0, a [1] with no list; asterisks or # signs where Markdown is not rendered (an email, a post, a form); whole lines in Unicode bold or script letters, which screen readers cannot read
+
+**Problem:** These are errors, not style. List each gap and each orphaned citation for the writer. Do not fill a gap, and do not delete a citation marker without saying which claim lost its source.

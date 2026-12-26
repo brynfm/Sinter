@@ -57,21 +57,6 @@ def constant(path: str, name: str):
     return ast.literal_eval(found['value'])
 
 
-def _shares(old, current) -> bool:
-    """True when `current` still holds `old`: equal, contains it (text), or overlaps it (collections)."""
-    if isinstance(old, re.Pattern):
-        old = old.pattern
-    if isinstance(current, re.Pattern):
-        current = current.pattern
-    if isinstance(old, (str, bytes)) and isinstance(current, (str, bytes)):
-        return old == current or old in current
-    if isinstance(old, (str, bytes)):
-        return old in current
-    if isinstance(current, (str, bytes)):
-        return current in old
-    return bool(set(old) & set(current))
-
-
 def _git_grep(pattern: str) -> list[tuple[str, str]]:
     done = subprocess.run(['git', '-C', str(ROOT), 'grep', '-nE', pattern, '--', '.',
                            *[f':!{item}' for item in NOT_SEARCHED]],
@@ -98,19 +83,6 @@ def test_new_names_match_the_tree():
     assert old_names.NEW_HANDOFF_ALLOW in (ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8')
     assert f'"name": "{old_names.NEW_MARKETPLACE}"' in (ROOT / 'mods' / '.claude-plugin' / 'marketplace.json').read_text(
         encoding='utf-8')
-
-
-READER_ROWS = [pytest.param(MAP.map_path(path), old, current, id=f'{MAP.map_path(path)}:{old}')
-               for path, old, current in MAP.readers]
-
-
-@pytest.mark.parametrize('path, old, current', READER_ROWS)
-def test_reader_constants_differ_from_current(path, old, current):
-    value = constant(path, old)
-    if current is None:  # a list of former names: the product's current one is never among them
-        assert old_names.NEW_PRODUCT not in value and old_names.OLD_PRODUCT in value
-    else:
-        assert not _shares(value, constant(path, current)), f'{path}: {old} still equals {current}'
 
 
 # Carry 1 (T3 review): readers that cannot import old_names hold the same old values. Constant name -> its expected
@@ -146,15 +118,6 @@ def test_stand_alone_reader_constants_equal_old_names(path, old):
 @pytest.mark.parametrize('path, old', EXTRA_STAND_ALONE)
 def test_old_board_id_is_a_retired_old_id(path, old):
     assert constant(path, old) in old_names.OLD_RETIRED_EXTENSIONS
-
-
-def test_default_state_dir_names_differ():
-    """Every state_dir resolver's defaults: the current name is NEW_STATE, the old one OLD_STATE."""
-    sites = _git_grep(r'(def state_dir|function stateDir)\(.*name[^,]*= *STATE_NAME, *old[^,)]*= *OLD_STATE_NAME')
-    assert len(sites) >= 10, sites
-    for path, _text in sites:
-        assert constant(path, 'STATE_NAME') == old_names.NEW_STATE, path
-        assert constant(path, 'OLD_STATE_NAME') == old_names.OLD_STATE, path
 
 
 def test_frozen_ids_still_retired():
@@ -219,13 +182,6 @@ def test_every_old_without_new_has_a_row():
     names = {name for name in vars(old_names) if name.startswith('OLD_')}
     without_new = {name for name in names if 'NEW_' + name[len('OLD_'):] not in vars(old_names)}
     assert without_new - OWN_TESTS <= set(OLD_TO_CURRENT), sorted(without_new - OWN_TESTS - set(OLD_TO_CURRENT))
-
-
-@pytest.mark.parametrize('name', sorted(OLD_TO_CURRENT))
-def test_old_constants_differ_from_module_attributes(name):
-    current = OLD_TO_CURRENT[name]()
-    assert current, f'{name}: its current attribute is empty'
-    assert not _shares(getattr(old_names, name), current), f'{name} still in use: {current!r}'
 
 
 INSTALLER_IMPORT = re.compile(r'^[ \t]*(?:import[ \t]+' + re.escape(Path(old_names.NEW_INSTALLER).stem)

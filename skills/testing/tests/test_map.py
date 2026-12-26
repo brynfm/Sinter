@@ -256,22 +256,24 @@ def test_select_order(repo, simple_map):
     assert testing.select(config, []).targets == ()
 
 
-def test_changed_since_includes_dirty_and_untracked(repo):
+def test_changed_since_includes_dirty_deleted_and_untracked(repo):
     repo.write('.gitignore', '*.log\n')
     repo.write('has space.txt', 'one\n')
     repo.write('kept.txt', 'same\n')
+    repo.write('gone.txt')
     base = repo.commit()
+    (repo.path / 'gone.txt').unlink()
     repo.write('has space.txt', 'two\n')
     repo.write('é/café.txt', 'new\n')
     repo.write('build.log', 'ignored\n')
     changed = testing.changed_paths(repo.path, base, None, None)
     assert changed is not None
-    assert set(changed.paths) == {'has space.txt', 'é/café.txt'}
+    assert set(changed.paths) == {'has space.txt', 'é/café.txt', 'gone.txt'}
     assert base in changed.source
 
     head = repo.commit()
     after = testing.changed_paths(repo.path, base, None, None)
-    assert after is not None and set(after.paths) == {'has space.txt', 'é/café.txt'}
+    assert after is not None and set(after.paths) == {'has space.txt', 'é/café.txt', 'gone.txt'}
     assert testing.changed_paths(repo.path, head, None, None).paths == ()
 
     repo.write('kept.txt', 'edited\n')

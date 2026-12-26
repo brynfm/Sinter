@@ -1,6 +1,8 @@
 """One download and what is in it, read in memory: nothing is unpacked to disk, no size an archive claims is believed.
 
-A zip or tar two programs could read differently is refused: what is judged here must be what an install unpacks.
+What is judged here must be what an install unpacks: a tar two programs could read differently is refused, a zip is
+read as Python's zipfile does, which pip and Sinter's own install steps unpack with. Another program may read an odd
+zip otherwise.
 """
 from __future__ import annotations
 
@@ -12,7 +14,6 @@ import io
 import posixpath
 import re
 import stat
-import tarfile
 import threading
 import time
 import urllib.error
@@ -20,11 +21,12 @@ import urllib.request
 import zipfile
 import zlib
 from queue import Empty, SimpleQueue
-from typing import Callable
+from typing import Callable, Iterable
 from urllib.parse import SplitResult, urlsplit
 
+from sinterlib import outside_tar
 from sinterlib.config import Refusal
-from sinterlib.outside_names import refuse_unsafe
+from sinterlib.outside_names import SHOWN_NAME, _on_disk, refuse_unsafe, shown
 from sinterlib.outside_scan import Tree
 
 MAX_DOWNLOAD = 300_000_000  # bytes
@@ -37,6 +39,7 @@ USER_AGENT = 'package-check'
 CENTRAL_ENTRY, LOCAL_ENTRY = b'PK\x01\x02', b'PK\x03\x04'
 ENCRYPTED, UTF8_NAME = 0x1, 0x800
 EXECUTABLE = 0o111
+HARD_LINK = b'1'
 TWICE = 'two entries of one name in the archive'
 SHA512 = re.compile(r'sha512-([A-Za-z0-9+/]{86}==)')
 SHA256 = re.compile(r'(?:sha256:)?([0-9a-fA-F]{64})')
@@ -110,7 +113,7 @@ def archive(data: bytes, expected: str, kind: str) -> Tree:
         raise Refusal('the download does not have the expected hash')
     try:
         return _zip(data) if kind == 'zip' else _tgz(data)
-    except (zipfile.BadZipFile, tarfile.TarError, zlib.error, binascii.Error, ValueError, RecursionError,
+    except (zipfile.BadZipFile, zlib.error, binascii.Error, ValueError, RecursionError,
             OverflowError, NotImplementedError) as error:
         raise Refusal(f'not a readable {kind}: {type(error).__name__}') from None
 
@@ -184,6 +187,20 @@ def _inflated(raw: memoryview, entry: zipfile.ZipInfo, left: int) -> bytes:
     return content
 
 
+def _refuse_shared_places(files: Iterable[str], folders: Iterable[str]) -> None:
+    """npm puts each entry without its first folder, whatever that is called: a folder there deletes a file, and a disk
+    that ignores case puts the files of two folders in one."""
+    held: dict[str, str] = {}
+    placed = [name.partition('/')[2] for name in files]
+    for path in (*(posixpath.dirname(name) for name in placed), *(name.partition('/')[2] for name in folders)):
+        while path:
+            if held.setdefault(_on_disk(path), path) != path:
+                raise Refusal(f'{outside_tar.UNCLEAR}two folders equal but for case: {shown(path)[:SHOWN_NAME]}')
+            path = posixpath.dirname(path)
+    if both := next((name for name in placed if _on_disk(name) in held), None):
+        raise Refusal(f'{outside_tar.UNCLEAR}a file and a folder in one place: {shown(both)[:SHOWN_NAME]}')
+
+
 def _tgz(data: bytes) -> Tree:
     packed = zlib.decompressobj(16 + zlib.MAX_WBITS)
     raw = packed.decompress(data, MAX_UNPACKED + 1)
@@ -191,35 +208,26 @@ def _tgz(data: bytes) -> Tree:
         raise Refusal(f'over {MAX_UNPACKED // 1_000_000} MB unpacked')
     if not packed.eof or packed.unused_data:
         raise Refusal('an archive that is cut short or holds a second one')
-    files, folders, links, targets, hard, executable, left = {}, [], {}, {}, set(), set(), MAX_UNPACKED
-    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as opened:
-        for number, member in enumerate(opened, 1):
-            if number > MAX_FILES:  # also ends an archive whose sizes lead back to its start
-                raise Refusal(f'over {MAX_FILES} files in one archive')
-            if member.isdir():
-                folders.append(member.name)
-            elif member.issym() or member.islnk():
-                if member.name in links:
-                    raise Refusal(TWICE)
-                links[member.name] = link_hash(member.type, member.linkname.encode('utf-8', 'surrogatepass'))
-                targets[member.name] = member.linkname
-                if member.islnk():
-                    hard.add(member.name)
-            elif not member.isreg() or member.issparse():
-                raise Refusal('a device, pipe or file with holes in the archive')
-            else:
-                left -= member.size
-                if member.size < 0 or left < 0 or member.offset_data + member.size > len(raw):
-                    raise Refusal('a damaged entry in the archive')
-                if member.name in files:
-                    raise Refusal(TWICE)
-                files[member.name] = (member.offset_data, member.offset_data + member.size)
-                if member.mode & EXECUTABLE:
-                    executable.add(member.name)
-        end = opened.offset
-    if raw.count(0, end) != len(raw) - end:
-        raise Refusal('content after the end of the archive')
+    files, folders, links, targets, hard, executable = {}, [], {}, {}, set(), set()
+    for number, entry in enumerate(outside_tar.entries(raw), 1):
+        name = entry.name
+        if number > MAX_FILES:
+            raise Refusal(f'over {MAX_FILES} files in one archive')
+        if name in files and entry.kind == outside_tar.FILE or name in links and entry.kind in outside_tar.LINKS:
+            raise Refusal(TWICE)
+        if entry.kind == outside_tar.FOLDER:
+            folders.append(name)
+        elif entry.kind in outside_tar.LINKS:
+            links[name] = link_hash(entry.kind, entry.target.encode('utf-8', 'surrogatepass'))
+            targets[name] = entry.target
+            if entry.kind == HARD_LINK:
+                hard.add(name)
+        else:
+            files[name] = (entry.start, entry.start + entry.size)
+            if entry.mode & EXECUTABLE:
+                executable.add(name)
     refuse_unsafe([*files, *links], folders)
+    _refuse_shared_places([*files, *links], folders)
     for name in hard:  # it names its file from the archive's root, a symbolic one from its own folder
         if targets[name] not in files:
             raise Refusal('a hard link to no file of the archive')

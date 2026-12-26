@@ -3,6 +3,7 @@ NoDefaultCurrentDirectoryInExePath is set in the parent's environment (probe 202
 a git.exe in the current folder ran with the variable unset, PATH's git with it set). Every entry script of the
 sessions skill sets it before starting git; the Pi runner and guard_pi.py run under ENV_KEEP-only environments
 (sessions_pi_identity), so they set it themselves."""
+# testing-select: reads skills/sessions/skill/**/*.py
 from __future__ import annotations
 
 import importlib.util
@@ -20,12 +21,15 @@ GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
 EXE_SEARCH = 'NoDefaultCurrentDirectoryInExePath'
 SETS = f"os.environ.setdefault('{EXE_SEARCH}', '1')"
 ENTRY = re.compile(r"^if __name__ == '__main__'", re.MULTILINE)
-COVERED = ('sessions.py', 'prepush_scan.py', 'privacy_hooks.py', 'sessions_pi_runner.py', 'pi/guard_pi.py')
+COVERED = ('sessions.py', 'prepush_scan.py', 'privacy_hooks.py', 'sessions_pi_runner.py', 'pi/guard_pi.py',
+           'codex_server.py', 'codex_server_child.py')
 EXEMPT = {  # entry scripts that start no git; a bare `git` in one fails test_exempt_entry_scripts_start_no_git
     'sessions_placement.py': 'no program started',
     'sessions_pi_server_os.py': 'starts the server by absolute path, ps and taskkill: no git',
     'pi/pi_session_hook.py': 'no program started',
     'store/helper.py': 'isolated helper; starts sudo only',
+    'sessions_store_undo.py': 'starts sqlite_recovery with this Python by absolute path: no git',
+    'sqlite_recovery.py': 'no program started',
 }
 BARE_GIT = re.compile(r"""\[\s*['"]git['"]""")
 

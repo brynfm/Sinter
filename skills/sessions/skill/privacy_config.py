@@ -1,6 +1,7 @@
 """privacy.json writer and commit identity checks (j277; spec D6, Q1; plan P8).
 
-Stdlib plus outside_hook_privacy (read_config) and privacy_scan (Matcher, terms); never imports a sessions module.
+Stdlib plus git_start, outside_hook_privacy (read_config) and privacy_scan (Matcher, terms); never imports a sessions
+module.
 privacy.json holds a public project identity only (D2: no names); a real identity lives in the repo's local git
 config, accepted only with the local `sinter.privacy.realIdentity` flag (Q1, I8). git runs read and write `--local`
 only."""
@@ -12,13 +13,13 @@ import os
 import re
 import secrets
 import stat
-import subprocess
 import tempfile
 import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import git_start
 from outside_hook_privacy import CONFIG, read_config
 from privacy_scan import GENERIC_TERMS, Matcher, ScanFailed, matcher_of, term_forms
 
@@ -111,11 +112,11 @@ def config_identity(root: Path) -> str:
 # -- git identity (D6, Q1) -------------------------------------------------------------------------------------------
 
 def _git_local(root: Path, *args: str) -> str | None:
-    """`git config --local <args>` in `root`: stdout stripped; None = key not set (exit 1). Other failures ->
-    ScanFailed (fail closed)."""
+    """`git config --local <args>` in `root` (starts nothing the folder names: `own`): stdout stripped; None = key not set
+    (exit 1). Other failures -> ScanFailed (fail closed)."""
     env = {key: value for key, value in os.environ.items() if key.upper() not in _GIT_REPO_VARIABLES}
     try:
-        done = subprocess.run(['git', 'config', '--local', *args], cwd=root, capture_output=True, env=env)
+        done = git_start.git(root, 'config', '--local', *args, seconds=None, env=env, own=True)
     except OSError as error:
         raise ScanFailed(f'git did not run: {error}') from error
     if done.returncode == 1:

@@ -4,8 +4,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -25,8 +27,26 @@ def row(**more) -> Row:
 
 def git(cwd: Path, *args: str, given: str | None = None, **env: str) -> str:
     quiet = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', **env}
-    return subprocess.run(['git', '-c', 'core.protectNTFS=false', '-c', 'user.name=u', '-c', 'user.email=u@example.com', *args],
-                          cwd=cwd, check=True, capture_output=True, text=True, encoding='utf-8', input=given, env=quiet).stdout.strip()
+    done = subprocess.run(['git', '-c', 'core.protectNTFS=false', '-c', 'user.name=u', '-c', 'user.email=u@example.com',
+                           '-c', 'maintenance.auto=false', *args],  # else a commit starts git again to look for work
+                          cwd=cwd, check=True, capture_output=True, env=quiet,
+                          input=None if given is None else given.encode('utf-8'))  # bytes: text mode turns \n into \r\n here
+    return done.stdout.decode('utf-8').strip()
+
+
+_empty: tempfile.TemporaryDirectory | None = None
+
+
+def _empty_repository() -> str:
+    """Made by git once a process: a copy costs a tenth of the three commands."""
+    global _empty
+    if _empty is None:
+        made = tempfile.TemporaryDirectory(prefix='outside-upstream-', ignore_cleanup_errors=True)
+        git(Path(made.name), 'init', '-q', '-b', 'main', '--template=')
+        git(Path(made.name), 'config', 'uploadpack.allowFilter', 'true')
+        git(Path(made.name), 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+        _empty = made  # only once whole
+    return _empty.name
 
 
 class Upstreams:
@@ -40,10 +60,7 @@ class Upstreams:
 
     def repository(self, name: str = 'x') -> Path:
         path = self.folder / name
-        path.mkdir()
-        git(path, 'init', '-q', '-b', 'main')
-        git(path, 'config', 'uploadpack.allowFilter', 'true')
-        git(path, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+        shutil.copytree(_empty_repository(), path)
         return path
 
 
@@ -56,7 +73,8 @@ def commit(path: Path, files: dict, message: str = 'change', gone=(), **env: str
         git(path, 'rm', '-q', '-r', name)
     git(path, 'add', '-A')
     git(path, 'commit', '-q', '-m', message, **env)
-    return git(path, 'rev-parse', 'HEAD')
+    head = (path / '.git' / 'HEAD').read_text(encoding='ascii').strip()
+    return (path / '.git' / head.removeprefix('ref: ')).read_text(encoding='ascii').strip()  # just written, so loose
 
 
 def commit_of_names(path: Path, names: list[str], mode: str = '100644') -> str:
@@ -93,7 +111,9 @@ def zipped(files: dict, links=(), executable=()) -> bytes:
 
 def tgz(files: dict, links=(), executable=()) -> bytes:
     made = io.BytesIO()
-    with tarfile.open(fileobj=made, mode='w:gz') as archive:
+    # A short name in letters outside ASCII stands in the header itself: Python's default form writes `?` there.
+    shape = tarfile.DEFAULT_FORMAT if ''.join(files).isascii() else tarfile.GNU_FORMAT
+    with tarfile.open(fileobj=made, mode='w:gz', format=shape, encoding='utf-8') as archive:
         for name, content in files.items():
             data = content if isinstance(content, bytes) else content.encode()
             entry = tarfile.TarInfo(name)
@@ -151,9 +171,10 @@ def npm(web: Web, name: str, versions: dict[str, tuple[str, dict, dict]], latest
     for version, (time, files, wants) in versions.items():
         own = json.dumps({'name': name, 'version': version, 'dependencies': wants, **({'scripts': scripts} if scripts else {})})
         data = tgz({'package/package.json': own, **{f'package/{path}': content for path, content in files.items()}})
-        record['versions'][version] = {'dependencies': wants, 'dist': {'integrity': sha512(data)},
+        address = f'https://registry.npmjs.org/{name}/-/{name.rsplit("/", 1)[-1]}-{version}.tgz'
+        record['versions'][version] = {'dependencies': wants, 'dist': {'integrity': sha512(data), 'tarball': address},
                                        **({'_npmUser': by[version]} if by and version in by else {})}
         record['time'][version] = time
-        web.add(f'https://registry.npmjs.org/{name}/-/{name.rsplit("/", 1)[-1]}-{version}.tgz', data)
+        web.add(address, data)
         web.add(f'https://registry.npmjs.org/{name.replace("/", "%2F")}/{version}', record['versions'][version])
     web.add(f'https://registry.npmjs.org/{name.replace("/", "%2F")}', record)

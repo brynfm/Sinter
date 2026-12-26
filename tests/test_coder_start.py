@@ -1,6 +1,7 @@
 """j48 T3: scripts/coder-start.sh, Sinter's Coder start script. Refusals come before any git call; a pinned commit (or
 main, opted in) is fetched into a clone, then `sinter.py install --machine linux --apply` runs. The script under test is
-this tree's; the Sinter it installs is HEAD's, cloned from a bare origin. Git's own sh on Windows, never bash or WSL."""
+this tree's, git is real; the origin is a small one but for the tests of a real install, whose Sinter is HEAD's. Git's
+own sh on Windows, never bash or WSL."""
 import os
 import shutil
 import subprocess
@@ -32,31 +33,58 @@ SH = find_sh()
 pytestmark = pytest.mark.skipif(SH is None, reason='no POSIX sh here')
 
 
-def git(*args) -> str:
-    return subprocess.run(['git', *map(str, args)], check=True, capture_output=True, text=True).stdout.strip()
+def git(*args, **options) -> str:
+    return subprocess.run(['git', *map(str, args)], check=True, capture_output=True, text=True,
+                          **options).stdout.strip()
 
 
-HEAD = git('-C', ROOT, 'rev-parse', 'HEAD')
-PARENT = git('-C', ROOT, 'rev-parse', 'HEAD~1')
+# A name and address of the test's own: a machine without a git identity can still make commits.
+WRITER = {f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER')
+          for what, value in (('NAME', 'Test'), ('EMAIL', 'test@example.invalid'))}
 
 
-def branches(repo: Path) -> list:
-    return git('-C', repo, 'for-each-ref', '--format=%(refname)', 'refs/heads').split()
+def commit(folder: Path, tree: str, parents: list, text: str) -> str:
+    return git('-C', folder, 'commit-tree', tree, *(word for parent in parents for word in ('-p', parent)), '-m', text,
+               env={**os.environ, **WRITER})
 
 
-def bare_origin(folder: Path, good: str | None = None, source: Path = ROOT) -> str:
-    """A bare origin at `folder`: main = ROOT's HEAD, old = the commit before it, good = `good` when given. Its file://
-    URL. No other branch: `source`'s own (its `good` above all) must never gate a workspace here (review I2)."""
-    git('clone', '-q', '--bare', source, folder)
-    deletes = ''.join(f'delete {name}\n' for name in branches(folder))
-    # bytes: text mode on Windows would send CRLF, and update-ref takes the CR as part of the name
-    subprocess.run(['git', '-C', str(folder), 'update-ref', '--stdin'], input=deletes.encode('utf-8'), check=True)
-    git('-C', folder, 'update-ref', 'refs/heads/main', HEAD)
-    # source on another branch (a worktree): HEAD named that deleted branch -> clones checked out nothing
-    git('-C', folder, 'symbolic-ref', 'HEAD', 'refs/heads/main')
-    git('-C', folder, 'update-ref', 'refs/heads/old', PARENT)
-    if good is not None:
-        git('-C', folder, 'update-ref', 'refs/heads/good', good)
+def set_ref(folder: Path, name: str, commit_id: str) -> None:
+    """Point `name` of the bare repository at a commit: the file git itself writes."""
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(f'{commit_id}\n'.encode('ascii'))
+
+
+SOURCE = HEAD = PARENT = None  # two_commits sets them
+
+
+@pytest.fixture(scope='module', autouse=True)
+def two_commits(tmp_path_factory):
+    """SOURCE: a bare repo of two commits, PARENT and HEAD, holding what the script itself looks for. What a workspace
+    installs from it is a line in a log (`workspace`); the few tests of a real install take `sinter_origin`."""
+    global SOURCE, HEAD, PARENT
+    SOURCE = tmp_path_factory.mktemp('source') / 'sinter.git'
+    git('init', '-q', '--bare', '-b', 'main', '--template=', SOURCE)
+    PARENT = small_commit(SOURCE, [], 'one')
+    HEAD = small_commit(SOURCE, [PARENT], 'two')
+
+
+def small_commit(folder: Path, parents: list, text: str, names=('sinter.py', 'sinterlib/proven.py')) -> str:
+    files = folder.with_name(f'{folder.name}-{text.replace(" ", "-")}')
+    for name in names:
+        (files / name).parent.mkdir(parents=True, exist_ok=True)
+        (files / name).write_bytes(f'# {text}\n'.encode('ascii'))  # a python3 that is no shim runs it and exits 0
+    here = {**os.environ, 'GIT_DIR': str(folder), 'GIT_WORK_TREE': str(files), 'GIT_INDEX_FILE': f'{files}.index'}
+    git('-c', 'core.safecrlf=false', '-c', 'core.autocrlf=false', 'add', '--all', '--force', env=here, cwd=files)
+    return commit(folder, git('write-tree', env=here), parents, text)
+
+
+def bare_origin(folder: Path, good: str | None = None) -> str:
+    """A bare origin at `folder`: main = HEAD, old = the commit before it, good = `good` when given. Its file:// URL."""
+    shutil.copytree(SOURCE, folder)
+    for name, commit_id in (('main', HEAD), ('old', PARENT), ('good', good)):
+        if commit_id is not None:
+            set_ref(folder, f'refs/heads/{name}', commit_id)
     return folder.as_uri()
 
 
@@ -64,6 +92,25 @@ def bare_origin(folder: Path, good: str | None = None, source: Path = ROOT) -> s
 def origin(tmp_path_factory):
     """(The shared bare origin's file:// URL, the HEAD commit id)."""
     return bare_origin(tmp_path_factory.mktemp('origin') / 'sinter.git'), HEAD
+
+
+@pytest.fixture(scope='module')
+def sinter_origin(tmp_path_factory):
+    """(The file:// URL of a bare origin of two commits with this tree's own files, the older one, the newer one): main
+    = the newer, good = the older. With ROOT's whole history a start took 7 s. No branch of ROOT's own is in it: its
+    `good` must never gate a workspace here. Not shallow: a real origin is not."""
+    folder = tmp_path_factory.mktemp('sinter') / 'sinter.git'
+    git('clone', '-q', '--bare', '--depth', '1', '--no-tags', '--single-branch', ROOT.as_uri(), folder)
+    tree = git('-C', folder, 'rev-parse', 'HEAD^{tree}')
+    older = commit(folder, tree, [], 'older')
+    newer = commit(folder, tree, [older], 'newer')
+    shutil.rmtree(folder / 'refs' / 'heads')
+    for name in ('packed-refs', 'shallow'):
+        (folder / name).unlink(missing_ok=True)
+    set_ref(folder, 'refs/heads/main', newer)
+    set_ref(folder, 'refs/heads/good', older)
+    (folder / 'HEAD').write_bytes(b'ref: refs/heads/main\n')
+    return folder.as_uri(), older, newer
 
 
 class Workspace:
@@ -131,22 +178,46 @@ def python_folder(tmp_path_factory):
 
 
 @pytest.fixture
-def workspace(tmp_path, origin, python_folder):
-    return Workspace(tmp_path, origin[0], python_folder)
+def workspace(tmp_path, origin):
+    """Its python3 writes the arguments it got to `log` and installs nothing."""
+    made = Workspace(tmp_path, origin[0])
+    made.log = tmp_path / 'python3-args.txt'
+    made.shim('python3', f'echo "$*" > "{made.log.as_posix()}"')
+    return made
+
+
+@pytest.fixture
+def installing(tmp_path, sinter_origin, python_folder):
+    """Installs this tree's Sinter for real."""
+    return Workspace(tmp_path, sinter_origin[0], python_folder)
+
+
+INSTALL = ['sinter.py', 'install', '--machine', 'linux', '--apply']
+
+
+def asked(workspace) -> list | None:
+    """The arguments of the last python3 start; None when the script started none."""
+    return workspace.log.read_text(encoding='utf-8').split() if workspace.log.exists() else None
+
+
+def at(workspace) -> str:
+    """The commit the clone has checked out, on no branch."""
+    head = (workspace.clone / '.git' / 'HEAD').read_text('ascii').strip()
+    assert not head.startswith('ref:'), head
+    return head
 
 
 def said(run) -> str:
     return run.stdout + run.stderr
 
 
-def test_pinned_sha_installs_and_second_start_changes_nothing(workspace, origin):
-    runs = [workspace.start(SINTER_REF=origin[1]) for _ in range(2)]
+def test_pinned_sha_ahead_of_good_installs_and_second_start_changes_nothing(installing, sinter_origin):
+    runs = [installing.start(SINTER_REF=sinter_origin[2]) for _ in range(2)]
     for run in runs:
         assert run.returncode == 0, said(run)
-    assert 'Written: ' in runs[0].stdout
+    assert 'Written: ' in runs[0].stdout and 'Not yet installed cleanly' not in runs[0].stdout
     assert NOTHING in runs[1].stdout and 'Written: ' not in runs[1].stdout
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == origin[1]
-    assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
+    assert at(installing) == sinter_origin[2]
 
 
 @pytest.mark.parametrize('url', ['https://u:x@example.invalid/sinter.git', 'https://token@example.invalid/sinter.git',
@@ -219,67 +290,54 @@ def test_follow_main_checks_out_fetch_head_detached(workspace, origin):
     assert run.returncode == 0, said(run)
     assert 'Following main (SINTER_FOLLOW=main): SINTER_REF is ignored.' in run.stdout
     assert 'Following main: origin has no good branch, so main is checked out.' in run.stdout
-    assert 'Written: ' in run.stdout
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == origin[1]
-    assert subprocess.run(['git', '-C', str(workspace.clone), 'symbolic-ref', '-q', 'HEAD']).returncode != 0
+    assert asked(workspace) == INSTALL and at(workspace) == origin[1]
 
 
 def test_follow_main_takes_the_branch_not_a_tag_named_main(workspace, tmp_path):
     url = bare_origin(tmp_path / 'tagged.git')
-    git('-C', tmp_path / 'tagged.git', 'tag', 'main', PARENT)
+    set_ref(tmp_path / 'tagged.git', 'refs/tags/main', PARENT)
     run = workspace.start(SINTER_URL=url, SINTER_FOLLOW='main')
     assert run.returncode == 0, said(run)
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
+    assert at(workspace) == HEAD
 
 
 # j172 review I1: the install's gate refuses a HEAD origin/good does not hold; nobody is there to pass --unproven.
 GOOD_LINE = 'Following main: origin has a good branch (proven on the canary machine), so good is checked out.'
 
 
-def log_install(workspace) -> Path:
-    """A `python3` shim that logs its arguments and installs nothing: the log's path."""
-    log = workspace.bin.parent / 'python3-args.txt'
-    workspace.shim('python3', f'echo "$*" > "{log.as_posix()}"')
-    return log
-
-
-def test_follow_main_installs_origin_good_when_it_is_behind_main(workspace, tmp_path):
-    url = bare_origin(tmp_path / 'good.git', good=PARENT)
-    run = workspace.start(SINTER_URL=url, SINTER_FOLLOW='main')
+def test_follow_main_installs_origin_good_when_it_is_behind_main(installing, sinter_origin):
+    run = installing.start(SINTER_FOLLOW='main')
     assert run.returncode == 0, said(run)
     assert GOOD_LINE in run.stdout and 'Written: ' in run.stdout
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == PARENT
+    assert at(installing) == sinter_origin[1]
 
 
 def test_a_later_start_fetches_the_moved_good(workspace, tmp_path):
     url = bare_origin(tmp_path / 'good.git', good=PARENT)
-    log = log_install(workspace)
     assert workspace.start(SINTER_URL=url, SINTER_FOLLOW='main').returncode == 0
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == PARENT
-    git('-C', tmp_path / 'good.git', 'update-ref', 'refs/heads/good', HEAD)
+    assert at(workspace) == PARENT
+    set_ref(tmp_path / 'good.git', 'refs/heads/good', HEAD)
     run = workspace.start(SINTER_URL=url, SINTER_FOLLOW='main')
     assert run.returncode == 0, said(run)
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
-    assert log.read_text(encoding='utf-8').split() == ['sinter.py', 'install', '--machine', 'linux', '--apply']
+    assert at(workspace) == HEAD
+    assert asked(workspace) == INSTALL
 
 
 def test_a_good_gone_from_origin_no_longer_holds_main_back(workspace, tmp_path):
     url = bare_origin(tmp_path / 'good.git', good=PARENT)
     git('clone', '-q', '--no-checkout', url, workspace.clone)  # the clone holds origin/good
-    git('-C', tmp_path / 'good.git', 'update-ref', '-d', 'refs/heads/good')
-    log_install(workspace)
+    (tmp_path / 'good.git' / 'refs' / 'heads' / 'good').unlink()
     run = workspace.start(SINTER_URL=url, SINTER_FOLLOW='main')
     assert run.returncode == 0, said(run)
     assert 'Following main: origin has no good branch, so main is checked out.' in run.stdout
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
-    assert 'refs/remotes/origin/good' not in git('-C', workspace.clone, 'for-each-ref', '--format=%(refname)')
+    assert at(workspace) == HEAD
+    assert not git('-C', workspace.clone, 'for-each-ref', 'refs/remotes/origin/good')
 
 
 def test_a_failed_read_of_good_never_drops_it_for_unproven_main(workspace, tmp_path):
     # Final M7: a passing fault on good's fetch while main's works is no "origin has no good": the stale origin/good
     # stays and the copy already here is installed, never unproven main.
     url = bare_origin(tmp_path / 'good.git', good=PARENT)
-    log_install(workspace)
     assert workspace.start(SINTER_URL=url, SINTER_FOLLOW='main').returncode == 0
     workspace.shim('git', 'case "$*" in *refs/heads/good*) echo "fatal: unable to access origin" >&2; exit 128;; esac\n'
                           f'exec "{Path(GIT).as_posix()}" "$@"')
@@ -287,55 +345,21 @@ def test_a_failed_read_of_good_never_drops_it_for_unproven_main(workspace, tmp_p
     assert run.returncode == 0, said(run)
     assert 'Could not fetch Sinter: installing the copy already here.' in run.stdout, said(run)
     assert 'origin has no good branch' not in run.stdout, said(run)
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == PARENT
+    assert at(workspace) == PARENT
     assert git('-C', workspace.clone, 'rev-parse', 'refs/remotes/origin/good') == PARENT
 
 
-def test_a_pinned_commit_ahead_of_good_installs(workspace, tmp_path):
-    url = bare_origin(tmp_path / 'good.git', good=PARENT)
-    run = workspace.start(SINTER_URL=url, SINTER_REF=HEAD)
-    assert run.returncode == 0, said(run)
-    assert 'Written: ' in run.stdout and 'Not yet installed cleanly' not in run.stdout
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
-
-
 def test_a_pin_from_before_the_gate_gets_no_unproven_flag(workspace, tmp_path):
-    """A pinned commit without sinterlib/proven.py (from before the gate) installs without --unproven. Every real such
-    commit also predates sinter.py (the rename came later), so the test makes one: HEAD less that file."""
+    """A pinned commit without sinterlib/proven.py (from before the gate) installs without --unproven."""
     folder = tmp_path / 'gate.git'
     url = bare_origin(folder)
-    env = {**os.environ, 'GIT_INDEX_FILE': str(tmp_path / 'gate-index'), 'GIT_AUTHOR_NAME': 'test',
-           'GIT_AUTHOR_EMAIL': 'test@example.invalid', 'GIT_COMMITTER_NAME': 'test',
-           'GIT_COMMITTER_EMAIL': 'test@example.invalid'}
-
-    empty = tmp_path / 'gate-work'  # update-index wants a work tree; --force-remove never reads it
-    empty.mkdir()
-
-    def bare(*args) -> str:
-        return subprocess.run(['git', '-C', str(folder), f'--work-tree={empty}', *args], env=env, check=True,
-                              capture_output=True, text=True).stdout.strip()
-    bare('read-tree', HEAD)
-    bare('update-index', '--force-remove', 'sinterlib/proven.py')
-    before = bare('commit-tree', bare('write-tree'), '-p', HEAD, '-m', 'before the gate')
-    bare('update-ref', 'refs/heads/main', before)  # reachable: a fetch by id needs it
-    log = log_install(workspace)
+    before = small_commit(folder, [HEAD], 'before the gate', names=['sinter.py'])
+    set_ref(folder, 'refs/heads/main', before)  # reachable: a fetch by id needs it
     run = workspace.start(SINTER_URL=url, SINTER_REF=before)
     assert run.returncode == 0, said(run)
-    assert log.read_text(encoding='utf-8').split() == ['sinter.py', 'install', '--machine', 'linux', '--apply']
+    assert asked(workspace) == INSTALL
     assert workspace.start(SINTER_URL=url, SINTER_REF=HEAD).returncode == 0
-    assert log.read_text(encoding='utf-8').split()[-1] == '--unproven'
-
-
-def test_a_good_branch_in_the_source_repo_never_reaches_the_origin(tmp_path):
-    # I2: clone --bare copies every local branch; the real repo's `good` (made by a canary install) must not gate here.
-    source = tmp_path / 'source.git'
-    git('clone', '-q', '--bare', ROOT, source)
-    for name in ('good', 'side'):
-        git('-C', source, 'update-ref', f'refs/heads/{name}', PARENT)
-    bare_origin(tmp_path / 'plain.git', source=source)
-    assert branches(tmp_path / 'plain.git') == ['refs/heads/main', 'refs/heads/old']
-    bare_origin(tmp_path / 'gated.git', good=PARENT, source=source)
-    assert branches(tmp_path / 'gated.git') == ['refs/heads/good', 'refs/heads/main', 'refs/heads/old']
+    assert asked(workspace) == [*INSTALL, '--unproven']
 
 
 def test_head_mismatch_exits_3(workspace, origin):
@@ -344,45 +368,44 @@ def test_head_mismatch_exits_3(workspace, origin):
     run = workspace.start(SINTER_REF=origin[1])
     assert run.returncode == 3, said(run)
     assert 'HEAD is not the commit SINTER_REF names: nothing installed.' in run.stdout
-    assert 'Written: ' not in run.stdout and not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
-@pytest.mark.parametrize('key, value', [('credential.helper', 'store'),
-                                        ('http.https://example.invalid/.extraheader', 'AUTHORIZATION: secret-x'),
-                                        ('http.extraheader', 'AUTHORIZATION: secret-x'),
-                                        ('url.https://example.invalid/.insteadOf', 'file:///elsewhere'),
-                                        ('remote.origin.pushurl', 'https://u:secret-x@example.invalid/sinter.git'),
-                                        # ledger T3-M3: a rewrite to a URL with a token; a token only in a key
-                                        ('url.https://u:secret-x@example.invalid/.insteadOf', 'https://x.invalid/'),
-                                        ('http.https://u:secret-x@example.invalid/.sslVerify', 'true'),
-                                        # ledger SEC-N1: settings that run a command of the clone's choosing
-                                        ('core.hooksPath', '/secret-x/hooks'), ('core.fsmonitor', 'secret-x'),
-                                        ('core.sshCommand', 'ssh -i /secret-x'),
-                                        # SEC-N4: more settings that run a command of the clone's choosing
-                                        ('filter.x.clean', 'secret-x'), ('filter.x.process', 'secret-x'),
-                                        ('remote.origin.uploadpack', 'secret-x'),
-                                        ('remote.origin.receivepack', 'secret-x'),
-                                        ('core.gitProxy', 'secret-x'), ('core.askPass', 'secret-x')])
-def test_credential_helper_in_git_config_is_refused(workspace, origin, key, value):
-    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
-    git('-C', workspace.clone, 'config', key, value)
-    run = workspace.start(SINTER_REF=origin[1])
-    assert run.returncode == 3, said(run)
-    assert "The clone's git config holds" in run.stdout
-    assert 'secret-x' not in said(run)
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+COMMANDS_AND_CREDENTIALS = [('credential.helper', 'store'),
+                            ('http.https://example.invalid/.extraheader', 'AUTHORIZATION: secret-x'),
+                            ('http.extraheader', 'AUTHORIZATION: secret-x'),
+                            ('url.https://example.invalid/.insteadOf', 'file:///elsewhere'),
+                            ('remote.origin.pushurl', 'https://u:secret-x@example.invalid/sinter.git'),
+                            # ledger T3-M3: a rewrite to a URL with a token; a token only in a key
+                            ('url.https://u:secret-x@example.invalid/.insteadOf', 'https://x.invalid/'),
+                            ('http.https://u:secret-x@example.invalid/.sslVerify', 'true'),
+                            # ledger SEC-N1: settings that run a command of the clone's choosing
+                            ('core.hooksPath', '/secret-x/hooks'), ('core.fsmonitor', 'secret-x'),
+                            ('core.sshCommand', 'ssh -i /secret-x'),
+                            # SEC-N4: more settings that run a command of the clone's choosing
+                            ('filter.x.clean', 'secret-x'), ('filter.x.process', 'secret-x'),
+                            ('remote.origin.uploadpack', 'secret-x'),
+                            ('remote.origin.receivepack', 'secret-x'),
+                            ('core.gitProxy', 'secret-x'), ('core.askPass', 'secret-x')]
 
 
-@pytest.mark.parametrize('key', ['include.path', 'includeIf.gitdir:/nowhere/.path'])  # includeIf: ledger T3-M3
-def test_an_included_config_file_is_refused(workspace, origin, tmp_path, key):
+def test_a_clone_whose_config_holds_a_credential_or_a_command_is_refused(workspace, origin, tmp_path):
+    """The check comes before any fetch: one empty clone of the same address stands for every row."""
     included = tmp_path / 'included.cfg'
     included.write_text('[credential]\n\thelper = store\n', encoding='utf-8')
-    git('clone', '-q', '--no-checkout', origin[0], workspace.clone)
-    git('-C', workspace.clone, 'config', key, included.as_posix())
-    run = workspace.start(SINTER_REF=origin[1])
-    assert run.returncode == 3, said(run)
-    assert "The clone's git config holds" in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    git('init', '-q', workspace.clone)
+    config = workspace.clone / '.git' / 'config'
+    git('-C', workspace.clone, 'config', 'remote.origin.url', origin[0])
+    clean = config.read_bytes()
+    for key, value in [*COMMANDS_AND_CREDENTIALS, ('include.path', included.as_posix()),
+                       ('includeIf.gitdir:/nowhere/.path', included.as_posix())]:  # includeIf: ledger T3-M3
+        config.write_bytes(clean)
+        git('-C', workspace.clone, 'config', key, value)
+        run = workspace.start(SINTER_REF=origin[1])
+        assert run.returncode == 3, (key, said(run))
+        assert "The clone's git config holds" in run.stdout, (key, said(run))
+        assert 'secret-x' not in said(run), key
+        assert asked(workspace) is None, key
 
 
 def test_credential_check_runs_before_any_fetch(workspace, origin):
@@ -399,7 +422,7 @@ def test_ssh_push_url_in_git_config_is_allowed(workspace, origin):
     git('-C', workspace.clone, 'config', 'remote.origin.pushurl', 'ssh://git@example.invalid/sinter.git')
     run = workspace.start(SINTER_REF=origin[1])
     assert run.returncode == 0, said(run)
-    assert 'Written: ' in run.stdout
+    assert asked(workspace) == [*INSTALL, '--unproven']
 
 
 def test_a_clone_of_another_origin_is_refused(workspace, origin):
@@ -407,7 +430,7 @@ def test_a_clone_of_another_origin_is_refused(workspace, origin):
     run = workspace.start(SINTER_URL='https://example.invalid/other.git', SINTER_REF=origin[1])
     assert run.returncode == 3, said(run)
     assert "The clone's origin is not SINTER_URL" in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
 def test_a_second_origin_url_ahead_of_sinter_url_is_refused(workspace, origin, tmp_path):
@@ -418,7 +441,7 @@ def test_a_second_origin_url_ahead_of_sinter_url_is_refused(workspace, origin, t
     run = workspace.start(SINTER_REF=origin[1])
     assert run.returncode == 3, said(run)
     assert "The clone's origin is not SINTER_URL" in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
 def test_a_hook_planted_in_the_clone_never_runs(workspace, origin, tmp_path):
@@ -437,12 +460,12 @@ def test_a_hook_planted_in_the_clone_never_runs(workspace, origin, tmp_path):
 def test_follow_with_a_fresh_clone_whose_fetch_fails_exits_4(workspace, tmp_path):
     # Ledger T3-M3: main is gone from origin, so the fetch fails and the new clone has nothing checked out.
     url = bare_origin(tmp_path / 'no-main.git')
-    git('-C', tmp_path / 'no-main.git', 'symbolic-ref', 'HEAD', 'refs/heads/old')
-    git('-C', tmp_path / 'no-main.git', 'update-ref', '-d', 'refs/heads/main')
+    (tmp_path / 'no-main.git' / 'HEAD').write_bytes(b'ref: refs/heads/old\n')
+    (tmp_path / 'no-main.git' / 'refs' / 'heads' / 'main').unlink()
     run = workspace.start(SINTER_URL=url, SINTER_FOLLOW='main')
     assert run.returncode == 4, said(run)
     assert 'The clone holds no checked-out Sinter to install.' in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
 def test_a_relative_python3_on_path_is_never_run(workspace, origin, tmp_path):
@@ -464,10 +487,11 @@ def test_fetch_failure_with_a_clone_installs_what_is_there(workspace, origin, tm
     assert first.returncode == 0, said(first)
     gone = (tmp_path / 'gone.git').as_uri()
     git('-C', workspace.clone, 'remote', 'set-url', 'origin', gone)
+    workspace.log.unlink()
     run = workspace.start(SINTER_URL=gone, SINTER_FOLLOW='main')
     assert run.returncode == 0, said(run)
     assert 'Could not fetch Sinter: installing the copy already here.' in run.stdout
-    assert NOTHING in run.stdout
+    assert asked(workspace) == INSTALL
 
 
 def test_pinned_fetch_failure_with_the_clone_at_another_commit_installs_nothing(workspace, origin, tmp_path):
@@ -477,7 +501,7 @@ def test_pinned_fetch_failure_with_the_clone_at_another_commit_installs_nothing(
     run = workspace.start(SINTER_URL=gone, SINTER_REF=HEAD)
     assert run.returncode == 4, said(run)
     assert 'Could not fetch SINTER_REF and the clone is at another commit: nothing installed.' in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
 def test_pinned_commit_here_already_is_checked_out_when_the_fetch_fails(workspace, origin, tmp_path):
@@ -487,15 +511,14 @@ def test_pinned_commit_here_already_is_checked_out_when_the_fetch_fails(workspac
     git('-C', workspace.clone, 'remote', 'set-url', 'origin', gone)
     run = workspace.start(SINTER_URL=gone, SINTER_REF=HEAD)
     assert run.returncode == 0, said(run)
-    assert git('-C', workspace.clone, 'rev-parse', 'HEAD') == HEAD
-    assert 'Written: ' in run.stdout
+    assert at(workspace) == HEAD and asked(workspace) == [*INSTALL, '--unproven']
 
 
 def test_fresh_clone_whose_fetch_fails_exits_4(workspace, origin):
     run = workspace.start(SINTER_REF='a' * 40)  # no such commit in origin: the clone works, the fetch fails
     assert run.returncode == 4, said(run)
     assert (workspace.clone / '.git').is_dir()
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
 def test_checkout_failure_exits_3(workspace, origin):
@@ -504,31 +527,31 @@ def test_checkout_failure_exits_3(workspace, origin):
     run = workspace.start(SINTER_REF=origin[1])
     assert run.returncode == 3, said(run)
     assert 'Could not check out Sinter: nothing installed.' in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
 def test_fetch_failure_without_a_clone_exits_4(workspace, origin, tmp_path):
     run = workspace.start(SINTER_URL=(tmp_path / 'gone.git').as_uri(), SINTER_REF=origin[1])
     assert run.returncode == 4, said(run)
     assert 'Could not clone Sinter, and there is no copy here to install.' in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert asked(workspace) is None
 
 
-def test_untracked_shipped_file_makes_install_refuse(workspace, origin):
-    git('clone', '-q', origin[0], workspace.clone)
-    (workspace.clone / 'rules' / 'stray.md').write_text('# Stray\n', encoding='utf-8')
-    run = workspace.start(SINTER_REF=origin[1])
+def test_untracked_shipped_file_makes_install_refuse(installing, sinter_origin):
+    git('clone', '-q', sinter_origin[0], installing.clone)
+    (installing.clone / 'rules' / 'stray.md').write_text('# Stray\n', encoding='utf-8')
+    run = installing.start(SINTER_REF=sinter_origin[2])
     assert run.returncode == 1, said(run)
     assert 'Shipped files have uncommitted changes' in run.stdout and 'rules/stray.md' in run.stdout
-    assert not (workspace.claude / 'sinter' / 'installed.json').exists()
+    assert not (installing.claude / 'sinter' / 'installed.json').exists()
 
 
-def test_an_edited_installed_file_fails_with_the_adopt_line(workspace, origin):
-    first = workspace.start(SINTER_REF=origin[1])
+def test_an_edited_installed_file_fails_with_the_adopt_line(installing, sinter_origin):
+    first = installing.start(SINTER_REF=sinter_origin[2])
     assert first.returncode == 0, said(first)
-    agent = workspace.claude / 'agents' / 'lean-worker.md'
+    agent = installing.claude / 'agents' / 'lean-worker.md'
     agent.write_text(agent.read_text(encoding='utf-8') + '\nEdited here.\n', encoding='utf-8')
-    run = workspace.start(SINTER_REF=origin[1])
+    run = installing.start(SINTER_REF=sinter_origin[2])
     assert run.returncode == 1, said(run)
     assert 'Edited on this machine, so nothing was written' in run.stdout
     assert 'adopt <id>' in run.stdout and '--discard <id>' in run.stdout
